@@ -3,6 +3,13 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.15.1 — 2026-11-28
+
+- **Tap the completed address to take it.** When the address bar completes what you type (the
+  highlighted rest of a site you have visited), tapping that highlighted part now fills in the
+  whole address and puts the cursor where you tapped, so you can edit it from there. Before, the
+  tap dropped the completion.
+
 ## 0.15.0 — 2026-11-27
 
 - **Cast a video to your TV.** Menu › **Cast** sends the video on the page to a Chromecast, a

@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -364,6 +368,20 @@ fun AddressEditor(vm: BrowserViewModel, placeholder: String, modifier: Modifier 
         null
     }
     val tailStyle = SpanStyle(background = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+    // A tap on the completed tail takes the completion into the field with the cursor where the
+    // finger landed (0.15.1). The tail is display-only, so the field itself would put the cursor
+    // at the end of the typed text: the tap's offset in the shown text is caught on its way
+    // through the tail's offset mapping, only while a finger is being lifted.
+    val tailTap = remember { TailTap() }
+    val acceptTail: (Int) -> Unit = { at ->
+        if (full != null) {
+            value = TextFieldValue(full, TextRange(at.coerceIn(0, full.length)))
+            lastTyped = full
+            mayComplete = false
+            vm.setTyped(full)
+        }
+    }
+    val acceptTailNow by rememberUpdatedState(acceptTail)
     // Enter: on a completion, to the page it stands for; otherwise what is in the field.
     val submit = {
         if (tail != null && fillNow != null) vm.goTo(fillNow.url) else vm.go(value.text)
@@ -406,6 +424,22 @@ fun AddressEditor(vm: BrowserViewModel, placeholder: String, modifier: Modifier 
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focus)
+                        .pointerInput(tail != null) {
+                            if (tail == null) return@pointerInput
+                            awaitPointerEventScope {
+                                while (true) {
+                                    // Arm before the field's own tap handling (Main pass) and
+                                    // act after it (Final pass) on the same lift.
+                                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (e.type != PointerEventType.Release) continue
+                                    tailTap.armed = true
+                                    tailTap.offset = -1
+                                    awaitPointerEvent(PointerEventPass.Final)
+                                    tailTap.armed = false
+                                    if (tailTap.offset >= 0) acceptTailNow(tailTap.offset)
+                                }
+                            }
+                        }
                         // A hardware Enter would first replace the selected completion (typing
                         // into the selection): it goes like the keyboard's Go key instead.
                         .onPreviewKeyEvent { e ->
@@ -416,7 +450,7 @@ fun AddressEditor(vm: BrowserViewModel, placeholder: String, modifier: Modifier 
                     visualTransformation = if (tail !=
                         null
                     ) {
-                        CompletionTail(tail, tailStyle)
+                        CompletionTail(tail, tailStyle, tailTap)
                     } else {
                         VisualTransformation.None
                     },
@@ -528,8 +562,18 @@ private fun SuggestionRow(row: AddressSuggestion, onPick: () -> Unit, onFill: ()
     }
 }
 
-/** Draws [tail] after the typed text (display only: offsets in the tail map to the text's end). */
-private class CompletionTail(private val tail: String, private val style: SpanStyle) : VisualTransformation {
+/** A tap's offset in the completed tail, caught while [armed] (a finger is being lifted). */
+private class TailTap {
+    var armed = false
+    var offset = -1
+}
+
+/**
+ * Draws [tail] after the typed text (display only: offsets in the tail map to the text's end).
+ * While [tap] is armed, an offset in the tail is noted there for the editor to take the tail in.
+ */
+private class CompletionTail(private val tail: String, private val style: SpanStyle, private val tap: TailTap) :
+    VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val shown = buildAnnotatedString {
             append(text)
@@ -538,7 +582,10 @@ private class CompletionTail(private val tail: String, private val style: SpanSt
         val end = text.length
         val map = object : OffsetMapping {
             override fun originalToTransformed(offset: Int): Int = offset
-            override fun transformedToOriginal(offset: Int): Int = offset.coerceAtMost(end)
+            override fun transformedToOriginal(offset: Int): Int {
+                if (tap.armed && offset > end) tap.offset = offset
+                return offset.coerceAtMost(end)
+            }
         }
         return TransformedText(shown, map)
     }
