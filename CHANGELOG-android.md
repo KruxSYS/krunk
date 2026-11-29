@@ -17,8 +17,8 @@ What changed in each Krunk for Android release, newest first. The Windows browse
 - **The tab switcher opens at your tab.** With many tabs open, the tab grid now opens scrolled to
   the tab you are on, so you see it at once. Switching between Normal and Private shows that
   section's current tab (or the top). Closing or adding tabs in the switcher no longer moves the
-  grid. On Android TV the remote starts on the current tab's card; this, and the update notice
-  with the remote, were only tried on the emulator, not on a real TV.
+  grid. On Android TV the remote should start on the current tab's card and can reach the
+  update notice's buttons; both are built in but were not tried on a TV yet.
 
 ## 0.15.1 — 2026-11-28
 
