@@ -30,7 +30,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import org.krunk.browser.BuildConfig
 import org.krunk.browser.R
+import org.krunk.browser.ui.theme.KrunkSwitch
 import org.krunk.browser.ui.tv.LocalIsTv
 import org.krunk.browser.ui.tv.launchOrSay
 
@@ -278,7 +278,7 @@ private fun UpdateSection(autoCheck: Boolean, onAutoCheck: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(stringResource(R.string.update_auto)) },
         supportingContent = { Text(stringResource(R.string.update_auto_help, host)) },
-        trailingContent = { Switch(checked = autoCheck, onCheckedChange = null) },
+        trailingContent = { KrunkSwitch(checked = autoCheck, onCheckedChange = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.fillMaxWidth().toggleable(
             value = autoCheck,
