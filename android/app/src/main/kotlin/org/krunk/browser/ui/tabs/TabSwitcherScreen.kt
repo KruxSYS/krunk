@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -51,11 +53,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +88,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.krunk.browser.R
 import org.krunk.browser.tabs.TabUi
 import org.krunk.browser.ui.BrowserViewModel
@@ -105,6 +113,17 @@ fun tabMatches(tab: TabUi, query: String): Boolean {
     if (q.isEmpty()) return true
     return tab.title.contains(q, ignoreCase = true) || tab.displayUrl.contains(q, ignoreCase = true) ||
         tab.url.contains(q, ignoreCase = true)
+}
+
+/**
+ * The item index the switcher's grid opens at: the first card of the row before the active
+ * card's row, so the active card is on screen from the very first frame (the effect in
+ * [TabSwitcherScreen] then centres it). No active card in the list: the top.
+ */
+fun switcherStartIndex(activeIndex: Int, columns: Int): Int {
+    if (activeIndex < 0 || columns < 1) return 0
+    val row = activeIndex / columns
+    return (row - 1).coerceAtLeast(0) * columns
 }
 
 /**
@@ -133,6 +152,49 @@ fun TabSwitcherScreen(vm: BrowserViewModel) {
     val section = tabs.filter { it.private == privateSection }
     val shown = if (query.isBlank()) section else section.filter { tabMatches(it, query) }
     val columns = switcherColumns(LocalConfiguration.current.screenWidthDp)
+
+    // Created here, not inside the grid, so it survives the grid leaving composition while a
+    // search shows the empty state. It opens near the active card (computed once).
+    val startIndex = remember { switcherStartIndex(shown.indexOfFirst { it.id == activeId }, columns) }
+    val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = startIndex)
+    val activeFocus = remember { FocusRequester() }
+    val currentShown by rememberUpdatedState(shown)
+    val currentActiveId by rememberUpdatedState(activeId)
+    val firstRun = remember { booleanArrayOf(true) }
+    // On opening and on a section switch only (never on closing, adding or searching): centre
+    // the active card if it is in this section; a switch to the other section goes to its top.
+    LaunchedEffect(privateSection) {
+        val first = firstRun[0]
+        firstRun[0] = false
+        // A section switch: let the grid lay out the new section before reading its layout.
+        if (!first) withFrameNanos { }
+        withTimeoutOrNull(1_000) { snapshotFlow { gridState.layoutInfo.totalItemsCount }.first { it > 0 } }
+        val index = currentShown.indexOfFirst { it.id == currentActiveId }
+        if (index < 0) {
+            if (!first) gridState.scrollToItem(0)
+            return@LaunchedEffect
+        }
+        val key = currentShown[index].id.toLong()
+        fun visible() = gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+
+        // The area above the FAB: the bottom content padding is where the FAB sits.
+        fun areaTop() = gridState.layoutInfo.viewportStartOffset
+        fun areaBottom() = gridState.layoutInfo.viewportEndOffset - gridState.layoutInfo.afterContentPadding
+        val seen = visible()
+        if (seen == null || seen.offset.y < areaTop() || seen.offset.y + seen.size.height > areaBottom()) {
+            gridState.scrollToItem(index)
+        }
+        visible()?.let { item ->
+            val delta = item.offset.y + item.size.height / 2 - (areaTop() + areaBottom()) / 2
+            if (delta != 0) gridState.scrollBy(delta.toFloat())
+        }
+        if (tv) {
+            // TvScreen focuses the screen's first element after one frame: come after it.
+            withFrameNanos { }
+            withFrameNanos { }
+            runCatching { activeFocus.requestFocus() }
+        }
+    }
 
     val select: (TabUi) -> Unit = { tab ->
         vm.tabs.activate(tab.id)
@@ -238,6 +300,7 @@ fun TabSwitcherScreen(vm: BrowserViewModel) {
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
+                            state = gridState,
                             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -252,6 +315,7 @@ fun TabSwitcherScreen(vm: BrowserViewModel) {
                                     onSelect = { select(tab) },
                                     onClose = { close(tab) },
                                     newTabFocus = newTabFocus.takeIf { tv },
+                                    focusRequester = activeFocus.takeIf { tv && tab.id == activeId },
                                     onDuplicate = { vm.tabs.duplicate(tab.id) },
                                     onCloseOthers = {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -323,6 +387,8 @@ private fun TabCard(
     onCloseOthers: () -> Unit,
     /** TV: Down from a card of the last row goes to the New tab button (far to the right). */
     newTabFocus: FocusRequester? = null,
+    /** TV: the card's own focus target (the switcher focuses the active card on opening). */
+    focusRequester: FocusRequester? = null,
 ) {
     val focusManager = LocalFocusManager.current
     val title = tab.title.ifBlank {
@@ -343,7 +409,8 @@ private fun TabCard(
     var menu by remember { mutableStateOf(false) }
     val actions = tabCardActions(tab.private, canCloseOthers, onDuplicate, onCloseOthers, onClose)
     val tv = LocalIsTv.current
-    val cardFocus = remember { FocusRequester() }
+    val ownFocus = remember { FocusRequester() }
+    val cardFocus = focusRequester ?: ownFocus
     val closeFocus = remember { FocusRequester() }
     var cardFocused by remember { mutableStateOf(false) }
     val menuLabel = stringResource(R.string.tabs_menu_open)
