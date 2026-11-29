@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,10 +36,15 @@ import org.krunk.ffi.updateUrls
 import org.krunk.ffi.updateVerify
 
 /**
- * The update check of the website APK (direct flavour). Krunk talks to the update server at two
- * moments only, both started by the user: [check] (the manifest and its signature) and
- * [download] (the APK the user confirmed). Nothing runs at start-up, on a timer or in the
- * background; [onAppStart] only removes a file an earlier run left behind.
+ * The update check of the website APK (direct flavour). Krunk talks to the update server for:
+ * - [check], the user's "Check for updates": the manifest and its signature;
+ * - [autoCheck], only while "Check for updates automatically" is on (the default): the same
+ *   manifest and signature, at most once a day after a successful check, a few seconds after the
+ *   app starts or comes back to the foreground. No timer, no background job, no wake-up. A new
+ *   version only shows a notice ([notice]); nothing is downloaded;
+ * - [download], the APK the user confirmed.
+ * [onAppStart] only removes a file an earlier run left behind. One job runs at a time: a manual
+ * check cancels a running automatic one, an automatic one never starts while anything else runs.
  *
  * Before the system installer sees an APK: its size and SHA-256 match the signed manifest, and
  * the package manager reads it as Krunk, as the manifest's build, signed with the installed
@@ -54,6 +61,25 @@ object UpdateController {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var job: Job? = null
+
+    /** True while [job] is an automatic check (the only kind the setting may cancel). */
+    @Volatile private var autoJob = false
+
+    private val _notice = MutableStateFlow<AndroidUpdate?>(null)
+
+    /** A newer version the automatic check found and the user has not answered yet. */
+    val notice: StateFlow<AndroidUpdate?> = _notice.asStateFlow()
+
+    private val _reveal = MutableStateFlow(false)
+
+    /** One-shot: the user tapped the notice's Update; the Updates section scrolls into view. */
+    val reveal: StateFlow<Boolean> = _reveal.asStateFlow()
+
+    private const val PREFS = "krunk_update"
+    private const val KEY_LAST_AUTO = "lastAutoCheckMs"
+    private const val KEY_DISMISSED = "dismissedVersionCode"
+
+    private fun prefs(): SharedPreferences = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     @SuppressLint("StaticFieldLeak") // the application context
     private lateinit var app: Context
@@ -88,7 +114,9 @@ object UpdateController {
     fun check(context: Context) {
         ensure(context)
         if (job?.isActive == true) return
+        _notice.value = null
         _state.value = UpdateState.Checking
+        autoJob = false
         job = scope.launch {
             _state.value = try {
                 evaluate(fetchVerified())
@@ -102,6 +130,70 @@ object UpdateController {
                 UpdateState.Failed(UpdateErrorKind.FETCH, e.message.orEmpty())
             }
         }
+    }
+
+    /**
+     * The app started or came to the foreground: the automatic check, if the setting is on, no
+     * job runs and the last successful automatic check is a day old ([AutoCheckRules]). It waits
+     * [AutoCheckRules.START_DELAY_MS] first and reads the setting again then. Up to date, a
+     * failure or "needs a newer Android" leave no trace in the UI; a new version becomes the
+     * Updates section's offer (when that section is idle) and, unless "Later" hid that version,
+     * the [notice].
+     */
+    fun autoCheck(context: Context, enabled: () -> Boolean) {
+        ensure(context)
+        if (job?.isActive == true) return
+        val p = prefs()
+        if (!AutoCheckRules.isDue(enabled(), p.getLong(KEY_LAST_AUTO, 0L), System.currentTimeMillis())) return
+        autoJob = true
+        job = scope.launch {
+            delay(AutoCheckRules.START_DELAY_MS)
+            if (!enabled()) return@launch
+            try {
+                val update = fetchVerified()
+                p.edit().putLong(KEY_LAST_AUTO, System.currentTimeMillis()).apply()
+                val result = evaluate(update)
+                if (result is UpdateState.Available) {
+                    // Never over a flow the user started (the manual check cancels this job).
+                    val s = _state.value
+                    if (s is UpdateState.Idle || s is UpdateState.UpToDate) _state.compareAndSet(s, result)
+                    val dismissed = p.getLong(KEY_DISMISSED, -1L).takeIf { it >= 0 }
+                    if (AutoCheckRules.shouldNotify(update.versionCode.toLong(), dismissed)) _notice.value = update
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: UpdateFailure) {
+                Log.w(TAG, "automatic update check refused: $e")
+            } catch (e: IOException) {
+                Log.w(TAG, "automatic update check failed: $e")
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "automatic update check failed: $e")
+            }
+        }
+    }
+
+    /** The setting was switched off: a running automatic check stops (a manual one goes on). */
+    fun cancelAutomatic() {
+        if (autoJob && job?.isActive == true) job?.cancel()
+        _notice.value = null
+    }
+
+    /** The notice's "Later": no notice for this version again, only for a newer one. */
+    fun dismissNotice() {
+        val update = _notice.value ?: return
+        _notice.value = null
+        if (::app.isInitialized) prefs().edit().putLong(KEY_DISMISSED, update.versionCode.toLong()).apply()
+    }
+
+    /** The notice's "Update": the notice goes, the Updates section shows the offer. */
+    fun openNotice() {
+        _notice.value = null
+        _reveal.value = true
+    }
+
+    /** The Updates section has scrolled itself into view. */
+    fun revealed() {
+        _reveal.value = false
     }
 
     private suspend fun fetchVerified(): AndroidUpdate {

@@ -301,7 +301,7 @@ class KrunkApp : Application() {
             // whatever this start is for (the engine and its notifications may not be made).
             SiteNotifications.sweepPrivate(this)
             // A downloaded update APK an earlier run left behind is deleted (direct flavour; no
-            // network: the update check runs only when the user taps it).
+            // network here: the automatic check runs from onStart below, the manual one on a tap).
             UpdateChannel.onAppStart(this)
             // The vault locks once no activity of Krunk has been on screen for the grace period.
             // A vault nobody has asked for yet is locked anyway and is not created for this.
@@ -314,6 +314,9 @@ class KrunkApp : Application() {
                         sync.onForeground()
                         // A VPN that failed or is reconnecting tries again now (plan §6.1).
                         if (vpnLazy.isInitialized()) vaultScope.launch { vpn.onForeground() }
+                        // Website build: the once-a-day manifest check if "Check for updates
+                        // automatically" is on (it waits a few seconds; nothing in the Play build).
+                        UpdateChannel.onForeground(this@KrunkApp) { core.settings.current.checkUpdatesAutomatically }
                     }
 
                     override fun onStop(owner: LifecycleOwner) {

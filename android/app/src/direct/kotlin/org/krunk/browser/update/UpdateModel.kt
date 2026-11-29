@@ -139,3 +139,32 @@ object UpdateRules {
     /** The User-Agent of Krunk's own update requests: nothing but the app and its version. */
     fun userAgent(versionName: String) = "Krunk-Android/$versionName"
 }
+
+/**
+ * When the automatic update check (setting "Check for updates automatically") runs, and when its
+ * result is shown. Only in the foreground (start and return to the app), never from a background
+ * job; only the signed manifest is fetched, never an APK.
+ */
+object AutoCheckRules {
+    /** One successful automatic check a day is enough for a phone. */
+    const val INTERVAL_MS = 24L * 60 * 60 * 1000
+
+    /** After start or return to the foreground: start-up and the first page load go first. */
+    const val START_DELAY_MS = 5_000L
+
+    /**
+     * Due when the setting is on and the last *successful* automatic check is at least
+     * [INTERVAL_MS] ago (or never happened). A clock that moved back behind the last check counts
+     * as due, so a wrong date cannot stop the check for good.
+     */
+    fun isDue(enabled: Boolean, lastSuccessMs: Long?, nowMs: Long): Boolean {
+        if (!enabled) return false
+        if (lastSuccessMs == null || lastSuccessMs <= 0) return true
+        if (nowMs < lastSuccessMs) return true
+        return nowMs - lastSuccessMs >= INTERVAL_MS
+    }
+
+    /** "Later" hides the notice for that version: only a newer one brings it back. */
+    fun shouldNotify(offerVersionCode: Long, dismissedVersionCode: Long?): Boolean =
+        dismissedVersionCode == null || offerVersionCode > dismissedVersionCode
+}

@@ -109,7 +109,7 @@ LightBrowser or older Krunk versions, and every built-in `krunk://` page is in t
 
 ## Krunk for Android (preview)
 
-Krunk for Android (0.15.1) runs on phones and tablets with Android 8 or later (`arm64-v8a`, plus an `armeabi-v7a`
+Krunk for Android (0.16.0) runs on phones and tablets with Android 8 or later (`arm64-v8a`, plus an `armeabi-v7a`
 APK for 32-bit TVs) and on Android TV / Google TV. It is built from `android/` and `ffi/` on GeckoView and shares
 Krunk's Rust `core` with the Windows app: the same address-bar rules, database layout and session format. It has
 built-in uBlock Origin, the password vault with strong-password suggestions, the VPN, and sign-in and end-to-end
@@ -117,8 +117,9 @@ encrypted sync with the same Krunk account.
 
 The signed APKs are on the [download page](https://krunk.kruxsys.com/download). Their certificate's SHA-256 is
 `C9:4B:89:15:CD:8B:39:3A:5F:C4:8B:C1:32:A6:DE:02:63:74:E7:63:37:C4:34:1C:59:DD:60:32:83:73:E6:24`, and later
-releases install over earlier ones and keep your data. Settings › About › **Check for updates** only checks when
-you tap it. Full description: [`docs/ANDROID.md`](docs/ANDROID.md); feature by feature:
+releases install over earlier ones and keep your data. The website APK checks for a new version once a day while you
+use it (only the small signed version file) and shows a notice; it never downloads without your tap. Switch this off
+in Settings › About › **Check for updates automatically** (on by default); **Check for updates** checks at once. Full description: [`docs/ANDROID.md`](docs/ANDROID.md); feature by feature:
 [`docs/ANDROID_FEATURES.md`](docs/ANDROID_FEATURES.md); building and signing:
 [`docs/ANDROID_DEV.md`](docs/ANDROID_DEV.md); release notes: [`CHANGELOG-android.md`](CHANGELOG-android.md).
 

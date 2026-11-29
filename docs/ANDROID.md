@@ -25,8 +25,13 @@ they install over this one and keep your data.
 signed update information (`/updates/android-arm64/latest.json` and its Ed25519 signature, made
 with the same key as the Windows updates) and, after you tap **Download and install**, fetches the
 one APK for your device. Krunk installs only an APK that matches the signed size and SHA-256 and
-carries the installed app's certificate; then Android's installer asks you. Krunk never checks by
-itself: not at start-up, not on a timer, not in the background (`docs/NETWORK.md`, last section).
+carries the installed app's certificate; then Android's installer asks you. **Since 0.16.0 Krunk
+also checks by itself** while "Check for updates automatically" (Settings › About › Updates) is
+on, which it is by default: at most once a day, a few seconds after you open Krunk or come back
+to it, it fetches only that signed version file. A new version shows a small notice ("Krunk X.Y.Z
+is available", **Update** or **Later**; Later hides it until a newer version comes); nothing is
+downloaded or installed without your tap. There is no background job or timer. Switch it off and
+Krunk checks only when you tap (`docs/NETWORK.md`, last section).
 **0.4.0 and older have no update check:** install the 0.5.0 APK from the website over them once;
 your data stays. A Google Play build (no update check; Play updates it) is built but not
 published yet.
@@ -95,7 +100,7 @@ tab, private tab, copy, share, save image), search or open selected text, mail a
 page dialogs (drop-down lists, alert/confirm/prompt, HTTP sign-in, file, date, time and colour
 pickers, "leave page?", "send again?", sharing), the password vault with save and fill in pages
 (since 0.3.0, below) and
-links that open a new tab; tabs with a switcher grid (long press: duplicate, close others), a
+links that open a new tab; tabs with a switcher grid that opens at the active tab (long press: duplicate, close others), a
 separate private section, recently closed,
 restore after a restart or a crash, and sleeping/discarding of background tabs; the twenty styles
 and the accent colour of the Windows browser (Settings › Appearance); a native new-tab

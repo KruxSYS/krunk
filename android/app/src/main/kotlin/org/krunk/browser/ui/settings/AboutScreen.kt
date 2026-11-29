@@ -25,7 +25,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -34,6 +36,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import org.krunk.browser.BuildConfig
 import org.krunk.browser.R
 import org.krunk.browser.ui.BrowserViewModel
@@ -118,7 +122,11 @@ fun AboutScreen(vm: BrowserViewModel) {
                 modifier = Modifier.fillMaxWidth().clickable { open(KRUXSYS_URL) },
             )
             // The website APK's update check (direct flavour); nothing in the Play build.
-            UpdateChannel.AboutSection()
+            val settings by vm.settings.collectAsStateWithLifecycle()
+            val scope = rememberCoroutineScope()
+            UpdateChannel.AboutSection(settings.checkUpdatesAutomatically) { on ->
+                scope.launch { vm.updateSettings { it.copy(checkUpdatesAutomatically = on) } }
+            }
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(
                 stringResource(R.string.about_licenses),

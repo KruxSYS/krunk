@@ -13,10 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,22 +29,31 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import org.krunk.browser.BuildConfig
 import org.krunk.browser.R
+import org.krunk.browser.ui.tv.LocalIsTv
 import org.krunk.browser.ui.tv.launchOrSay
 
 /**
@@ -52,17 +66,88 @@ object UpdateChannel {
     /** Process start: removes a leftover update file. Never contacts the server. */
     fun onAppStart(context: Context) = UpdateController.onAppStart(context)
 
-    /** The "Updates" part of Settings › About. */
+    /**
+     * Krunk came to the foreground (also at start): the once-a-day automatic manifest check, if
+     * [enabled] (the setting "Check for updates automatically") says so.
+     */
+    fun onForeground(context: Context, enabled: () -> Boolean) = UpdateController.autoCheck(context, enabled)
+
+    /** The "Updates" part of Settings › About, with the automatic-check switch. */
     @Composable
-    fun AboutSection() = UpdateSection()
+    fun AboutSection(autoCheck: Boolean, onAutoCheck: (Boolean) -> Unit) = UpdateSection(autoCheck) { on ->
+        if (!on) UpdateController.cancelAutomatic()
+        onAutoCheck(on)
+    }
+
+    /** Over the browser: "Krunk X.Y.Z is available" from the automatic check, Update or Later. */
+    @Composable
+    fun Notice(onOpen: () -> Unit, modifier: Modifier = Modifier) = UpdateNotice(onOpen, modifier)
+}
+
+@Composable
+private fun UpdateNotice(onOpen: () -> Unit, modifier: Modifier) {
+    val update by UpdateController.notice.collectAsState()
+    val offer = update ?: return
+    val tv = LocalIsTv.current
+    val focus = remember { FocusRequester() }
+    Surface(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 8.dp).widthIn(max = 560.dp).fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.inverseSurface,
+        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Row(
+            Modifier.padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+            Spacer(Modifier.width(12.dp))
+            Text(
+                stringResource(R.string.update_notice, offer.version),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            val actionColor = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.inversePrimary)
+            TextButton(onClick = { UpdateController.dismissNotice() }, colors = actionColor) {
+                Text(stringResource(R.string.update_notice_later))
+            }
+            TextButton(
+                onClick = {
+                    UpdateController.openNotice()
+                    onOpen()
+                },
+                colors = actionColor,
+                modifier = Modifier.focusRequester(focus),
+            ) { Text(stringResource(R.string.update_notice_update)) }
+        }
+    }
+    // TV: the remote needs a focused element to reach the notice (the page view holds the focus).
+    LaunchedEffect(offer, tv) {
+        if (tv) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
+    }
 }
 
 private fun size(context: Context, bytes: Long) = Formatter.formatShortFileSize(context, bytes)
 
 @Composable
-private fun UpdateSection() {
+private fun UpdateSection(autoCheck: Boolean, onAutoCheck: (Boolean) -> Unit) {
     val context = LocalContext.current
     val state by UpdateController.state.collectAsState()
+    val reveal by UpdateController.reveal.collectAsState()
+    val revealer = remember { BringIntoViewRequester() }
+    LaunchedEffect(reveal) {
+        if (reveal) {
+            // After the first layout of About: then the section has its place.
+            withFrameNanos { }
+            revealer.bringIntoView()
+            UpdateController.revealed()
+        }
+    }
     var showNotes by remember { mutableStateOf(false) }
     val host = Uri.parse(BuildConfig.UPDATE_BASE_URL).host ?: BuildConfig.UPDATE_BASE_URL
 
@@ -92,7 +177,7 @@ private fun UpdateSection() {
             UpdateController.check(context)
         },
     )
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).bringIntoViewRequester(revealer)) {
         when (val s = state) {
             UpdateState.Idle -> Unit
 
@@ -189,6 +274,19 @@ private fun UpdateSection() {
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.update_auto)) },
+        supportingContent = { Text(stringResource(R.string.update_auto_help, host)) },
+        trailingContent = { Switch(checked = autoCheck, onCheckedChange = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.fillMaxWidth().toggleable(
+            value = autoCheck,
+            role = Role.Switch,
+            onValueChange = onAutoCheck,
+        ),
+    )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(
             stringResource(R.string.update_help, host, BuildConfig.VERSION_NAME),
             style = MaterialTheme.typography.bodySmall,

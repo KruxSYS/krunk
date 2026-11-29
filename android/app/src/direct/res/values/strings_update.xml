@@ -3,7 +3,12 @@
 <resources>
     <string name="update_title">Updates</string>
     <string name="update_check">Check for updates</string>
-    <string name="update_check_help">Krunk never checks by itself.</string>
+    <string name="update_check_help">Checks now, whatever the switch below says.</string>
+    <string name="update_auto">Check for updates automatically</string>
+    <string name="update_auto_help">Once a day, while you use Krunk, it fetches only the small signed version file from %1$s. It never downloads or installs anything without asking you.</string>
+    <string name="update_notice">Krunk %1$s is available</string>
+    <string name="update_notice_update">Update</string>
+    <string name="update_notice_later">Later</string>
     <string name="update_checking">Checking…</string>
     <string name="update_up_to_date">Krunk %1$s is up to date.</string>
     <string name="update_available">Krunk %1$s is available</string>
@@ -17,7 +22,7 @@
     <string name="update_try_again">Try again</string>
     <string name="update_ok">OK</string>
     <string name="update_detail">Details: %1$s</string>
-    <string name="update_help">What this sends: Krunk contacts %1$s only when you tap \"Check for updates\" (it fetches the update information and its signature) and when you tap \"Download and install\" (it fetches the one APK for this device). The requests carry nothing but the request itself and the User-Agent \"Krunk-Android/%2$s\": no identifiers, no cookies, no settings. The server sees your IP address, as with any request. Krunk checks the signature with the key built into it, and the APK\'s size, SHA-256, package and signing certificate, before Android\'s installer asks you.</string>
+    <string name="update_help">What this sends: Krunk contacts %1$s when you tap \"Check for updates\" and, while \"Check for updates automatically\" is on, once a day while you use Krunk (both fetch only the update information and its signature) and when you tap \"Download and install\" (it fetches the one APK for this device). The requests carry nothing but the request itself and the User-Agent \"Krunk-Android/%2$s\": no identifiers, no cookies, no settings. The server sees your IP address, as with any request. Krunk checks the signature with the key built into it, and the APK\'s size, SHA-256, package and signing certificate, before Android\'s installer asks you.</string>
     <string name="update_permission_title">Allow Krunk to install the update?</string>
     <string name="update_permission_text">Android asks once whether Krunk may install apps. Krunk uses this only to hand Android the Krunk update you just downloaded and that passed every check; Android still asks you before it installs. On the next screen, switch on \"Allow from this source\", then come back.</string>
     <string name="update_permission_open">Open settings</string>

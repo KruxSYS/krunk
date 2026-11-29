@@ -109,7 +109,7 @@ Krunk's no-Google-contact promise; alternative: …*, unless the operator overri
 | Lazy restore (only the active tab loads) | yes — Memory | done (v) | — | 1 |
 | Session restore on start; restore after process death | yes — 0.3.0 | done (v) (+ Gecko `SessionState` per tab for back/forward) | `SessionState` | 1 |
 | "Restore tabs" prompt after a crash | partial (always restores) | done | — | 1 |
-| Tab switcher grid with thumbnails, close, swipe-to-close, close all, search | tab list ▾ with filter — 0.11.0; previews on hover — 0.15.0 | done (v) | `GeckoView.capturePixels` | 1 |
+| Tab switcher grid with thumbnails, close, swipe-to-close, close all, search; opens at the active tab (0.16.0) | tab list ▾ with filter — 0.11.0; previews on hover — 0.15.0 | done (v) | `GeckoView.capturePixels` | 1 |
 | Tab counter in the toolbar | n/a | done (v) | — | 1 |
 | Private tabs (no history, in-memory data, distinct theme) | yes — Usage › Private tabs | done (v) | `usePrivateMode` | 1 |
 | Recently closed (reopen) | partial — Ctrl+Shift+T stack, memory only | done (v) (list, persisted; a documented deviation) | — | 1 |
@@ -268,7 +268,7 @@ Krunk's no-Google-contact promise; alternative: …*, unless the operator overri
 | AI agent (BYO provider) | yes — 0.12.0 | roadmap | — | 5 |
 | Userscripts, macros | yes — 0.12.0 | roadmap (userscripts via a bundled WebExtension) | — | 5 |
 | VPN (WireGuard/OpenVPN, Krunk-only) | yes — 0.14.0 | **yes (0.10.0):** Settings › Privacy & security › VPN; WireGuard and OpenVPN in user space inside Krunk's process (no `VpnService`, other apps unaffected), engine routed by a `krunk-guard` channel filter (SOCKS5 with a per-session credential), Krunk's own requests through the same proxy; fail-closed; Everywhere / Private tabs only; address-bar mark and sheet | — | done |
-| Update channel (signed manifest) | yes — Updates | **yes (0.5.0, website APK only):** Settings › About › Check for updates; channel `android-arm64`, Ed25519-signed with the Windows update key; only when the user taps it (no start-up, timer or background check); size, SHA-256, package, versionCode and signing certificate checked before the system installer. The Play build has none (Play updates it); F-Droid later, if there is demand | — | done |
+| Update channel (signed manifest) | yes — Updates | **yes (0.5.0, website APK only):** Settings › About › Check for updates; channel `android-arm64`, Ed25519-signed with the Windows update key; since 0.16.0 also "Check for updates automatically" (default on): the manifest once a day in the foreground, a notice with Update / Later, never a download without a tap (no timer or background job); size, SHA-256, package, versionCode and signing certificate checked before the system installer. The Play build has none (Play updates it); F-Droid later, if there is demand | — | done |
 | Default browser flow | yes — 0.12.1 | roadmap (`RoleManager.ROLE_BROWSER` request) | — | 3 |
 | Custom Tabs for other apps | n/a | roadmap (`CustomTabsService`) | — | 4 |
 

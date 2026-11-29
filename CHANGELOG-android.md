@@ -3,6 +3,23 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.16.0 — 2026-11-29
+
+- **Krunk tells you when there is an update.** The Krunk APK from the website now looks for a new
+  version by itself: once a day, a few seconds after you open Krunk or come back to it, it fetches
+  only the small signed version file from krunk.kruxsys.com. When a new version is out, a small
+  notice says "Krunk X.Y.Z is available": **Update** opens Settings › About with the offer, where
+  **Download and install** works as before, and **Later** hides the notice until an even newer
+  version comes. Nothing is downloaded or installed without your tap, and nothing runs while
+  Krunk is in the background. It is on by default; switch it off in Settings › About ›
+  **Check for updates automatically**. The Google Play build has no update check (Play updates
+  it).
+- **The tab switcher opens at your tab.** With many tabs open, the tab grid now opens scrolled to
+  the tab you are on, so you see it at once. Switching between Normal and Private shows that
+  section's current tab (or the top). Closing or adding tabs in the switcher no longer moves the
+  grid. On Android TV the remote starts on the current tab's card; this, and the update notice
+  with the remote, were only tried on the emulator, not on a real TV.
+
 ## 0.15.1 — 2026-11-28
 
 - **Tap the completed address to take it.** When the address bar completes what you type (the

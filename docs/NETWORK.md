@@ -219,20 +219,24 @@ the app's other requests of its own.
 Only the **website APK** (`direct` flavour) has an update check. The Google Play build (`play`)
 has no update code, so it makes none of these requests and has no permission to install apps.
 
-The check runs only when the user starts it, at two moments:
+The check runs when the user starts it, and (since 0.16.0) by itself while the setting **Check for
+updates automatically** (Settings › About › Updates, on by default) is on:
 
 | When | Requests | Sent |
 |---|---|---|
 | The user taps **Settings › About › Check for updates** | `GET https://krunk.kruxsys.com/updates/android-arm64/latest.json`, then `GET …/latest.json.sig` | the request line, `Host`, `User-Agent: Krunk-Android/<version>`, `Accept-Encoding: identity`, `Cache-Control: no-cache`, `Connection` |
+| Setting on: Krunk was started or came back to the foreground, the last successful automatic check is at least 24 h old, and no other check runs (it waits 5 s first) | the same two `GET`s, nothing else: never the APK | the same headers |
 | The user taps **Download and install** on an offered version | `GET https://krunk.kruxsys.com/download/android/<version>/Krunk-android-<version>-<abi>-release.apk`, just the one APK for this device | the same headers |
 
 - No query string and no identifiers: no installation id, device model, Android version or
   settings. No cookies: the requests go through Android's own HTTP stack, not the engine, so no
   site data and no Gecko profile are involved. Redirects are not followed. The server sees the
   IP address, as with any request.
-- **Nothing else:** no check at start-up, no timer, no WorkManager or JobScheduler job, no push.
-  At start-up the app only deletes an update file a previous run left in its own storage, which
-  makes no request. There is no "check automatically" setting.
+- **Nothing else:** no timer, no WorkManager or JobScheduler job, no push, nothing while Krunk is
+  in the background. With the setting off there is no check at start-up either (0.5.0–0.15.x had
+  no automatic check at all). At start-up the app also deletes an update file a previous run left
+  in its own storage, which makes no request. A version the automatic check finds is only shown
+  (a notice in the browser and the offer in Settings › About); the download needs the user's tap.
 - The release notes come inside the signed manifest, so reading them needs no third request.
 - What the app trusts: an Ed25519 signature over the exact manifest bytes, checked with the
   public key built into the app (`assets/keys/update-signing.pub`, the same key that signs the

@@ -91,6 +91,7 @@ import org.krunk.browser.ui.tv.TvMode
 import org.krunk.browser.ui.tv.TvPageKeys
 import org.krunk.browser.ui.tv.TvSafeArea
 import org.krunk.browser.ui.tv.TvToolbarMargins
+import org.krunk.browser.update.UpdateChannel
 import org.krunk.ffi.ToolbarPosition
 
 /**
@@ -531,6 +532,15 @@ fun BrowserScreen(vm: BrowserViewModel) {
                     .align(Alignment.BottomCenter)
                     .padding(bottom = if (!top && chromeVisible) chromeHeight else 0.dp),
             )
+            // A new version the automatic update check found (website build only).
+            if (onTop) {
+                UpdateChannel.Notice(
+                    onOpen = { vm.push(Screen.About) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (!top && chromeVisible) chromeHeight else 0.dp),
+                )
+            }
             if (onTop) RestoreTabsPrompt(vm)
         }
     }

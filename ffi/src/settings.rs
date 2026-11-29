@@ -104,6 +104,10 @@ struct Extras {
     /// Update filter lists (and the engine's certificate security data) without being asked.
     /// Off by default: nothing is fetched unless the user triggers it.
     filter_auto_update: bool,
+    /// Check the update server for a new version by itself (direct/website build only): once a
+    /// day, in the foreground, only the small signed manifest. On by default, like Windows'
+    /// `check_updates_automatically`; a row written before 0.16.0 has no key and gets the default.
+    check_updates_automatically: bool,
 }
 
 impl Default for Extras {
@@ -114,6 +118,7 @@ impl Default for Extras {
             follow_system_font: true,
             force_zoom: false,
             filter_auto_update: false,
+            check_updates_automatically: true,
         }
     }
 }
@@ -135,6 +140,10 @@ impl Extras {
             follow_system_font: v.get("followSystemFont").and_then(Value::as_bool).unwrap_or(d.follow_system_font),
             force_zoom: v.get("forceZoom").and_then(Value::as_bool).unwrap_or(d.force_zoom),
             filter_auto_update: v.get("filterAutoUpdate").and_then(Value::as_bool).unwrap_or(d.filter_auto_update),
+            check_updates_automatically: v
+                .get("checkUpdatesAutomatically")
+                .and_then(Value::as_bool)
+                .unwrap_or(d.check_updates_automatically),
         }
     }
 }
@@ -199,6 +208,9 @@ pub struct AndroidSettings {
     /// "Update automatically": filter lists and the engine's security data may be fetched
     /// without a user action. Default off.
     pub filter_auto_update: bool,
+    /// "Check for updates automatically" (Settings › About › Updates, website build only): the
+    /// signed version file is fetched once a day while Krunk is in use. Default on.
+    pub check_updates_automatically: bool,
 }
 
 impl AndroidSettings {
@@ -260,6 +272,7 @@ impl AndroidSettings {
             follow_system_font: extras.follow_system_font,
             force_zoom: extras.force_zoom,
             filter_auto_update: extras.filter_auto_update,
+            check_updates_automatically: extras.check_updates_automatically,
         }
     }
 
@@ -333,6 +346,7 @@ impl AndroidSettings {
             follow_system_font: self.follow_system_font,
             force_zoom: self.force_zoom,
             filter_auto_update: self.filter_auto_update,
+            check_updates_automatically: self.check_updates_automatically,
         };
         serde_json::to_string(&e).unwrap_or_else(|_| "{}".to_string())
     }
@@ -473,6 +487,40 @@ mod tests {
         // The shared row carries the Windows field name.
         let shared = store.kv_get("settings".into()).unwrap().unwrap();
         assert!(shared.contains("\"adblockEnabled\":false"), "{shared}");
+    }
+
+    #[test]
+    fn update_check_is_automatic_by_default() {
+        assert!(default_settings().check_updates_automatically);
+        // Rows written by 0.1.0 and by 0.15.x (no key yet): on, the other fields kept.
+        for row in [EXTRAS_0_1_0, r#"{"toolbarPosition":"bottom","textScale":1.25,"filterAutoUpdate":true}"#] {
+            let store = KrunkStore::in_memory().unwrap();
+            store.kv_set(EXTRAS_KEY.into(), row.into()).unwrap();
+            let s = store.load_settings().unwrap();
+            assert!(s.check_updates_automatically, "{row}");
+            assert_eq!(s.toolbar_position, ToolbarPosition::Bottom);
+        }
+        let store = KrunkStore::in_memory().unwrap();
+        store.kv_set(EXTRAS_KEY.into(), r#"{"checkUpdatesAutomatically":"no"}"#.into()).unwrap();
+        assert!(store.load_settings().unwrap().check_updates_automatically);
+    }
+
+    #[test]
+    fn automatic_update_check_off_survives_a_reload() {
+        let store = KrunkStore::in_memory().unwrap();
+        let mut s = store.load_settings().unwrap();
+        s.check_updates_automatically = false;
+        s.filter_auto_update = true;
+        store.save_settings(s.clone()).unwrap();
+        let back = store.load_settings().unwrap();
+        assert_eq!(back, s);
+        assert!(!back.check_updates_automatically);
+        assert!(back.filter_auto_update);
+        let extras = store.kv_get(EXTRAS_KEY.into()).unwrap().unwrap();
+        assert!(extras.contains("\"checkUpdatesAutomatically\":false"), "{extras}");
+        // Android-only: the shared row (Windows' own check_updates_automatically) is untouched.
+        let shared: Settings = serde_json::from_str(&store.kv_get("settings".into()).unwrap().unwrap()).unwrap();
+        assert_eq!(shared.check_updates_automatically, Settings::default().check_updates_automatically);
     }
 
     #[test]

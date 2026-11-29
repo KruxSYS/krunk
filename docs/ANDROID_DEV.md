@@ -266,6 +266,12 @@ copied to `dist/play/` with the listing drafts from `android/play/`. Nothing is 
 **Update tests** (`android/scripts/a6/`): `updserver.py` is the update server the qa build talks to
 (proxy to the staging site, or a folder of tampered fixtures from `make-fixtures.sh`, logging every
 request); `a6.sh installover inapp quiet tampersig tamperapk` are the checks 9a–9e of the 0.5.0 brief.
+Since 0.16.0 the direct build checks by itself once a day ("Check for updates automatically", on by
+default; last successful automatic check and the version "Later" hid in the app's
+`shared_prefs/krunk_update.xml`, keys `lastAutoCheckMs` and `dismissedVersionCode`): `a6.sh quiet`
+expects no request, so switch the setting off first (Settings › About) or expect the two manifest
+requests about 5 s after the start. Delete that prefs file (root on the emulator, app stopped) to
+make the next start check again.
 
 ## QA images (0.5.0)
 Evidence under `.pipeline/evidence-android-0.5.0/`.
