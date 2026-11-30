@@ -733,8 +733,10 @@
       // A preset's values are shown but not the user's: they stay as saved.
       if (input.disabled && input.closest('.protection-part')) return;
       // A save reply for another field must not overwrite what the user is
-      // typing here; this field is saved on its own change event.
-      if (input === document.activeElement) return;
+      // typing here; this field is saved on its own change event. 0.31.0: only fields that take
+      // typing: a focused checkbox or radio (krunk://settings#casting focuses the switch with
+      // that id before getSettings answers) always shows the stored value.
+      if (input === document.activeElement && input.type !== 'checkbox' && input.type !== 'radio') return;
       const v = getPath(settings, input.dataset.key);
       if (input.type === 'checkbox') input.checked = !!v;
       else if (input.tagName === 'SELECT' && input.dataset.type === 'number') {

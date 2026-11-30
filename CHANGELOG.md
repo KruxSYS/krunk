@@ -9,6 +9,8 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   too). The previous (or next) page opens in a background tab next to the current one, with the
   tab's back and forward history, so Back and Forward keep working there. The current tab stays
   where it is.
+- **Fixed:** Settings opened from a link to a section (for example Casting) could show a switch
+  as off when it was on.
 
 ## 0.30.3 — 2026-11-30
 

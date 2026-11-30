@@ -192,6 +192,8 @@ module.exports = (h) => {
     window.__castSt = st;
     hd.getSettings = () => ({ settings: st.settings, restartRequired: false, dnsPresets: [], wallpapers: [], userAgents: [], defaultUserAgent: 'Mozilla/5.0',
       about: { version: '0.30.0', cef: '156.0.15', chromium: '156.0.8078.80', dataDir: 'C:\\Users\\me\\AppData\\Local\\Krunk' } });
+    // 0.31.0: `slowMs`: getSettings answers late (the page has focused #casting by then).
+    if (arg.slowMs) { const fast = hd.getSettings; hd.getSettings = (m) => new Promise((res) => setTimeout(() => res(fast(m)), arg.slowMs)); }
     hd.saveSettings = (m) => { const restart = m.settings.casting !== arg.defaults.casting; st.settings = m.settings; return { settings: m.settings, restartRequired: restart }; };
     hd.getAllowlist = () => [];
     hd.bounceStatus = () => ({ watched: 0, cleanedTotal: 0, lastCleanupMs: 0 });
@@ -212,9 +214,6 @@ module.exports = (h) => {
       const { page, errors } = await openPage(browser, 'https://krunk.invalid/settings.html#casting', { width: 1100, height: 760 }, 1, castSettingsMock, { defaults: d });
       await emit(page, { event: 'theme', theme: theme });
       await page.waitForSelector('#casting');
-      // The checkbox exists before getSettings answers: wait for the loaded value (a race made
-      // this flaky, 0.31.0 M0; the click then turned casting on instead of off).
-      await page.waitForFunction(() => document.getElementById('casting').checked, null, { timeout: 3000 }).catch(() => {});
       check(await page.locator('#casting-card').isVisible(), theme + ': #casting opens Permissions at the Casting card');
       check(await page.isChecked('#casting'), theme + ': the switch is on');
       check((await page.textContent('#casting-card')).includes('restart'), theme + ': marked restart');
@@ -230,5 +229,19 @@ module.exports = (h) => {
     }
   }
 
-  return { testCastPopup, testCastMenu, testCastButton, testCastSettings };
+  // 0.31.0 (found in M0): krunk://settings#casting focuses the switch (its id is the fragment)
+  // before getSettings answers. render() used to skip the focused field, so the switch showed
+  // off while casting was on. A slow reply makes the race certain.
+  async function testCastSettingsSlow(browser) {
+    console.log('settings: Casting, slow getSettings');
+    const { page, errors } = await openPage(browser, 'https://krunk.invalid/settings.html#casting', { width: 1100, height: 760 }, 1,
+      castSettingsMock, { defaults: defaults(), slowMs: 400 });
+    await page.waitForFunction(() => document.getElementById('about').textContent.startsWith('Krunk'), null, { timeout: 5000 });
+    check(await page.evaluate(() => document.activeElement && document.activeElement.id === 'casting'), 'the #casting jump focused the switch (the race is real)');
+    check(await page.isChecked('#casting'), 'the focused switch shows the stored value (on)');
+    check(errors.length === 0, 'no console errors (' + errors.join(' | ') + ')');
+    await page.context().close();
+  }
+
+  return { testCastPopup, testCastMenu, testCastButton, testCastSettings, testCastSettingsSlow };
 };
