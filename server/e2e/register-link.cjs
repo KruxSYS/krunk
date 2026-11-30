@@ -1,5 +1,5 @@
 // End-to-end test of one-step registration (service 2026-11-17) on a staging stack: register →
-// the mail link → signed in, and the Krunk that asked (the /link tab) linked by itself.
+// the mail link → signed in → /link confirmation (one tick, no password) → the Krunk that asked is linked.
 //   NODE_PATH=/usr/lib/node_modules/@playwright/mcp/node_modules \
 //     node server/e2e/register-link.cjs http://dind:10017 stage-browser <screenshot dir>
 // Staging as for link.cjs (staging.env test values, server/e2e/mailsink.sh up). The browser sees
@@ -165,16 +165,25 @@ async function pollUntilDone(deviceCode, maxS) {
     const mailTab = await newPage(ctx1);
     await watchPasswordPrompt(mailTab, '#form');
     await mailTab.goto(link1);
-    await mailTab.waitForURL(`${BASE}/account/`);
-    await mailTab.waitForSelector('#overview:not([hidden])');
+    // Since the 2026-11-30 audit (A1-02) the mail link approves nothing: the page goes on to /link,
+    // which shows the device (name, IP, location, age, validity); one tick + Approve, no password.
+    await mailTab.waitForURL(/\/link(\?|$)/);
+    await mailTab.waitForSelector('#approve-form:not([hidden])');
     ok(!(await mailTab.evaluate(() => sessionStorage.getItem('pwSeen') === '1')), 'same browser: no password field was shown');
-    ok((await mailTab.textContent('#me-email')) === EMAIL1, 'same browser: signed in on /account/');
-    await shot(mailTab, 'register-link-2a-verified-same-browser-account');
-    await tab.waitForSelector('#done:not([hidden])', { timeout: 15000 });
-    const tabText = await tab.textContent('#done');
-    ok(/signed in/i.test(tabText) && /This Krunk browser is now signed in/.test(tabText), `the /link tab flipped: ${tabText.replace(/\s+/g, ' ').trim()}`);
-    ok(tab.url().startsWith(`${BASE}/account/register`), 'the tab stays (no /link)');
-    await shot(tab, 'register-link-2b-krunk-tab-linked');
+    ok((await mailTab.textContent('#d-label')) === 'Krunk on Windows 11', 'the confirmation names the device');
+    ok(((await mailTab.textContent('#d-ip')) || '').length > 0 && ((await mailTab.textContent('#d-expires')) || '').length > 0, 'the confirmation shows IP and validity');
+    await shot(mailTab, 'register-link-2a-confirm-device');
+    const early = await Promise.race([pollA.then(() => 'done'), new Promise((r) => setTimeout(() => r('pending'), 3000))]);
+    ok(early === 'pending', 'nothing approved before the click (Krunk still polls)');
+    await mailTab.check('input[name=same]');
+    await mailTab.click('#approve-form button[type=submit]');
+    await mailTab.waitForSelector('#done:not([hidden])', { timeout: 15000 });
+    ok(/Approved/.test(await mailTab.textContent('#done')), 'approved on /link');
+    ok(!(await mailTab.evaluate(() => sessionStorage.getItem('pwSeen') === '1')), 'no re-auth prompt on approve');
+    await shot(mailTab, 'register-link-2b-approved');
+    // The registering tab (Krunk's own tab) goes on to /link as well.
+    await tab.waitForURL(/\/link(\?|$)/, { timeout: 15000 });
+    ok(true, 'the registering tab went on to /link');
 
     // ---- (3) Krunk gets its tokens; the device is listed; the device_linked mail ------------
     const tokens = await pollA;
