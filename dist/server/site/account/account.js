@@ -639,11 +639,16 @@
     if (typeof svgText !== 'string') return false;
     var doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
     var root = doc.documentElement;
-    if (!root || root.nodeName !== 'svg' || doc.getElementsByTagName('script').length ||
-        doc.getElementsByTagName('foreignObject').length) return false;
+    // An allowlist (audit A1-08): the QR from qr.rs is one <svg> with <path>/<rect> children,
+    // all in the SVG namespace, and only these attributes. Anything else is refused.
+    var NS = 'http://www.w3.org/2000/svg';
+    var TAGS = { svg: 1, path: 1, rect: 1 };
+    var ATTRS = { xmlns: 1, version: 1, width: 1, height: 1, viewBox: 1, 'shape-rendering': 1, fill: 1, d: 1, x: 1, y: 1 };
+    if (!root || root.namespaceURI !== NS || root.localName !== 'svg') return false;
     var all = [root].concat(Array.prototype.slice.call(root.getElementsByTagName('*')));
     var bad = all.some(function (n) {
-      return Array.prototype.some.call(n.attributes, function (a) { return /^on/i.test(a.name) || /href$/i.test(a.name); });
+      if (n.namespaceURI !== NS || !TAGS[n.localName] || n.prefix || (n !== root && n.localName === 'svg')) return true;
+      return Array.prototype.some.call(n.attributes, function (a) { return !ATTRS[a.name]; });
     });
     if (bad) return false;
     box.appendChild(document.importNode(root, true));

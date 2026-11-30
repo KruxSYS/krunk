@@ -14,5 +14,15 @@ mod tests {
         let s = super::svg("https://krunk.kruxsys.com/pair#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap();
         assert!(s.contains("<svg") && s.ends_with("</svg>"), "{s}");
         assert!(!s.contains("<script"));
+        // The site's allowlist (account.js showQr, audit A1-08) takes only these: keep in step.
+        let body = s.trim_start_matches(|c| c != '<').split_once("?>").map_or(s.as_str(), |(_, b)| b);
+        for tag in body.split('<').skip(1).filter(|t| !t.starts_with('/')) {
+            let name: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            assert!(["svg", "path", "rect"].contains(&name.as_str()), "tag {name}");
+            for attr in tag.split_whitespace().skip(1).filter_map(|a| a.split_once('=')).map(|(n, _)| n) {
+                let ok = ["xmlns", "version", "width", "height", "viewBox", "shape-rendering", "fill", "d", "x", "y"];
+                assert!(ok.contains(&attr), "attribute {attr} on {name}");
+            }
+        }
     }
 }
