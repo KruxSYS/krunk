@@ -28,8 +28,10 @@
   <div id="auto" class="card" hidden>
     <p>Krunk asks to sign this browser in to the account <strong id="auto-email"></strong>.</p>
     <p>Continue only if that is your account and you just chose to open it from Krunk.</p>
-    <button id="auto-go" type="button" class="primary">Continue</button>
-    <button id="auto-no" type="button">Use another account</button>
+    <div class="row-buttons">
+      <button id="auto-go" type="button" class="primary">Continue</button>
+      <button id="auto-no" type="button">Use another account</button>
+    </div>
   </div>
   <form id="form" class="card" hidden novalidate>
     <label>Email <input name="email" type="email" autocomplete="username" required maxlength="254"></label>

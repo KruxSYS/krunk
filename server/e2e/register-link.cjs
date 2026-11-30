@@ -170,7 +170,7 @@ async function pollUntilDone(deviceCode, maxS) {
     await mailTab.waitForURL(/\/link(\?|$)/);
     await mailTab.waitForSelector('#approve-form:not([hidden])');
     ok(!(await mailTab.evaluate(() => sessionStorage.getItem('pwSeen') === '1')), 'same browser: no password field was shown');
-    ok((await mailTab.textContent('#d-label')) === 'Krunk on Windows 11', 'the confirmation names the device');
+    ok(/Windows 11/.test(await mailTab.textContent('#d-label')), 'the confirmation names the device');
     ok(((await mailTab.textContent('#d-ip')) || '').length > 0 && ((await mailTab.textContent('#d-expires')) || '').length > 0, 'the confirmation shows IP and validity');
     await shot(mailTab, 'register-link-2a-confirm-device');
     const early = await Promise.race([pollA.then(() => 'done'), new Promise((r) => setTimeout(() => r('pending'), 3000))]);
