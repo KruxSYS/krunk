@@ -169,7 +169,7 @@ function totp(secret, offsetSteps) {
 
   // Sign out, sign in again with the second step.
   await page.click('#logout');
-  await page.waitForURL(`${BASE}/account/login`);
+  await page.waitForURL(/\/account\/login(\?signed_out=1)?$/);
   const after = await page.evaluate(() => fetch('/api/v1/web/me', { credentials: 'same-origin' }).then((r) => r.status));
   ok(after === 401, 'signed out: web/me is 401');
   await page.waitForSelector('#form:not([hidden])');
@@ -194,7 +194,7 @@ function totp(secret, offsetSteps) {
   await page.waitForSelector('#totp-start:not([hidden])');
   ok(true, 'totp off');
   await page.click('#logout');
-  await page.waitForURL(`${BASE}/account/login`);
+  await page.waitForURL(/\/account\/login(\?signed_out=1)?$/);
 
   // Reset the password from the mail link.
   await page.goto(`${BASE}/account/reset`);
