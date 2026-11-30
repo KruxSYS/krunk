@@ -118,7 +118,7 @@ async fn another_browser_needs_the_password_once() {
 }
 
 #[tokio::test]
-async fn registering_from_a_krunk_tab_links_that_krunk() {
+async fn registering_from_a_krunk_tab_goes_on_to_link_confirmation() {
     let Some(e) = env().await else { return };
     let d = Device::new();
     let (dc, uc) = d.authorize(&e).await;
@@ -135,8 +135,12 @@ async fn registering_from_a_krunk_tab_links_that_krunk() {
     let link = link_token(&e.db, "krunk@example.org", "verify").await;
     let r = b.post(&e, "verify-email", json!({"token": link})).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(r.body["link"], "linked");
-    assert_eq!(r.body["linked"], json!({"label": "Krunk on Windows 11", "platform": "windows"}));
+    // Since audit A1-02 the mail link approves nothing: the page goes on to /link, where the
+    // user confirms the device (no password, the session is fresh).
+    assert_eq!((r.body["link"].clone(), r.body["next"].as_str()), (Value::Null, Some(next.as_str())));
+    assert_eq!(err(&d.poll(&e, &dc).await), "authorization_pending");
+    let r = b.post(&e, &format!("link/{uc}/approve"), json!({"confirm_code": uc})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     // Krunk's next poll gets its tokens; the device is on the account, and the mail went out.
     let r = d.poll(&e, &dc).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
@@ -152,7 +156,7 @@ async fn registering_from_a_krunk_tab_links_that_krunk() {
     let mut tab = Browser::at(d.ip);
     tab.ua = CHROME;
     let r = poll(&e, &mut tab, &token).await;
-    assert_eq!((r.body["link"].as_str(), r.body["linked"]["platform"].as_str()), (Some("linked"), Some("windows")));
+    assert_eq!((r.body["link"].clone(), r.body["next"].as_str()), (Value::Null, Some(next.as_str())));
 }
 
 #[tokio::test]
@@ -226,7 +230,10 @@ async fn an_expired_denied_or_full_link_still_verifies() {
         let link = link_token(&e.db, email, "verify").await;
         let r = b.post(&e, "verify-email", json!({"token": link})).await;
         assert_eq!(r.status, StatusCode::OK, "{email}: {}", r.raw);
-        assert_eq!((r.body["link"].as_str(), r.body["linked"].clone()), (Some("unavailable"), Value::Null), "{email}");
+        // A full account is no longer found at verification (nothing is approved there since
+        // audit A1-02): the grant is still pending and /link reports the quota.
+        let want = if *email == "full@example.org" { None } else { Some("unavailable") };
+        assert_eq!((r.body["link"].as_str(), r.body["linked"].clone()), (want, Value::Null), "{email}");
         assert_eq!(b.get(&e, "me").await.body["email_verified"], true, "{email}");
     }
     let n: i64 =

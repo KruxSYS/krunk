@@ -159,8 +159,10 @@ Usage, Activity with full IPs, the data download, sync reset and account deletio
 (PROTOCOL §11.2). New mails: `qr_sign_in`, `sync_reset`, `account_deleted`.
 
 **One-step registration (service 2026-11-17).** Register → click the link in the mail → signed
-in. When the registration started from Krunk's **Sign in** (the `/link?code=…` tab), that Krunk
-is signed in to the new account too, with no further sign-in, code check or password.
+in. When the registration started from Krunk's **Sign in** (the `/link?code=…` tab), the page
+then goes on to `/link`, where you confirm that Krunk with one click (since 2026-11-30: the
+device, its IP address, location, age and how long the code is valid, plus the tick box). No
+further password is asked, because the session is fresh.
 - **`next` is kept.** The sign-in and registration pages pass `?next=` to each other, and only
   paths the site's `safeNext()` accepts (`/link?code=…`, `/account/`, `/account/#add-device`,
   `/account/#export`, `/account/delete`). The server keeps the same list (`accounts.rs::safe_next`).
@@ -188,7 +190,9 @@ is signed in to the new account too, with no further sign-in, code check or pass
   - the grant is pending and unexpired;
   - the grant was asked for by Krunk's own client (the user agent stored at `link/authorize`
     parses as `Krunk/x.y`);
-  - the register request comes from the **same client IP** as the grant.
+  - the register request comes from the **same client IP** as the grant, and both addresses are
+    public (since 2026-11-30: a private address on either side, as when the api doesn't trust
+    Caddy yet, never matches).
 
   Otherwise the code is ignored and `/link` works as always. This is checked on the grant's user
   agent, not the register request's, because Krunk's tabs send the engine's user agent (Chrome on
@@ -196,11 +200,12 @@ is signed in to the new account too, with no further sign-in, code check or pass
   someone else (device-code phishing).
   - An attached grant waits an hour (`AUTO_LINK_TTL_S`), and `link/token` keeps answering
     `authorization_pending`. The extension is done for every address alike.
-  - Verifying approves it for the new account through the shared `approve_grant`: device quota,
-    `short`, device row, the `device_linked` mail and the event. This runs in a savepoint inside
-    the verification's transaction. If the grant expired or was denied meanwhile, or the quota is
-    full, the address is still confirmed and `link` is `"unavailable"`: the page says "Open Krunk →
-    Settings → Account → Sign in to finish", and with the fresh session that is one click on `/link`.
+  - **Verifying no longer approves it (2026-11-30).** The answer's `next` is `/link?code=…` and the
+    page goes there; the user approves on `/link` (`link/{code}/approve`, CSRF-protected, re-auth
+    covered by the fresh session). Same IP and a Krunk user agent are not proof enough on their
+    own: people behind one NAT or VPN exit share an address. If the grant expired or was denied
+    meanwhile, the address is still confirmed and `link` is `"unavailable"`: the page says "Open
+    Krunk → Settings → Account → Sign in to finish". A full account is reported on `/link`.
   - Krunk apps up to 0.23.0 / Android 0.10.0 stop polling after the code's own 10 minutes. With
     those, a slower confirmation ends the same way.
 - **Re-auth right after a sign-in.** Sign-ins by password (`web/login`, verification, the
@@ -220,7 +225,10 @@ Opening the website in a Krunk that is signed in to the account signs the websit
   `/account/login?auto=<code>` (keeping `next`). Only the code's HMAC is stored
   (`web_sign_in_codes`); it is single use and dies with the device. Limits: 30 codes an hour per
   device, 60 redemptions an hour per IP.
-- The page takes the code out of the address bar and sends **`POST web/device-sign-in`**
+- The page takes the code out of the address bar, asks **`POST web/device-sign-in`**
+  `{code, peek: true}` → 200 `{email}` (the code is not used up), and shows "Krunk asks to sign
+  this browser in to the account <email>" with **Continue** (since 2026-11-30; a link carrying
+  someone else's code no longer signs a browser in to their account unnoticed). Continue sends
   `{code}` → 200 `{csrf}` + a website session with `via = 'device'` and `via_device`, so the
   signed-in browsers list says "Signed in by <device>", and Activity says "Signed in by Krunk"
   (`device_sign_in`). If the code is bad or expired, the normal form shows.

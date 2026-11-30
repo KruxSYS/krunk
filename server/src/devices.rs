@@ -636,6 +636,9 @@ pub(crate) struct GrantView {
     pub(crate) country: Option<String>,
     pub(crate) age_s: f64,
     pub(crate) hash: Vec<u8>,
+    /// Where the device asked from and how long the code has left (shown on /link, A1-02).
+    pub(crate) ip: Option<String>,
+    pub(crate) expires_in: f64,
 }
 
 /// Counts one code lookup against the brute-force limits: 5 per session per 10 minutes, 20 per
@@ -669,6 +672,7 @@ async fn pending_grant(
     let Some(normalized) = normalize_user_code(code) else { return Ok(None) };
     let sql = format!(
         "SELECT label, platform, country, extract(epoch FROM now() - created_at)::float8 AS age_s,
+                host(ip) AS ip, extract(epoch FROM expires_at - now())::float8 AS expires_in,
                 device_code_hash AS hash
          FROM link_grants WHERE user_code_hash = $1 AND status = 'pending' AND expires_at > now(){}",
         if lock { " FOR UPDATE" } else { "" }
@@ -692,12 +696,16 @@ pub(crate) async fn attach_for_registration(
     client: &Client,
 ) -> Result<Option<Vec<u8>>, sqlx::Error> {
     let Some(normalized) = normalize_user_code(code) else { return Ok(None) };
+    // Without a public address on this side "same IP" means nothing (the api didn't trust
+    // Caddy, a test, an internal proxy): ignore the code (audit A1-04). The grant's side is
+    // checked below.
+    let Some(ip) = client.info.public_ip() else { return Ok(None) };
     let row: Option<(Vec<u8>, Option<String>, bool)> = sqlx::query_as(
         "SELECT device_code_hash, user_agent, ip IS NOT DISTINCT FROM $2::inet
          FROM link_grants WHERE user_code_hash = $1 AND status = 'pending' AND expires_at > now() FOR UPDATE",
     )
     .bind(user_code_hash(keys, &normalized).as_slice())
-    .bind(client.ip().to_string())
+    .bind(ip.to_string())
     .fetch_optional(&mut *conn)
     .await?;
     let Some((hash, ua, same_ip)) = row else { return Ok(None) };
@@ -721,6 +729,7 @@ pub(crate) async fn attach_for_registration(
 pub(crate) async fn attached_grant(conn: &mut PgConnection, hash: &[u8]) -> Result<Option<GrantView>, sqlx::Error> {
     sqlx::query_as(
         "SELECT label, platform, country, extract(epoch FROM now() - created_at)::float8 AS age_s,
+                host(ip) AS ip, extract(epoch FROM expires_at - now())::float8 AS expires_in,
                 device_code_hash AS hash
          FROM link_grants WHERE device_code_hash = $1 AND status = 'pending' AND expires_at > now() FOR UPDATE",
     )
@@ -737,6 +746,8 @@ struct LinkView {
     country: Option<String>,
     your_country: Option<String>,
     age_s: i64,
+    ip: Option<String>,
+    expires_in: i64,
 }
 
 /// `GET web/link/{code}` → what asks to be linked.
@@ -757,6 +768,8 @@ pub async fn link_view(
         country: g.country,
         your_country: client.info.country.clone(),
         age_s: g.age_s.max(0.0) as i64,
+        ip: crate::client_ip::shown(g.ip.as_deref()),
+        expires_in: g.expires_in.max(0.0) as i64,
     })
     .into_response())
 }

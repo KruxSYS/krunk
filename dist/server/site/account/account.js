@@ -377,11 +377,25 @@
     params.delete('auto');
     history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params.toString() : ''));
     if (!/^[A-Za-z0-9_-]{43}$/.test(code)) { then(); return; }
-    say('Signing you in with Krunk\u2026');
-    api('POST', 'device-sign-in', { code: code }).then(function (r) {
-      if (r.ok) { location.replace(safeNext() || '/account/'); return; }
-      say('');
-      then();
+    // Say whose account first and wait for a click (audit W-1): a link with somebody else's
+    // code must not sign this browser in to their account unnoticed.
+    api('POST', 'device-sign-in', { code: code, peek: true }).then(function (r) {
+      if (!r.ok || typeof r.body.email !== 'string') { then(); return; }
+      var card = $('#auto');
+      $('#auto-email').textContent = r.body.email;
+      show(card, true);
+      $('#auto-go').focus();
+      $('#auto-no').addEventListener('click', function () { show(card, false); then(); });
+      $('#auto-go').addEventListener('click', function () {
+        $('#auto-go').disabled = true;
+        say('Signing you in with Krunk\u2026');
+        api('POST', 'device-sign-in', { code: code }).then(function (r2) {
+          if (r2.ok) { location.replace(safeNext() || '/account/'); return; }
+          show(card, false);
+          say(errorText(r2), 'error');
+          then();
+        });
+      });
     });
   }
 
@@ -572,6 +586,9 @@
         $('#d-label').textContent = g.label;
         $('#d-platform').textContent = platformName(g.platform);
         $('#d-country').textContent = country(g.country);
+        $('#d-ip').textContent = g.ip || 'unknown';
+        var left = Math.max(0, Math.round((g.expires_in || 0) / 60));
+        $('#d-expires').textContent = left < 1 ? 'less than a minute' : left + (left === 1 ? ' minute' : ' minutes');
         var mins = Math.max(0, Math.round(g.age_s / 60));
         $('#d-age').textContent = mins < 1 ? 'just now' : mins + (mins === 1 ? ' minute ago' : ' minutes ago');
         var mm = $('#d-mismatch');

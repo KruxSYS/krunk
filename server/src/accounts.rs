@@ -714,46 +714,21 @@ pub async fn verify_email(
     .fetch_all(&mut *tx)
     .await?;
     let next = regs.iter().find_map(|r| r.next.clone());
-    let mut link = None;
-    let mut linked = None;
+    // A Krunk the registration started from is never approved here (audit A1-02): "same IP and
+    // a Krunk user agent" was the only check, which anyone behind the same NAT or VPN exit
+    // passes. The grant stays pending (its 1 h from the registration) and the page goes on to
+    // `next` = /link?code=…, where the user sees the device and approves it; the session made
+    // above is fresh, so that needs no password. Only a grant that ran out is reported.
+    let linked = linked_device(None, None, None);
+    let mut link: Option<String> = None;
     if let Some(r) = regs.iter().find(|r| r.link_device_code_hash.is_some()) {
         let hash = r.link_device_code_hash.as_deref().unwrap_or_default();
-        let approver = crate::devices::Approver { account_id: row.account_id, email: row.email.clone(), session_id };
-        // A savepoint: whatever goes wrong with the link (quota, say), the address stays confirmed.
-        let mut sp = sqlx::Acquire::begin(&mut tx).await?;
-        let outcome = match crate::devices::attached_grant(&mut sp, hash).await? {
-            Some(g) => match crate::devices::approve_grant(&mut sp, &state, &approver, &client, &g).await {
-                Ok(_) => Some(g),
-                Err(e) => {
-                    tracing::info!(error = e.code, "auto-link at verification failed");
-                    None
-                }
-            },
-            None => None,
-        };
-        match outcome {
-            Some(g) => {
-                sp.commit().await?;
-                tracing::info!("device linked at verification");
-                sqlx::query(
-                    "UPDATE registrations SET link_outcome = 'linked', linked_label = $2, linked_platform = $3 WHERE id = $1",
-                )
+        if crate::devices::attached_grant(&mut tx, hash).await?.is_none() {
+            sqlx::query("UPDATE registrations SET link_outcome = 'unavailable' WHERE id = $1")
                 .bind(r.id)
-                .bind(&g.label)
-                .bind(&g.platform)
                 .execute(&mut *tx)
                 .await?;
-                linked = linked_device(Some("linked"), Some(g.label), Some(g.platform));
-                link = Some("linked".to_string());
-            }
-            None => {
-                sp.rollback().await?;
-                sqlx::query("UPDATE registrations SET link_outcome = 'unavailable' WHERE id = $1")
-                    .bind(r.id)
-                    .execute(&mut *tx)
-                    .await?;
-                link = Some("unavailable".to_string());
-            }
+            link = Some("unavailable".to_string());
         }
     }
     tx.commit().await?;

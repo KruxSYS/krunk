@@ -62,7 +62,8 @@ updates and the end-to-end encrypted account sync.
 - **Ad and tracker blocking**, built in, with your own filters and filter lists.
 - **Password vault**: encrypted logins and payment cards, strong-password suggestions and an optional recovery phrase.
 - **Krunk account and sync**: end-to-end encrypted bookmarks, history, settings, open tabs and (with the vault
-  unlocked) passwords, between your computers and Krunk for Android.
+  unlocked) passwords, between your computers and Krunk for Android. Signing up from Krunk ends on a short
+  "Sign in this device?" page where you confirm your Krunk, and the website asks before a Krunk signs it in.
 - **Chrome extensions** from the Chrome Web Store (Krunk's own Manifest V3 runtime).
 - **VPN for Krunk only**: WireGuard and OpenVPN files from your provider, with a kill switch.
 - **Casting** to Chromecast, Google TV, Cast speakers and DIAL TVs: a tab, or just its video; sites' own cast

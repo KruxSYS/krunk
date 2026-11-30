@@ -400,7 +400,6 @@ pub async fn cancel(State(state): State<AppState>, s: WebSession, JsonBody(_): J
 async fn claimable(
     conn: &mut PgConnection,
     state: &AppState,
-    client: &Client,
     token: &str,
 ) -> Result<PairRow, ApiError> {
     if !valid_token(token) {
@@ -493,7 +492,7 @@ pub async fn web_claim(
     // while waiting for another let a burst of junk claims exhaust the pool (audit A1-01).
     hit(&state.db, rl::PAIR_CLAIM_IP, &rl::ip_key(&state.config.keys, client.ip())).await?;
     let mut tx = state.db.begin().await?;
-    let p = claimable(&mut tx, &state, &client, &req.token).await?;
+    let p = claimable(&mut tx, &state, &req.token).await?;
     let poll_token = crypto::new_token();
     let ph = poll_hash(&state.config.keys, &poll_token);
     let code = mark_claimed(&mut tx, &p, &client, "web", None, Some(ph.as_slice())).await?;
@@ -627,7 +626,7 @@ pub async fn native_claim(
     let keys = &state.config.keys;
     hit(&state.db, rl::PAIR_CLAIM_IP, &rl::ip_key(keys, client.ip())).await?; // before the tx (A1-01)
     let mut tx = state.db.begin().await?;
-    let p = claimable(&mut tx, &state, &client, &req.token).await?;
+    let p = claimable(&mut tx, &state, &req.token).await?;
     let code =
         mark_claimed(&mut tx, &p, &client, "device", Some((&req.platform, &label, &req.client_version)), None).await?;
     let device_code = crypto::new_token();

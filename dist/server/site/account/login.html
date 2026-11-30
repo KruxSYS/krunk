@@ -25,6 +25,12 @@
   <p class="lead">to your Krunk account.</p>
   <p id="closed" class="closed" hidden>Accounts are coming soon. Krunk works fully without one; an account will only be needed for sync.</p>
   <p id="status" class="status" role="status" aria-live="polite"></p>
+  <div id="auto" class="card" hidden>
+    <p>Krunk asks to sign this browser in to the account <strong id="auto-email"></strong>.</p>
+    <p>Continue only if that is your account and you just chose to open it from Krunk.</p>
+    <button id="auto-go" type="button" class="primary">Continue</button>
+    <button id="auto-no" type="button">Use another account</button>
+  </div>
   <form id="form" class="card" hidden novalidate>
     <label>Email <input name="email" type="email" autocomplete="username" required maxlength="254"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>

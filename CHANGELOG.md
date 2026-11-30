@@ -3,6 +3,13 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## Unreleased
+
+- **Website and account (live with the next service update):** linking a new Krunk after sign-up
+  now asks you to confirm the device on the website, showing its name, IP address and location.
+  When Krunk signs the website in for you, the website first shows which account it is and waits
+  for you to click Continue.
+
 ## 0.30.2 — 2026-11-27
 
 - **A download no longer leaves its address in the tab.** After a link started a download, the

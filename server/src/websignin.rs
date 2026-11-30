@@ -57,6 +57,11 @@ pub async fn issue(State(state): State<AppState>, d: DeviceAuth, JsonBody(_): Js
 #[serde(deny_unknown_fields)]
 pub struct RedeemReq {
     code: String,
+    /// Only say whose account the code signs in to, without using it up (audit W-1): the page
+    /// shows "Continue as <email>?" and redeems on the click, so a link carrying someone
+    /// else's code can't sign a browser in to the wrong account unnoticed.
+    #[serde(default)]
+    peek: bool,
 }
 
 fn invalid() -> ApiError {
@@ -71,6 +76,20 @@ pub async fn redeem(State(state): State<AppState>, client: Client, JsonBody(req)
         return Err(invalid());
     }
     let keys = &state.config.keys;
+    if req.peek {
+        let email: Option<String> = sqlx::query_scalar(
+            "SELECT a.email::text FROM web_sign_in_codes c JOIN accounts a ON a.id = c.account_id
+             WHERE c.hash = $1 AND c.expires_at > now()
+               AND EXISTS (SELECT 1 FROM devices d WHERE d.id = c.device_id AND d.revoked_at IS NULL)",
+        )
+        .bind(code_hash(keys, &req.code).as_slice())
+        .fetch_optional(&state.db)
+        .await?;
+        return match email {
+            Some(email) => Ok(Json(json!({ "email": email })).into_response()),
+            None => Err(invalid()),
+        };
+    }
     let mut tx = state.db.begin().await?;
     // Single use: the row goes whatever the outcome.
     let row: Option<(Uuid, Uuid, bool)> = sqlx::query_as(
