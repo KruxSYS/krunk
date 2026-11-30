@@ -284,6 +284,19 @@ and then waits for the approval like `link`.
   spoofed. The operator checks this for ai-pipe's proxy (audit S10).
 - Per-IP rate limits count an IPv6 /64 as one client (0.11.7), and each IPv4 address on its own.
 
+**Changes from the 2026-11-30 audit** (`.pipeline/audit-2026-11.md`). No new setting, no migration:
+- Pairing claims count their per-IP limit before opening a transaction, so a burst can't hold
+  the connection pool.
+- Removing a device also ends the website sessions it signed in (web sign-in).
+- The Argon2 permit (4 at a time) is held until the hash really ends, even when the request
+  goes away.
+- Daily caps on top of the per-minute ones: 20 approval requests and 30 mailed escrow fetches
+  (by devices without keys) per account a day (`approvals-create/account-day`,
+  `keys-escrow-mailed/account-day`).
+- An approved QR pairing's poll token stops working when the pairing expires.
+- The QR code SVG on the account page goes through an allowlist.
+- lettre 0.11.24 and url 2.5.9.
+
 **Backups** (OPEN_QUESTIONS Q4):
 - The `backup` service runs `pg_dump -Fc` at start and then every 24 hours into the volume
   `krunk-backups`, mode 600, keeping 14 days. Its health check fails if no dump is younger than
