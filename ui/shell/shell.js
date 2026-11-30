@@ -815,8 +815,19 @@
       : n.blocked + ' ads and trackers blocked on this page';
   }
 
-  $('back').addEventListener('click', function () { LB.post('back'); });
-  $('forward').addEventListener('click', function () { LB.post('forward'); });
+  // 0.31.0: a middle-click or Ctrl+click opens the page before (after) in a new background
+  // tab, with the tab's back/forward list, as in Chrome. The host picks the entry.
+  ['back', 'forward'].forEach(function (id) {
+    $(id).addEventListener('click', function (e) {
+      if (e.ctrlKey) { LB.post('historyStepNewTab', { forward: id === 'forward' }); return; }
+      LB.post(id);
+    });
+    // A middle press never starts the engine's autoscroll here (it would take the release).
+    $(id).addEventListener('mousedown', function (e) { if (e.button === 1) e.preventDefault(); });
+    $(id).addEventListener('auxclick', function (e) {
+      if (e.button === 1 && !$(id).disabled) { e.preventDefault(); LB.post('historyStepNewTab', { forward: id === 'forward' }); }
+    });
+  });
   // Right-click: the history menu under the button (0.8.0). A disabled button shows none.
   ['back', 'forward'].forEach(function (id) {
     $(id).addEventListener('contextmenu', function (e) {

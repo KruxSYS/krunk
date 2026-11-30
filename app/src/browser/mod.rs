@@ -3493,6 +3493,7 @@ impl Browser {
                 }
             }
             Request::ShowNavMenu { forward, rect } => self.show_nav_menu(forward, rect),
+            Request::HistoryStepNewTab { forward } => self.history_step_new_tab(forward),
             Request::HttpAuthReply { tab_id, username, password, entry_id } => {
                 self.http_auth_reply(tab_id, username, password, entry_id)
             }

@@ -76,6 +76,14 @@ pub fn entries_for(current: usize, entries: &[Entry], forward: bool) -> Vec<&Ent
     }
 }
 
+/// The entry one step back (Forward: one step forward) and its address: what a middle-click or
+/// Ctrl+click on the button opens in a new tab (0.31.0). The first entry of its menu, so the
+/// hidden `about:blank` start of a tab never opens; `None` without an address to open.
+pub fn step_entry(current: usize, entries: &[Entry], forward: bool) -> Option<(i64, String)> {
+    let e = entries_for(current, entries, forward).into_iter().next()?;
+    Some((e.id, entry_url(entries, e.id)?.to_string()))
+}
+
 /// The label of an entry: its title, else the shown address; at most 200 characters (the
 /// popup ellipsizes what doesn't fit).
 pub fn label(title: &str, shown_url: &str) -> String {
@@ -152,6 +160,20 @@ mod tests {
         let (cur, e) = parse_history(&history(40, 2)).unwrap();
         let fwd = entries_for(cur, &e, true);
         assert_eq!((fwd.len(), fwd[0].id, fwd[14].id), (15, 103, 117));
+    }
+
+    #[test]
+    fn a_button_middle_click_opens_the_neighbour_entry() {
+        let (cur, e) = parse_history(&history(5, 2)).unwrap();
+        assert_eq!(step_entry(cur, &e, false), Some((101, "http://localhost:8094/p1.html".into())));
+        assert_eq!(step_entry(cur, &e, true), Some((103, "http://localhost:8094/p3.html".into())));
+        assert_eq!(step_entry(0, &e, false), None, "nothing before the first entry");
+        assert_eq!(step_entry(4, &e, true), None, "nothing after the last one");
+        let x = |id, url: &str| Entry { id, url: url.into(), title: String::new() };
+        let blank_start = [x(1, "about:blank"), x(2, "https://a.example/")];
+        assert_eq!(step_entry(1, &blank_start, false), None, "the hidden blank start never opens");
+        let redacted = [x(1, ""), x(2, "https://a.example/")];
+        assert_eq!(step_entry(1, &redacted, false), None, "no address, nothing to open");
     }
 
     #[test]

@@ -1052,6 +1052,12 @@ pub enum Request {
         forward: bool,
         rect: PopupRect,
     },
+    /// Middle-click or Ctrl+click on Back (`forward: false`) or Forward (shell, 0.31.0): the
+    /// page one step back (forward) opens in a new background tab next to the active tab, with
+    /// a copy of its back/forward list, as in Chrome. The active tab stays where it is.
+    HistoryStepNewTab {
+        forward: bool,
+    },
     /// A choice in a history menu (popup): jump tab `tab_id` to navigation entry `entry_id`.
     NavToEntry {
         tab_id: u32,
@@ -2169,6 +2175,7 @@ impl Sender {
                     | R::TabHover { .. }
                     | R::TabWarm { .. }
                     | R::ShowNavMenu { .. }
+                    | R::HistoryStepNewTab { .. }
                     | R::DevToolsDock { .. }
                     | R::DevToolsClose
                     | R::ReopenClosedTab
@@ -4067,6 +4074,7 @@ mod tests {
             Request::Navigate { input: "rust lang".into() },
             Request::Back,
             Request::Forward,
+            Request::HistoryStepNewTab { forward: false },
             Request::Reload,
             Request::Stop,
             Request::Home { new_tab: false },
@@ -5547,6 +5555,16 @@ mod tests {
         }
         assert!(parse_request(Sender::Popup, r#"{"cmd":"navToEntryNewTab","tabId":2,"entryId":9,"url":"x"}"#).is_err());
         assert!(parse_request(Sender::Popup, r#"{"cmd":"navToEntry","tabId":2,"entryId":9,"url":"x"}"#).is_err());
+        // 0.31.0: middle-click or Ctrl+click on Back/Forward itself; the shell only, and the host
+        // picks the entry (never the sender).
+        let step = parse_request(Sender::Shell, r#"{"cmd":"historyStepNewTab","forward":true}"#).unwrap();
+        assert_eq!(step.request, Request::HistoryStepNewTab { forward: true });
+        assert!(!Sender::Popup.permits(&step.request) && !Sender::Ext.permits(&step.request));
+        assert!(!Sender::Agent.permits(&step.request));
+        for page in Page::ALL {
+            assert!(!Sender::Page(page).permits(&step.request), "{page:?}");
+        }
+        assert!(parse_request(Sender::Shell, r#"{"cmd":"historyStepNewTab","forward":false,"entryId":3}"#).is_err());
         let menu = PopupContent::NavMenu {
             tab_id: 2,
             forward: false,

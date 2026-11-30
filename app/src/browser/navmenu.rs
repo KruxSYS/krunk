@@ -21,16 +21,22 @@ thread_local! {
 const CLONE_TRIES: u32 = 40;
 
 impl Browser {
-    pub(super) fn show_nav_menu(&self, forward: bool, rect: PopupRect) {
-        let Some(id) = self.active_id() else { return };
+    /// The active tab, if its Back (Forward) button is enabled.
+    fn active_with_history(&self, forward: bool) -> Option<TabId> {
+        let id = self.active_id()?;
         let enabled = self
             .views
             .try_borrow()
             .ok()
             .and_then(|v| v.get(&id).map(|t| if forward { t.can_go_forward } else { t.can_go_back }))
             .unwrap_or(false);
+        enabled.then_some(id)
+    }
+
+    pub(super) fn show_nav_menu(&self, forward: bool, rect: PopupRect) {
         // A disabled button shows no menu (the shell doesn't ask either).
-        if !enabled || !rect.is_valid() {
+        let Some(id) = self.active_with_history(forward) else { return };
+        if !rect.is_valid() {
             return;
         }
         let Some(view) = self.tab_view(id) else { return };
@@ -109,22 +115,43 @@ impl Browser {
                 crate::log::warning!("history menu: the entry to open in a new tab was not found");
                 return;
             };
-            source.devtools_call("Target.getTargetInfo", &serde_json::json!({}), move |r| {
-                let target = r.ok().and_then(|v| v["targetInfo"]["targetId"].as_str().map(str::to_string));
-                if let Some(b) = weak.upgrade() {
-                    b.open_history_clone(tab_id, entry_id, &url, target);
-                }
-            });
+            open_with_target(weak, source, tab_id, entry_id, url, true);
         });
     }
 
-    fn open_history_clone(&self, source: TabId, entry_id: i64, url: &str, target: Option<String>) {
+    /// Middle-click or Ctrl+click on Back (`forward: false`) or Forward (0.31.0): the page one
+    /// step back (forward) opens in a new background tab next to the active tab, with a copy of
+    /// the tab's back/forward list, as in Chrome. The active tab stays where it is. A disabled
+    /// button opens nothing; the host picks the entry, never the shell.
+    pub(super) fn history_step_new_tab(&self, forward: bool) {
+        let Some(id) = self.active_with_history(forward) else { return };
+        let Some(view) = self.tab_view(id) else { return };
+        let weak = self.me.clone();
+        let source = view.clone();
+        view.devtools_call("Page.getNavigationHistory", &serde_json::json!({}), move |r| {
+            let Some((entry_id, url)) = r
+                .ok()
+                .as_ref()
+                .and_then(navmenu::parse_history)
+                .and_then(|(current, entries)| navmenu::step_entry(current, &entries, forward))
+            else {
+                crate::log::warning!("history button: no page to open in a new tab");
+                return;
+            };
+            open_with_target(weak, source, id, entry_id, url, false);
+        });
+    }
+
+    /// `from_menu`: the history menu stays open (it gets activation back from the new tab).
+    fn open_history_clone(&self, source: TabId, entry_id: i64, url: &str, target: Option<String>, from_menu: bool) {
         let Some(win) = self.window_of(source) else { return };
         let Some(private) = self.ws.borrow().tab(source).map(|t| t.private) else { return };
         // The new tab starts blank (a fresh history the engine can replace); without a target
         // id it can only load the address.
         let first = if target.is_some() { "about:blank" } else { url };
-        self.popup_hold_until.set(lb_core::storage::now_ms() + 600);
+        if from_menu {
+            self.popup_hold_until.set(lb_core::storage::now_ms() + 600);
+        }
         let opened = self.ws.borrow_mut().open(
             win,
             first,
@@ -135,7 +162,9 @@ impl Browser {
         );
         let Some((id, ops)) = opened else { return };
         self.apply(ops);
-        self.refocus_dropdown();
+        if from_menu {
+            self.refocus_dropdown();
+        }
         if let Some(target) = target {
             self.clone_history_into(id, target, entry_id, url.to_string(), 0);
         }
@@ -180,4 +209,22 @@ impl Browser {
             });
         });
     }
+}
+
+/// Reads the source tab's DevTools target id (for the history copy), then opens entry
+/// `entry_id` (`url`) of tab `tab_id` in a new background tab.
+fn open_with_target(
+    weak: std::rc::Weak<Browser>,
+    source: crate::ffi::cef::View,
+    tab_id: TabId,
+    entry_id: i64,
+    url: String,
+    from_menu: bool,
+) {
+    source.devtools_call("Target.getTargetInfo", &serde_json::json!({}), move |r| {
+        let target = r.ok().and_then(|v| v["targetInfo"]["targetId"].as_str().map(str::to_string));
+        if let Some(b) = weak.upgrade() {
+            b.open_history_clone(tab_id, entry_id, &url, target, from_menu);
+        }
+    });
 }

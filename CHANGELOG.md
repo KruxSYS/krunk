@@ -3,6 +3,13 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## Unreleased
+
+- **Middle-click Back or Forward to open the page in a new tab**, as in Chrome (Ctrl+click works
+  too). The previous (or next) page opens in a background tab next to the current one, with the
+  tab's back and forward history, so Back and Forward keep working there. The current tab stays
+  where it is.
+
 ## 0.30.3 — 2026-11-30
 
 - **Security fixes from an audit.** A specially made web address could make Krunk quit. When you
