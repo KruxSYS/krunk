@@ -114,8 +114,9 @@ module.exports = (h) => {
     // A two-letter word matches word starts only: "AI" is not the "ai" inside "email".
     await page.fill('#filter', 'AI');
     await page.waitForTimeout(20);
+    // (0.31.0: and Appearance's "Show the AI agent button", which is about AI too.)
     const short = await page.evaluate(() => Array.from(document.querySelectorAll('.row.setting')).filter((x) => x.offsetParent !== null)
-      .map((x) => x.closest('.panel').dataset.tab));
+      .filter((x) => !x.querySelector('[data-key="appearance.showAgentButton"]')).map((x) => x.closest('.panel').dataset.tab));
     check(short.length > 0 && short.every((t) => t === 'ai'), '"AI" matches only AI and scripts rows (' + [...new Set(short)].join(',') + ')');
     await page.fill('#filter', 'openrouter');
     await page.waitForTimeout(20);

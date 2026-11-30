@@ -25,7 +25,7 @@ function vpnSettingsMock(arg) {
     if (s.vpn.autoConnect && !s.vpn.activeProfile) errs.push({ field: 'vpn.autoConnect', message: 'Connect to a profile once first: Krunk connects to the one used last' });
     if (errs.length) { const e = new Error('Some settings are not valid'); e.data = errs; throw e; }
     st.settings = s;
-    st.view.showButton = s.vpn.showButton;
+    st.view.showButton = s.appearance.showVpnButton; // 0.31.0: was vpn.showButton
     return { settings: s, restartRequired: false };
   };
   h.getAllowlist = () => [];
@@ -87,7 +87,9 @@ module.exports = (h) => {
       check(card && card.y >= -1 && card.y < 400, theme + ': and scrolls to the VPN card (y ' + (card && Math.round(card.y)) + ')');
       check((await sent(page)).some((m) => m.cmd === 'vpnState'), theme + ': the card asks for the state');
       check((await page.textContent('#vpn-explain')).includes('Other apps on this computer are not affected') && (await page.textContent('#vpn-explain')).includes('connections stop'), theme + ': the explanation: Krunk only, fail-closed');
-      check(!(await page.isChecked('[data-key="vpn.showButton"]')) && !(await page.isChecked('[data-key="vpn.autoConnect"]')), theme + ': button and auto-connect off');
+      // 0.31.0: the card's switch is appearance.showVpnButton (on by default; the button still
+      // needs a profile), no longer vpn.showButton.
+      check(await page.isChecked('#vpn-show-button[data-key="appearance.showVpnButton"]') && !(await page.isChecked('[data-key="vpn.autoConnect"]')), theme + ': button on, auto-connect off');
       const rows = page.locator('#vpn-profiles .vpn-profile');
       check(await rows.count() === 2, theme + ': both profiles listed');
       check((await rows.nth(0).textContent()).includes('Home WireGuard') && (await rows.nth(0).textContent()).includes('WireGuard · vpn.example.org:51820'), theme + ': name, type and server');
@@ -95,10 +97,10 @@ module.exports = (h) => {
       await shot(page, 'vpn-card-' + theme + '.png');
 
       // The toolbar button setting.
-      await page.click('[data-key="vpn.showButton"]');
+      await page.click('#vpn-show-button');
       await page.waitForTimeout(60);
       const saved = await lastSent(page, 'saveSettings');
-      check(saved && saved.settings.vpn.showButton === true, theme + ': "Show the VPN button" is saved');
+      check(saved && saved.settings.appearance.showVpnButton === false && saved.settings.vpn.showButton === false, theme + ': "Show the VPN button" is saved (appearance.showVpnButton; vpn.showButton untouched)');
       // Auto-connect without a profile used last: the host refuses, the error is shown.
       await page.click('[data-key="vpn.autoConnect"]');
       await page.waitForTimeout(80);
@@ -292,7 +294,7 @@ module.exports = (h) => {
       await page.waitForSelector('#vpn-profiles .vpn-profile .vpn-connect');
       await page.waitForTimeout(150);
       const at = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return b && [Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)]; };
-      console.log(JSON.stringify({ page: [1280, hgt], showButton: await at('[data-key="vpn.showButton"]'), autoConnect: await at('[data-key="vpn.autoConnect"]'),
+      console.log(JSON.stringify({ page: [1280, hgt], showButton: await at('#vpn-show-button'), autoConnect: await at('[data-key="vpn.autoConnect"]'),
         importFile: await at('#vpn-import'), firstConnect: await at('#vpn-profiles .vpn-profile .vpn-connect') }));
       await page.context().close();
     }

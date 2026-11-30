@@ -6058,7 +6058,9 @@ async function testHttpAuth(browser) {
       // 0.19.0: the WASM memory inspector (its probe in Node, the page and the menu row).
       'test-wasm-probe.cjs', 'test-0190-wasm.cjs', 'test-wasm-agent.cjs',
       // 0.30.0: casting: the picker, the toolbar button, the menu item, Settings → Casting.
-      'test-cast.cjs']) {
+      'test-cast.cjs',
+      // 0.31.0: the toolbar's buttons in Settings → Appearance and krunk://extensions.
+      'test-0310-pages.cjs']) {
       const file = path.join(__dirname, f);
       if (!fs.existsSync(file)) continue;
       const tests = require(file)({ openPage, check, sent, lastSent, emit, shot, acceptInPage, settleTabs, SHOTS, UI });

@@ -373,8 +373,9 @@
           <p class="desc" id="vpn-explain">The VPN carries Krunk's connections only: normal and private windows, and Krunk's own updates, sync, filter lists and extensions. Other apps on this computer are not affected and nothing is installed in Windows. While the VPN is on but not connected, Krunk's connections stop: nothing goes around it.</p></div>
       </div>
       <div class="row setting" data-keywords="vpn toolbar button show icon">
-        <div class="text"><label for="vpn.showButton">Show the VPN button in the toolbar</label><p class="desc">Next to the shield: the VPN's state, with Connect and Disconnect.</p></div>
-        <div class="control"><input type="checkbox" id="vpn.showButton" data-key="vpn.showButton"></div>
+        <!-- 0.31.0: the same setting as Appearance → "Show the VPN button" (vpn.showButton is no longer written). -->
+        <div class="text"><label for="vpn-show-button">Show the VPN button in the toolbar</label><p class="desc">Next to the shield: the VPN's state, with Connect and Disconnect.</p></div>
+        <div class="control"><input type="checkbox" id="vpn-show-button" data-key="appearance.showVpnButton"></div>
       </div>
       <div class="row setting column" id="vpn-profiles-row" data-keywords="vpn profiles wireguard openvpn import conf ovpn file connect disconnect rename remove user name password credentials">
         <div class="text"><span class="label">Profiles</span>
@@ -621,7 +622,7 @@
         <div class="control"><input type="range" id="appearance.tabRadius" data-key="appearance.tabRadius" data-type="number" min="0" max="16" step="1"></div>
       </div>
       <div class="row setting" data-keywords="toolbar items show hide downloads button">
-        <div class="text"><label for="appearance.showDownloadsButton">Show the downloads button</label><p class="desc">Ctrl+J opens the downloads either way.</p></div>
+        <div class="text"><label for="appearance.showDownloadsButton">Show the downloads button</label><p class="desc">Off: the button shows only while something downloads. Ctrl+J opens the downloads either way.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showDownloadsButton" data-key="appearance.showDownloadsButton"></div>
       </div>
       <div class="row setting" data-keywords="home button toolbar homepage toolbar items show hide">
@@ -638,8 +639,21 @@
         <div class="control"><input type="checkbox" id="appearance.showZoomChip" data-key="appearance.showZoomChip"></div>
       </div>
       <div class="row setting" data-keywords="toolbar items show hide extensions button">
-        <div class="text"><label for="appearance.showExtensionsButton">Show the extensions button</label><p class="desc">Once extensions are installed.</p></div>
+        <div class="text"><label for="appearance.showExtensionsButton">Show the extensions button</label><p class="desc">The puzzle button lists hidden extensions and anything that doesn't fit.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showExtensionsButton" data-key="appearance.showExtensionsButton"></div>
+      </div>
+      <!-- 0.31.0: every toolbar button can be hidden; extensions are pinned one by one on krunk://extensions. -->
+      <div class="row setting" data-keywords="toolbar items show hide vpn button">
+        <div class="text"><label for="appearance.showVpnButton">Show the VPN button</label><p class="desc">Once a VPN is added in Privacy &amp; security → VPN.</p></div>
+        <div class="control"><input type="checkbox" id="appearance.showVpnButton" data-key="appearance.showVpnButton"></div>
+      </div>
+      <div class="row setting" data-keywords="toolbar items show hide ai agent assistant button">
+        <div class="text"><label for="appearance.showAgentButton">Show the AI agent button</label><p class="desc">While AI is on.</p></div>
+        <div class="control"><input type="checkbox" id="appearance.showAgentButton" data-key="appearance.showAgentButton"></div>
+      </div>
+      <div class="row setting" data-keywords="toolbar items show hide shield ad block adblock tracker button">
+        <div class="text"><label for="appearance.showShieldButton">Show the shield button</label><p class="desc">Ad and tracker blocking for the page.</p></div>
+        <div class="control"><input type="checkbox" id="appearance.showShieldButton" data-key="appearance.showShieldButton"></div>
       </div>
     </div>
     <div class="card group" id="style-card" data-keywords="style gradient ombre glass translucent blur preset tab toolbar active highlight glow">

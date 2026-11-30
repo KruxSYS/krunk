@@ -1,6 +1,6 @@
 // krunk://extensions (0.6.0; laid out as cards in 0.7.0, every install confirmed first): the installed extensions with what they may reach (the scope
 // list), which chrome.* APIs they use and whether Krunk provides them, enable/disable, allow
-// in private tabs, options, remove; install from a zip/crx file, an unpacked folder or a
+// in private tabs, show in the toolbar (0.31.0), options, remove; install from a zip/crx file, an unpacked folder or a
 // Chrome Web Store address.
 // 0.16.0: `krunk://extensions#<id>` shows that extension: its card scrolled into view, marked,
 // with its details open (the name in the menu of an extension's toolbar icon leads here).
@@ -58,6 +58,19 @@
         } }),
         'Allow in private tabs',
       ]);
+      // 0.31.0: whether its icon sits in the toolbar or only in the puzzle button's menu (the host
+      // keeps it in appearance.extensionPins; a missing field from an older host means pinned).
+      // A disabled extension has no icon, so its switch waits until it is on again.
+      const pinned = x.pinned !== false;
+      const pin = el('label', { class: 'pin' + (x.enabled ? '' : ' off') }, [
+        el('span', { class: 'pin-text', text: 'Show in toolbar' }),
+        el('span', { class: 'pin-switch' }, [
+          el('input', { type: 'checkbox', role: 'switch', 'data-key': 'pinned', 'data-id': x.id, 'aria-label': 'Show ' + x.name + ' in the toolbar', checked: pinned ? true : null, disabled: x.enabled ? null : true, onchange: (e) => {
+            LB.request('extSet', { id: x.id, pinned: e.target.checked }).then(update, (err) => showError(err.message));
+          } }),
+          el('span', { class: 'track', 'aria-hidden': 'true' }),
+        ]),
+      ]);
       const details = el('details', { class: 'more', open: (x.id === target || opened.has(x.id)) ? true : null, ontoggle: (e) => {
         if (e.target.open) opened.add(x.id); else opened.delete(x.id);
       } }, [
@@ -93,6 +106,7 @@
         ]),
         x.description ? el('p', { class: 'desc', text: x.description }) : null,
         reach,
+        pin,
         unsupported.length ? el('p', { class: 'partial-note', text: 'Some of what it uses is not in Krunk (' + unsupported.length + '): see Details.' }) : null,
         errors.length ? el('p', { class: 'error-note', text: errors.length === 1 ? 'It reported an error: see Details.' : 'It reported ' + errors.length + ' errors: see Details.' }) : null,
         details,
