@@ -3,7 +3,7 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
-## Unreleased
+## 0.16.1 — 2026-11-30
 
 - **Security fixes from an audit.** A specially made web address could make Krunk quit. When you
   approve a new device for sync without sharing passwords, Krunk now checks the server's sync

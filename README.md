@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://kruxsys.com/projects/krunk/"><img src="https://img.shields.io/badge/status-stable-6fdc95?style=flat-square&labelColor=0c1016" alt="Status: stable"></a>
   <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Windows-0.30.3-22d3ee?style=flat-square&labelColor=0c1016" alt="Windows 0.30.3"></a>
-  <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Android-0.15.1%20preview-ffb547?style=flat-square&labelColor=0c1016" alt="Android 0.15.1 preview"></a>
+  <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Android-0.16.1%20preview-ffb547?style=flat-square&labelColor=0c1016" alt="Android 0.16.1 preview"></a>
   <a href="https://kruxsys.com/projects/krunk/"><img src="https://img.shields.io/badge/project%20page-kruxsys.com-22d3ee?style=flat-square&labelColor=0c1016" alt="Project page on kruxsys.com"></a>
   <a href="https://kruxsys.com/"><img src="https://img.shields.io/badge/by-KruxSYS-22d3ee?style=flat-square&labelColor=0c1016" alt="KruxSYS"></a>
   <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/download-krunk.kruxsys.com-22d3ee?style=flat-square&labelColor=0c1016" alt="Download from krunk.kruxsys.com"></a>
@@ -48,7 +48,7 @@ updates and the end-to-end encrypted account sync.
   </tr>
 </table>
 
-> **Status (Windows 0.30.3, Android 0.15.1):** Krunk for Windows is stable and in daily use; every release is
+> **Status (Windows 0.30.3, Android 0.16.1):** Krunk for Windows is stable and in daily use; every release is
 > cross-built on Linux and smoke-tested on a Windows 11 VM. Krunk for Android is a preview (phones, tablets and
 > Android TV). What is not done or not verified is listed under [Known limitations](#known-limitations).
 > Release notes: [`CHANGELOG.md`](CHANGELOG.md) and [`CHANGELOG-android.md`](CHANGELOG-android.md).
