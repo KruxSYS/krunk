@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.krunk.browser.BuildConfig
 import org.krunk.browser.KrunkApp
 import org.krunk.browser.core.KrunkCore
 import org.krunk.browser.core.readCapped
@@ -143,7 +144,8 @@ class Favicons(private val core: KrunkCore, private val userAgent: () -> String 
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            Log.d(KrunkApp.TAG, "favicon $href: ${e.message}")
+            // Page addresses (private tabs too) stay out of release logs (audit A4-01).
+            if (BuildConfig.DEBUG) Log.d(KrunkApp.TAG, "favicon $href: ${e.message}")
             null
         }
     }

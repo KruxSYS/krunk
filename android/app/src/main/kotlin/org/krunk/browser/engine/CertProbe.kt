@@ -9,6 +9,7 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.krunk.browser.BuildConfig
 import org.krunk.browser.KrunkApp
 import org.krunk.browser.vpn.Route
 import org.krunk.browser.vpn.VpnNotConnected
@@ -39,7 +40,12 @@ object CertProbe {
     /** The site's certificate, or null when it cannot be read (unreachable, not TLS, too slow). */
     suspend fun fetch(host: String, port: Int, forPrivateTab: Boolean): X509Certificate? = withContext(Dispatchers.IO) {
         runCatching { handshake(host, port, forPrivateTab) }
-            .onFailure { Log.d(KrunkApp.TAG, "certificate probe of ${CertErrors.hostPort(host, port)} failed: $it") }
+            .onFailure {
+                // Host names (private tabs too) stay out of release logs (audit A4-01).
+                if (BuildConfig.DEBUG) {
+                    Log.d(KrunkApp.TAG, "certificate probe of ${CertErrors.hostPort(host, port)} failed: $it")
+                }
+            }
             .getOrNull()
     }
 
