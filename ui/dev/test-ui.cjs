@@ -2456,7 +2456,8 @@ async function testShellM4(browser) {
   await page.waitForTimeout(150);
   await shot(page, 'shell-bookmarks-bar.png');
   // Downloads button.
-  check(await page.locator('#downloads').isHidden(), 'downloads button hidden before any download');
+  // 0.31.0: on the toolbar from the start, idle (no count) before any download.
+  check(await page.locator('#downloads').isVisible() && await page.locator('#downloads').evaluate((n) => n.classList.contains('idle')), 'downloads button shown (idle) before any download');
   await emit(page, { event: 'downloadsChanged', active: 2 });
   await page.waitForTimeout(20);
   check(await page.locator('#downloads').isVisible() && await page.locator('#downloads-count').textContent() === '2', 'downloads button shows 2 active');
@@ -5273,6 +5274,7 @@ async function testTabWindows(browser) {
   const g = { id: 9, title: 'Dragged here', favicon: null, private: false };
   const order = () => page.$$eval('#tabs > .tab:not(.closing)', (ns) => ns.map((n) => (n.classList.contains('ghost') ? 'G' : n.dataset.id)).join(','));
   const maps = async () => (await sent(page)).filter((m) => m.cmd === 'hitMap').length;
+  await page.waitForTimeout(300); // 0.31.0: a queued toolbar fit (one frame) sends its map first
   const mapsBefore = await maps();
   const now = (await order()).split(','); // after the reorder above
   await emit(page, { event: 'tabDropHint', index: 1, ghost: g });
