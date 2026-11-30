@@ -33,6 +33,7 @@ mod s3;
 mod s6;
 mod s7;
 mod websignin;
+mod audit;
 
 static N: AtomicU32 = AtomicU32::new(0);
 

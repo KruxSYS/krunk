@@ -394,15 +394,15 @@ pub async fn cancel(State(state): State<AppState>, s: WebSession, JsonBody(_): J
 
 // ---- The phone ------------------------------------------------------------------------------
 
-/// Locks the pairing of a claimed token, refusing unknown, expired and used ones. Every claim
-/// counts against the per-IP limit first, whether or not the token is known.
+/// Locks the pairing of a claimed token, refusing unknown, expired and used ones. The callers
+/// count every claim against the per-IP limit first (before their transaction), whether or not
+/// the token is known.
 async fn claimable(
     conn: &mut PgConnection,
     state: &AppState,
     client: &Client,
     token: &str,
 ) -> Result<PairRow, ApiError> {
-    hit(&state.db, rl::PAIR_CLAIM_IP, &rl::ip_key(&state.config.keys, client.ip())).await?;
     if !valid_token(token) {
         return Err(not_found());
     }
@@ -489,6 +489,9 @@ pub async fn web_claim(
     client: Client,
     JsonBody(req): JsonBody<WebClaimReq>,
 ) -> ApiResult {
+    // Counted before the transaction: `hit` takes its own pooled connection, and holding one
+    // while waiting for another let a burst of junk claims exhaust the pool (audit A1-01).
+    hit(&state.db, rl::PAIR_CLAIM_IP, &rl::ip_key(&state.config.keys, client.ip())).await?;
     let mut tx = state.db.begin().await?;
     let p = claimable(&mut tx, &state, &client, &req.token).await?;
     let poll_token = crypto::new_token();
@@ -622,6 +625,7 @@ pub async fn native_claim(
         return Err(devices::bad());
     };
     let keys = &state.config.keys;
+    hit(&state.db, rl::PAIR_CLAIM_IP, &rl::ip_key(keys, client.ip())).await?; // before the tx (A1-01)
     let mut tx = state.db.begin().await?;
     let p = claimable(&mut tx, &state, &client, &req.token).await?;
     let code =
