@@ -339,6 +339,16 @@ pub fn allow_navigation(
 
 #[cfg(test)]
 mod tests {
+    /// D-1: url ≤ 2.5.8 recursed once per `blob:` in `Url::origin()`, so a page navigating to a
+    /// deeply nested blob URL overflowed the stack and aborted the whole browser.
+    #[test]
+    fn d1_deeply_nested_blob_urls_do_not_abort() {
+        let target = format!("{}https://example.com/", "blob:".repeat(200_000));
+        // A tab may go to blob: URLs as before (the engine decides); what matters is no abort.
+        let _ = allow_navigation(Channel::Tab, "https://example.com/", &target, false, false);
+        assert!(!allow_navigation(Channel::Shell, "", &target, true, false), "never the shell's own document");
+    }
+
     #[test]
     fn the_first_paint_style_is_the_one_inline_block_and_its_hash_is_allowed() {
         use base64ct::Encoding;
