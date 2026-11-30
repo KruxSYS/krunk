@@ -126,8 +126,7 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
     check(errors.length === 0, 'no errors (' + errors.join('; ') + ')');
     await page.context().close();
 
-    // The narrow toolbar (0.15.4): Home is an optional button of the last step, with downloads,
-    // VPN and AI; Back, Forward and Reload stay.
+    // The narrow toolbar (0.15.4; 0.31.0: the overflow menu): Back, Forward and Reload stay.
     for (const w of [1280, 640, 560, 520, 480, 360]) {
       ({ page, errors } = await shell(browser, w, Object.assign({}, APPEARANCE, { showHomeButton: true })));
       await emit(page, { event: 'agentButton', visible: true, open: false });
@@ -142,20 +141,25 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
         const overlaps = [];
         for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) if (Math.min(kids[i].r, kids[j].r) - Math.max(kids[i].l, kids[j].l) > 0.5) overlaps.push(kids[i].id + '/' + kids[j].id);
         return {
-          tight: ['tight-1', 'tight-2', 'tight-3'].filter((c) => tb.classList.contains(c)).length,
+          ovf: tb.querySelectorAll('.ovf').length, overflowButton: vis('overflow'),
           home: vis('home'), downloads: vis('downloads'), agent: vis('agent'), ext: vis('ext-actions'),
-          always: ['back', 'forward', 'reload', 'shield', 'menu'].every(vis),
+          // 0.31.0: the shield may move to the overflow menu (D5); these never do.
+          always: ['back', 'forward', 'reload', 'menu'].every(vis),
           address: Math.round(document.getElementById('address-wrap').getBoundingClientRect().width), overlaps: overlaps,
           sideways: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
       const tag = w + ' px';
-      check(r.always && r.overlaps.length === 0 && !r.sideways, tag + ': Back, Forward, Reload, the shield and the menu are there; nothing overlaps (' + r.overlaps.join(' ') + ')');
-      if (w === 1280) check(r.tight === 0 && r.home && r.downloads && r.ext, tag + ': a wide window shows Home with everything else');
-      else check(r.home === (r.tight < 3) && r.home === r.downloads && r.home === r.agent, tag + ': Home stays until the last step and goes with downloads and AI (step ' + r.tight + ', home ' + r.home + ')');
-      // (360 px is narrower than a Krunk window gets: there the last step is certain.)
-      if (w === 360) check(r.tight === 3 && !r.home, tag + ': with no room left Home is hidden, and Back, Forward and Reload are not (address ' + r.address + ' px)');
-      if (r.tight > 0 && r.tight < 3) check(!r.ext && r.home, tag + ': the extension icons went before Home (step ' + r.tight + ')');
+      check(r.always && r.overlaps.length === 0 && !r.sideways, tag + ': Back, Forward, Reload and the menu are there; nothing overlaps (' + r.overlaps.join(' ') + ')');
+      // 0.31.0: without room, buttons move to the overflow menu: the extension icons first, then
+      // Home (D5), and downloads only after AI; none is gone without the overflow button.
+      if (w === 1280) check(r.ovf === 0 && r.home && r.downloads && r.ext, tag + ': a wide window shows Home with everything else');
+      else {
+        check(r.home || !r.ext, tag + ': the extension icons went before Home (home ' + r.home + ', ext ' + r.ext + ')');
+        check(!r.downloads ? !r.agent && !r.home : true, tag + ': downloads is the last to go, after AI and Home');
+        check(r.ovf === 0 || r.overflowButton, tag + ': what has no room is in the overflow menu (' + r.ovf + ')');
+      }
+      if (w === 360) check(r.ovf > 0 && !r.home && r.overflowButton, tag + ': with no room left Home is in the overflow menu, and Back, Forward and Reload stay (address ' + r.address + ' px)');
       check(errors.length === 0, tag + ': no errors (' + errors.join('; ') + ')');
       if (w === 480) await shot(page, '0160-home-narrow.png');
       await page.context().close();
@@ -295,7 +299,7 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
     await s.page.mouse.click(at.x, at.y, { button: 'right' });
     const show = await lastSent(s.page, 'showExtMenu');
     check(show && show.id === ID2 && show.rect.x === at.x && show.rect.y === at.y, 'right-click sends showExtMenu{id, rect} with the click point (' + JSON.stringify(show) + ' for a click at ' + at.x + ',' + at.y + ')');
-    check(show && show.rect.width === 260 && show.rect.height === 192 && Object.keys(show).sort().join() === 'cmd,id,rect', 'the rect has the menu\'s bound (260x192); nothing but the id goes with it');
+    check(show && show.rect.width === 260 && show.rect.height === 222 && Object.keys(show).sort().join() === 'cmd,id,rect', 'the rect has the menu\'s bound (260x222); nothing but the id goes with it');
     check((await count(s.page, 'extAction')) === 0 && !(await sent(s.page)).some((m) => m.cmd === 'showPopup'), 'it is not a click on the button, and not showPopup');
     check(await s.page.evaluate(() => !document.documentElement.classList.contains('tab-menu')), 'the tab strip is not put into its tab-menu state');
     // The other icon: its own id. A left click still is the button.
@@ -315,16 +319,16 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
 
     // The popup: the items, in order; Options only with an options page.
     const withOptions = { kind: 'extMenu', id: ID1, name: 'Dark Reader', hasOptions: true, enabled: true };
-    const { page, errors } = await popup(browser, 260, 192, withOptions);
+    const { page, errors } = await popup(browser, 260, 222, withOptions);
     const labels = () => page.$$eval('.item .label', (ns) => ns.map((n) => n.textContent));
-    check(JSON.stringify(await labels()) === JSON.stringify(['Dark Reader', 'Options', 'Manage extensions', 'Disable', 'Uninstall…']), 'items: the name, Options, Manage extensions, Disable, Uninstall… (' + (await labels()).join(', ') + ')');
-    check(await page.evaluate(() => document.getElementById('root').getBoundingClientRect().bottom <= 192 && document.documentElement.scrollWidth <= 260), 'the menu fits its 260x192 bound');
+    check(JSON.stringify(await labels()) === JSON.stringify(['Dark Reader', 'Options', 'Hide from toolbar', 'Manage extensions', 'Disable', 'Uninstall…']), 'items: the name, Options, Hide from toolbar (0.31.0), Manage extensions, Disable, Uninstall… (' + (await labels()).join(', ') + ')');
+    check(await page.evaluate(() => document.getElementById('root').getBoundingClientRect().bottom <= 222 && document.documentElement.scrollWidth <= 260), 'the menu fits its 260x222 bound');
     check(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ext-name')), 'the first item (the name) has the focus');
     check(await page.locator('#ext-uninstall.danger').count() === 1 && !(await page.locator('.item', { hasText: 'Disable' }).isDisabled()), 'Uninstall… is marked as destructive; Disable is offered for an enabled extension');
     await shot(page, '0160-ext-menu.png');
     await emit(page, { event: 'popup', content: { kind: 'extMenu', id: ID2, name: 'Quiet one', hasOptions: false, enabled: true } });
     await page.waitForFunction(() => document.querySelector('.item .label').textContent === 'Quiet one');
-    check(JSON.stringify(await labels()) === JSON.stringify(['Quiet one', 'Manage extensions', 'Disable', 'Uninstall…']), 'no Options without an options page (' + (await labels()).join(', ') + ')');
+    check(JSON.stringify(await labels()) === JSON.stringify(['Quiet one', 'Hide from toolbar', 'Manage extensions', 'Disable', 'Uninstall…']), 'no Options without an options page (' + (await labels()).join(', ') + ')');
     await emit(page, { event: 'popup', content: { kind: 'extMenu', id: ID2, name: 'Quiet one', hasOptions: false, enabled: false } });
     await page.waitForTimeout(40);
     check(await page.locator('.item', { hasText: 'Disable' }).isDisabled(), 'Disable is greyed out for an extension that is already off');
@@ -365,7 +369,7 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
     await page.waitForFunction((n) => window.__host.sent.filter((m) => m.cmd === 'popupResize').length > n, fits);
     const size = await lastSent(page, 'popupResize');
     const real = await page.evaluate(() => document.getElementById('root').offsetHeight + 2);
-    check(size && Math.abs(size.height - real) <= 1 && real < 192, 'the popup asks for the height of the question (' + (size && size.height) + ' px)');
+    check(size && Math.abs(size.height - real) <= 1 && real < 222, 'the popup asks for the height of the question (' + (size && size.height) + ' px)');
     await shot(page, '0160-ext-menu-remove.png');
     // Esc cancels.
     await page.keyboard.press('Escape');

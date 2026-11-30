@@ -467,19 +467,25 @@
     const base = userHiddenCount() > 0 || (a.showExtensionsButton !== false && (state.exts || []).length > 0);
     ovfBtn.hidden = !base;
     const out = [];
-    if ($('omnibox').offsetParent !== null) {
-      let deficit = MIN_ADDRESS - $('address-wrap').getBoundingClientRect().width;
-      if (deficit > 0 && ovfBtn.hidden) deficit += 34;   // the overflow button and its gap
-      for (let i = 0; i < cands.length && deficit > 0; i++) {
-        const n = cands[i];
+    let next = 0;
+    // A few passes at most: when the toolbar overflows, the address field is clamped at 0 and
+    // what is missing is more than one measure shows (the overflow is added; then measured again).
+    for (let pass = 0; pass < 4 && $('omnibox').offsetParent !== null; pass++) {
+      let deficit = MIN_ADDRESS - $('address-wrap').getBoundingClientRect().width + Math.max(0, tb.scrollWidth - tb.clientWidth);
+      if (deficit <= 0.5) break;
+      if (ovfBtn.hidden) deficit += 34;   // the overflow button and its gap
+      const before = out.length;
+      for (; next < cands.length && deficit > 0; next++) {
+        const n = cands[next];
         if (n.offsetParent === null) continue;            // not shown anyway
         // Inside the omnibox (star, zoom) the gap is the omnibox's 6 px; on the toolbar 2 px.
-        deficit -= Math.ceil(n.getBoundingClientRect().width) + (n.parentNode === $('omnibox') || n.closest('#omnibox') ? 6 : 2);
+        deficit -= Math.ceil(n.getBoundingClientRect().width) + (n.closest('#omnibox') ? 6 : 2);
         out.push(n);
       }
+      if (out.length === before) break;                   // nothing left to move
+      for (let i = before; i < out.length; i++) out[i].classList.add('ovf');
+      ovfBtn.hidden = false;
     }
-    out.forEach(function (n) { n.classList.add('ovf'); });
-    if (out.length) ovfBtn.hidden = false;
     // Left to right, as the toolbar shows them.
     overflowed = cands.filter(function (n) { return out.indexOf(n) >= 0; }).map(ovfId);
     const order = exts.map(ovfId).concat(OVF_BUILTINS.map(function (id) { return 'builtin:' + id; }));
@@ -1180,7 +1186,7 @@
       });
       b.addEventListener('contextmenu', function (e) {
         e.preventDefault();
-        LB.post('showExtMenu', { id: a.id, rect: { x: e.clientX, y: e.clientY, width: 260, height: 192 } });
+        LB.post('showExtMenu', { id: a.id, rect: { x: e.clientX, y: e.clientY, width: 260, height: 222 } });
         setPopup('extMenu');
       });
       box.appendChild(b);

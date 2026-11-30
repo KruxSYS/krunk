@@ -461,7 +461,7 @@ pub fn tab_menu_rect(x: f64, y: f64) -> PopupRect {
 /// and two separators (11 px), plus padding and border. An upper bound: the popup fits its
 /// height (an extension without an options page has four items, and "Remove …?" is a second
 /// step of its own height).
-pub const EXT_MENU_SIZE: (f64, f64) = (260.0, 192.0);
+pub const EXT_MENU_SIZE: (f64, f64) = (260.0, 222.0); // 0.31.0: one row more (Hide from toolbar)
 
 /// Where an extension icon's context menu opens: at the click (CSS px of the shell).
 pub fn ext_menu_rect(x: f64, y: f64) -> PopupRect {

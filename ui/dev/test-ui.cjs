@@ -6060,7 +6060,7 @@ async function testHttpAuth(browser) {
       // 0.30.0: casting: the picker, the toolbar button, the menu item, Settings → Casting.
       'test-cast.cjs',
       // 0.31.0: the toolbar's buttons in Settings → Appearance and krunk://extensions.
-      'test-0310-pages.cjs']) {
+      'test-0310-pages.cjs', 'test-0310-toolbar.cjs']) {
       const file = path.join(__dirname, f);
       if (!fs.existsSync(file)) continue;
       const tests = require(file)({ openPage, check, sent, lastSent, emit, shot, acceptInPage, settleTabs, SHOTS, UI });

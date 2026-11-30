@@ -156,7 +156,9 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
     return {
       problems: out, address: Math.round(addr.width),
       caption: Math.round(window.innerWidth - document.getElementById('win-close').getBoundingClientRect().right),
-      tight: ['tight-1', 'tight-2', 'tight-3'].filter((c) => tb.classList.contains(c)).length,
+      // 0.31.0: buttons without room are in the overflow menu (`.ovf`), not hidden.
+      ovf: tb.querySelectorAll('.ovf').length,
+      overflowButton: vis('overflow'),
       always: ['back', 'forward', 'reload', 'shield', 'menu', 'win-min', 'win-max', 'win-close', 'newtab'].every(vis),
       shown: ['ext-actions', 'zoom', 'star', 'downloads', 'vpn', 'agent'].filter(vis).join(' ') || 'none',
     };
@@ -194,9 +196,10 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
       }
       check(r.problems.length === 0, tag + ': nothing in the tab row or the toolbar overlaps or leaves its row (' + r.problems.join('; ') + ')');
       check(r.caption === 0, tag + ': the close button ends at the window edge');
-      check(r.address >= 100 || r.tight === 3, tag + ': the address field keeps a usable width, or every optional button is gone (' + r.address + ' px, ' + r.shown + ')');
+      check(r.address >= 100 || r.shown === 'none', tag + ': the address field keeps a usable width, or every optional button is in the overflow menu (' + r.address + ' px, ' + r.shown + ')');
+      check(r.ovf === 0 || r.overflowButton, tag + ': what has no room is reachable through the overflow button (' + r.ovf + ')');
       check(r.always, tag + ': Back, Forward, Reload, the shield and the menu are all there');
-      if (w >= 1024) check(r.tight === 0, tag + ': nothing is hidden in a wide window (' + r.shown + ')');
+      if (w >= 1024) check(r.ovf === 0, tag + ': nothing is hidden in a wide window (' + r.shown + ')');
       check(errors.length === 0, tag + ': no errors (' + errors.join('; ') + ')');
       if (w === 480 && s === 2.5) await shot(page, 'dpi-shell-480-250.png');
       if (w === 1097) await shot(page, 'dpi-shell-1097-175.png');
