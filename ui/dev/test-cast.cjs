@@ -212,6 +212,9 @@ module.exports = (h) => {
       const { page, errors } = await openPage(browser, 'https://krunk.invalid/settings.html#casting', { width: 1100, height: 760 }, 1, castSettingsMock, { defaults: d });
       await emit(page, { event: 'theme', theme: theme });
       await page.waitForSelector('#casting');
+      // The checkbox exists before getSettings answers: wait for the loaded value (a race made
+      // this flaky, 0.31.0 M0; the click then turned casting on instead of off).
+      await page.waitForFunction(() => document.getElementById('casting').checked, null, { timeout: 3000 }).catch(() => {});
       check(await page.locator('#casting-card').isVisible(), theme + ': #casting opens Permissions at the Casting card');
       check(await page.isChecked('#casting'), theme + ': the switch is on');
       check((await page.textContent('#casting-card')).includes('restart'), theme + ': marked restart');

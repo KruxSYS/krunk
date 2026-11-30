@@ -4299,7 +4299,9 @@ async function testJsDialogs(browser) {
   await show({ dialog: 'confirm', dialogId: 7, message: 'word '.repeat(3000) });
   const box = await page.evaluate(() => ({ msg: document.getElementById('jsd-message').getBoundingClientRect().height, btn: document.getElementById('default').getBoundingClientRect().bottom }));
   check(box.msg <= 281 && box.btn <= 460, 'a long message scrolls; the buttons stay visible (' + JSON.stringify(box) + ')');
-  const fit = await lastSent(page, 'popupResize');
+  // The popup asks from a requestAnimationFrame (fit): poll for it (0.31.0 M0: read too early it was flaky).
+  let fit;
+  for (let i = 0; i < 20 && !(fit = await lastSent(page, 'popupResize')); i++) await page.waitForTimeout(50);
   check(fit && fit.height <= 460, 'the popup asks for the height it needs (' + (fit && fit.height) + ')');
   check(errors.length === 0, 'page dialogs: no console errors (' + errors.join('; ') + ')');
 }
