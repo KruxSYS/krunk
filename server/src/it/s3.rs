@@ -175,7 +175,7 @@ async fn link_flow_in_every_state() {
     let typed = uc.to_lowercase().replace('-', " ");
     let r = b.get(&e, &format!("link/{}", typed.replace(' ', "%20"))).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-    assert_eq!(keys_of(&r.body), ["age_s", "country", "label", "platform", "user_code", "your_country"]);
+    assert_eq!(keys_of(&r.body), ["age_s", "country", "expires_in", "ip", "label", "platform", "user_code", "your_country"]);
     assert_eq!(
         (r.body["label"].as_str(), r.body["platform"].as_str()),
         (Some("Krunk 0.8.0 on Windows 11"), Some("windows"))
