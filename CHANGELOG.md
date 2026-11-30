@@ -5,6 +5,19 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
 
 ## Unreleased
 
+- **The downloads button is back.** It is now on the toolbar from the start, not only after
+  something has downloaded. If you turn it off in Settings → Appearance, it shows only while
+  something downloads.
+- **Nothing disappears from a narrow toolbar any more.** When the window is too narrow, buttons
+  move to a new puzzle button instead of vanishing: extension icons first, then the less used
+  buttons. Back, Forward, Reload, the address bar and the ⋮ menu always stay.
+- **Hide extension icons you don't need on the toolbar.** Right-click an icon and choose Hide from
+  toolbar. The extension keeps working, and you can use it or pin it back from the puzzle button.
+  krunk://extensions has a Show in toolbar switch for each extension too.
+- **Right-click menus for the VPN, AI agent and shield buttons**: connect or disconnect and see
+  where the VPN goes out, open the agent or start a new conversation, pause ad blocking on a site
+  and see how much was blocked, and jump to their settings. Each one can be hidden from the
+  toolbar, and Settings → Appearance has a switch for each.
 - **Middle-click Back or Forward to open the page in a new tab**, as in Chrome (Ctrl+click works
   too). The previous (or next) page opens in a background tab next to the current one, with the
   tab's back and forward history, so Back and Forward keep working there. The current tab stays
