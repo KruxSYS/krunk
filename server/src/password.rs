@@ -154,6 +154,44 @@ impl Passwords {
 
 #[cfg(test)]
 mod tests {
+    /// M4 (audit 2026-11): latency and peak memory of a burst of parallel verifications.
+    /// `cargo test --release burst -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn burst_of_logins() {
+        let p = Passwords::new([3u8; 32]).unwrap();
+        let phc = p.hash("correct horse battery").await.unwrap();
+        let t0 = std::time::Instant::now();
+        let tasks: Vec<_> = (0..20)
+            .map(|_| {
+                let (p, phc) = (p.clone(), phc.clone());
+                tokio::spawn(async move {
+                    let s = std::time::Instant::now();
+                    assert!(p.verify("correct horse battery", Some(&phc)).await);
+                    s.elapsed().as_millis()
+                })
+            })
+            .collect();
+        let mut ms = Vec::new();
+        for t in tasks {
+            ms.push(t.await.unwrap());
+        }
+        ms.sort();
+        let hwm = std::fs::read_to_string("/proc/self/status")
+            .unwrap_or_default()
+            .lines()
+            .find(|l| l.starts_with("VmHWM"))
+            .unwrap_or("")
+            .to_string();
+        println!(
+            "20 parallel verifications: total {} ms, p50 {} ms, p95 {} ms, max {} ms; {hwm}",
+            t0.elapsed().as_millis(),
+            ms[9],
+            ms[18],
+            ms[19]
+        );
+    }
+
     /// A1-05: a request that goes away mid-hash (client gone, the 30 s timeout) keeps its
     /// permit until the Argon2 computation really ends, so at most CONCURRENT_HASHES run.
     #[tokio::test]
