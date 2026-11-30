@@ -674,6 +674,15 @@ async function testShell(browser) {
   // Toolbar buttons.
   await page.click('#back');
   check((await lastSent(page, 'back')) !== undefined, 'back button sends back');
+  // 0.31.0: middle-click and Ctrl+click open the step in a new tab (the host picks the entry).
+  await page.evaluate(() => window.__host.navEvent({ canGoBack: true, canGoForward: true }));
+  await page.waitForTimeout(20);
+  const stepsBefore = (await sent(page)).filter((m) => m.cmd === 'back' || m.cmd === 'forward').length;
+  await page.click('#back', { button: 'middle' });
+  check(((await lastSent(page, 'historyStepNewTab')) || {}).forward === false, 'middle-click on Back sends historyStepNewTab (back)');
+  await page.click('#forward', { modifiers: ['Control'] });
+  check(((await lastSent(page, 'historyStepNewTab')) || {}).forward === true, 'Ctrl+click on Forward sends historyStepNewTab (forward)');
+  check((await sent(page)).filter((m) => m.cmd === 'back' || m.cmd === 'forward').length === stepsBefore, 'neither one also navigates the tab');
   await page.click('#star');
   check((await lastSent(page, 'toggleBookmark')) !== undefined, 'star sends toggleBookmark');
 
