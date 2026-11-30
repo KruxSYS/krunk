@@ -6,6 +6,9 @@
 #   scripts/vm-0310/smoke.sh run [APP]  the pass: (a) fresh start, (b) menus, (c) hide + overflow,
 #                                     (d) narrow window, middle-click Back, (e) restart
 #   scripts/vm-0310/smoke.sh release [APP]  the release build (deploy app310r dist first): start, 600 px
+# In-app update check (separate, the installed copy with its real profile): update.ps1 through run.sh,
+#   -Phase find (start, wait for "0.31.0 is available", open ⋮), -Phase click -X -Y (the update item,
+#   then Update now; read the positions off the shots), -Phase wait (version, hash, crash events).
 # Output: C:\pipeline\krunk\v0310\shots (pulled to .pipeline/evidence-0.31.0/vm), CDP state on stdout.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
