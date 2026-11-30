@@ -5798,9 +5798,9 @@ mod tests {
         assert!(parse_request(
             Sender::Popup,
             r#"{"cmd":"extMenuAction","id":"abcdefghijklmnopabcdefghijklmnop","action":"hide"}"#
-        assert_eq!(Event::ToolbarOpen { item: "vpn".into() }.to_json(), r#"{"event":"toolbarOpen","item":"vpn"}"#);
         )
         .is_ok());
+        assert_eq!(Event::ToolbarOpen { item: "vpn".into() }.to_json(), r#"{"event":"toolbarOpen","item":"vpn"}"#);
     }
 
     #[test]
