@@ -9,6 +9,11 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   now asks you to confirm the device on the website, showing its name, IP address and location.
   When Krunk signs the website in for you, the website first shows which account it is and waits
   for you to click Continue.
+- **Security fixes from an audit.** A specially made web address could make Krunk quit. When you
+  approve a new device for sync without sharing passwords, Krunk now checks the server's sync
+  details against what it already knows before passing them on. The AI assistant now asks before
+  it creates, changes or runs a userscript or macro. The installer no longer picks up a program
+  of the same name from its own folder.
 
 ## 0.30.2 — 2026-11-27
 
