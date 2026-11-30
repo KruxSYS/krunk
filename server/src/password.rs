@@ -121,28 +121,51 @@ impl Passwords {
     }
 
     pub async fn hash(&self, password: &str) -> Result<String, String> {
-        let _permit = self.permits.acquire().await.map_err(|e| e.to_string())?;
+        // The permit moves into the blocking task: a request that goes away (client gone, the
+        // 30 s timeout) doesn't free it while Argon2 still runs (audit A1-05).
+        let permit = self.permits.clone().acquire_owned().await.map_err(|e| e.to_string())?;
         let (pepper, password) = (self.pepper.clone(), password.to_string());
-        tokio::task::spawn_blocking(move || hash_blocking(&pepper, &password)).await.map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            hash_blocking(&pepper, &password)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     /// Verifies against `phc`, or against the dummy hash when there is no account (and then
     /// always returns false). Either way exactly one Argon2id computation runs.
     pub async fn verify(&self, password: &str, phc: Option<&str>) -> bool {
-        let Ok(_permit) = self.permits.acquire().await else { return false };
+        let Ok(permit) = self.permits.clone().acquire_owned().await else { return false };
         let (pepper, password) = (self.pepper.clone(), password.to_string());
         let (target, real) = match phc {
             Some(p) => (p.to_string(), true),
             None => (self.dummy.as_str().to_string(), false),
         };
-        let ok =
-            tokio::task::spawn_blocking(move || verify_blocking(&pepper, &password, &target)).await.unwrap_or(false);
+        let ok = tokio::task::spawn_blocking(move || {
+            let _permit = permit; // held until the computation ends (A1-05)
+            verify_blocking(&pepper, &password, &target)
+        })
+        .await
+        .unwrap_or(false);
         ok && real
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// A1-05: a request that goes away mid-hash (client gone, the 30 s timeout) keeps its
+    /// permit until the Argon2 computation really ends, so at most CONCURRENT_HASHES run.
+    #[tokio::test]
+    async fn a1_05_permit_held_until_the_hash_ends() {
+        let p = Passwords::new([7u8; 32]).unwrap();
+        let r = tokio::time::timeout(std::time::Duration::from_millis(20), p.hash("long enough password")).await;
+        assert!(r.is_err(), "the hash outlived the timeout");
+        assert_eq!(p.permits.available_permits(), CONCURRENT_HASHES - 1, "the running hash still holds its permit");
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        assert_eq!(p.permits.available_permits(), CONCURRENT_HASHES, "released when done");
+    }
+
     use super::*;
 
     #[test]
