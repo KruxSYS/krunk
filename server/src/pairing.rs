@@ -328,6 +328,7 @@ pub async fn approve(
     if p.claim_kind.as_deref() == Some("device") {
         let g: Option<GrantView> = sqlx::query_as(
             "SELECT label, platform, country, extract(epoch FROM now() - created_at)::float8 AS age_s,
+                    host(ip) AS ip, extract(epoch FROM expires_at - now())::float8 AS expires_in,
                     device_code_hash AS hash
              FROM link_grants WHERE pair_id = $1 AND status = 'pending' AND expires_at > now() FOR UPDATE",
         )
@@ -544,7 +545,7 @@ pub async fn web_poll(State(state): State<AppState>, client: Client, JsonBody(re
     let Some(r) = row else { return Err(poll_error("expired_token")) };
     let spent = "UPDATE pair_grants SET poll_hash = NULL WHERE id = $1";
     match (r.status.as_str(), r.expired) {
-        ("approved", _) => {
+        ("approved", false) => {
             let (session_id, token, csrf) =
                 sessions::create(&mut tx, keys, r.account_id, &client, sessions::Via::Qr, false).await?;
             sqlx::query(spent).bind(r.id).execute(&mut *tx).await?;

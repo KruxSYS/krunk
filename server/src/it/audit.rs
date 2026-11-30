@@ -143,3 +143,24 @@ async fn a1_06_mailed_escrow_fetches_are_capped_per_day() {
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS, "the 31st mailed fetch of the day is refused");
 }
+
+/// A1-07: an approved QR pairing's poll token is worth nothing once the pairing expired.
+#[tokio::test]
+async fn a1_07_approved_pairing_expires_for_the_poll() {
+    let Some(e) = env().await else { return };
+    let mut b = super::s3::signed_in(&e, "pair-exp@example.org").await;
+    let start = b.post(&e, "pair/start", json!({})).await;
+    let token = start.body["url"].as_str().unwrap().split_once('#').unwrap().1.to_string();
+    let mut phone = Browser::new();
+    let c = phone.post(&e, "pair/claim", json!({"token": token})).await;
+    let poll_token = c.body["poll_token"].as_str().unwrap().to_string();
+    let r = b.post(&e, "pair/approve", json!({"confirm_code": c.body["confirm_code"]})).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    sqlx::query("UPDATE pair_grants SET expires_at = now() - interval '1 second', last_poll_at = NULL")
+        .execute(&e.db)
+        .await
+        .unwrap();
+    let r = phone.post(&e, "pair/poll", json!({"poll_token": poll_token})).await;
+    assert_eq!(err(&r), "expired_token", "{}", r.raw);
+    assert!(phone.cookie.is_none());
+}
