@@ -317,7 +317,6 @@ pub fn commit(api: &Api, c: &Commit) -> SResult<CommitOk> {
     api.post("keys/commit", &body)
 }
 
-
 /// The escrow key an approver hands a new device (audit SC-1). Without PAK, `pak_dir` is
 /// unauthenticated server data; N trusts box_A (SAS-authenticated) and pins whatever key is in
 /// it, then seals every later AK rotation to it. So A hands over only a key it trusts: the one
