@@ -317,6 +317,32 @@ pub fn commit(api: &Api, c: &Commit) -> SResult<CommitOk> {
     api.post("keys/commit", &body)
 }
 
+
+/// The escrow key an approver hands a new device (audit SC-1). Without PAK, `pak_dir` is
+/// unauthenticated server data; N trusts box_A (SAS-authenticated) and pins whatever key is in
+/// it, then seals every later AK rotation to it. So A hands over only a key it trusts: the one
+/// in its PAK pin when the served `pak_dir` is the pinned one (authenticated by PAK), otherwise
+/// its own pinned `esc_pk`, and the served key must equal it. A state file from before the pin
+/// (`esc_pk` None) keeps the old behaviour.
+fn approver_escrow_key(
+    st: &SyncState,
+    pak: Option<&keys::PakPin>,
+    pak_dir_hash: [u8; 32],
+    served_esc_pk: &str,
+) -> SResult<[u8; 32]> {
+    let served: [u8; 32] = unb64(served_esc_pk)?.try_into().map_err(|_| SyncFail::BadAnswer("esc_pk"))?;
+    if let Some(p) = pak {
+        if pak_dir_hash == p.hash {
+            return Ok(p.esc_pk);
+        }
+    }
+    match st.esc_pk {
+        Some(pinned) if pinned != served => Err(SyncFail::BadAnswer("the escrow key changed: refresh first")),
+        Some(pinned) => Ok(pinned),
+        None => Ok(served),
+    }
+}
+
 /// The state file of a device that just got its keys.
 pub fn new_state(account_id: &str, me: &Me, j: &Joined, keyset_gen: String) -> SyncState {
     SyncState {
@@ -795,7 +821,7 @@ impl AApproval {
         }
         let head_dir = dir::parse_ak(&ak_blob.bytes)?;
         let pd = dir::parse_pak(&pak_blob.bytes)?;
-        let esc_pk: [u8; 32] = unb64(&pd.esc_pk)?.try_into().map_err(|_| SyncFail::BadAnswer("esc_pk"))?;
+        let esc_pk = approver_escrow_key(st, Some(pak), dir::hash(&pak_blob.bytes), &pd.esc_pk)?;
         let box_a = keys::a_share_pak(ag, &head_dir, &self.device.id, nb, pak, pak.hash, esc_pk)?;
         api.post_empty(&format!("approvals/{}/keys", self.id), &json!({"box_A": b64(&box_a)}))?;
         Ok(())
@@ -820,7 +846,7 @@ impl AApproval {
         }
         let head_dir = dir::parse_ak(&ak_blob.bytes)?;
         let pd = dir::parse_pak(&pak_blob.bytes)?;
-        let esc_pk: [u8; 32] = unb64(&pd.esc_pk)?.try_into().map_err(|_| SyncFail::BadAnswer("esc_pk"))?;
+        let esc_pk = approver_escrow_key(st, pak, dir::hash(&pak_blob.bytes), &pd.esc_pk)?;
         let n_short = devices(api)?
             .into_iter()
             .find(|d| d.id == self.device.id)
@@ -844,5 +870,23 @@ impl AApproval {
         #[allow(clippy::expect_used)] // a_admit always sets ak_dir
         let blob = c.ak_dir.expect("ak_dir");
         Ok(AkPin { seq: pin.seq + 1, hash: dir::hash(&blob.bytes), ..pin })
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    /// SC-1: an approver without the passwords key must not pass on an escrow key the server
+    /// swapped into `pak_dir`; it uses (and insists on) the one it pinned.
+    #[test]
+    fn sc1_approver_refuses_a_server_swapped_escrow_key() {
+        let (mine, evil) = ([7u8; 32], [9u8; 32]);
+        let st = SyncState { esc_pk: Some(mine), ..Default::default() };
+        assert!(approver_escrow_key(&st, None, [1; 32], &b64(&evil)).is_err(), "a swapped key is refused");
+        assert_eq!(approver_escrow_key(&st, None, [1; 32], &b64(&mine)).unwrap(), mine);
+        // A state file from before the pin keeps the old behaviour.
+        let old = SyncState { esc_pk: None, ..Default::default() };
+        assert_eq!(approver_escrow_key(&old, None, [1; 32], &b64(&evil)).unwrap(), evil);
     }
 }
