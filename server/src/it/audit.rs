@@ -8,7 +8,8 @@ async fn small_pool(e: &Env, n: u32) -> Env {
     let admin_url = std::env::var("KRUNK_TEST_DATABASE_URL").unwrap();
     let name: String = sqlx::query_scalar("SELECT current_database()").fetch_one(&e.db).await.unwrap();
     let url = format!("{}/{name}", admin_url.rsplit_once('/').unwrap().0);
-    let db = PgPoolOptions::new().max_connections(n).acquire_timeout(Duration::from_secs(3)).connect(&url).await.unwrap();
+    let db =
+        PgPoolOptions::new().max_connections(n).acquire_timeout(Duration::from_secs(3)).connect(&url).await.unwrap();
     let mut state = e.state.clone();
     state.db = db.clone();
     Env { state, db }
@@ -31,7 +32,10 @@ async fn a1_01_pair_claims_never_hold_two_connections() {
     let statuses = tokio::time::timeout(Duration::from_secs(10), futures_util::future::join_all(claims))
         .await
         .expect("claims stalled");
-    assert!(statuses.iter().all(|s| *s == StatusCode::NOT_FOUND || *s == StatusCode::TOO_MANY_REQUESTS), "{statuses:?}");
+    assert!(
+        statuses.iter().all(|s| *s == StatusCode::NOT_FOUND || *s == StatusCode::TOO_MANY_REQUESTS),
+        "{statuses:?}"
+    );
     assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
 }
 
@@ -44,11 +48,13 @@ async fn register_with(e: &Env, b: &mut Browser, email: &str, uc: &str) {
 
 async fn grant_left(e: &Env, device_code: &str) -> f64 {
     let hash = crate::devices::device_code_hash(&e.state.config.keys, device_code);
-    sqlx::query_scalar("SELECT extract(epoch FROM expires_at - now())::float8 FROM link_grants WHERE device_code_hash = $1")
-        .bind(hash.as_slice())
-        .fetch_one(&e.db)
-        .await
-        .unwrap()
+    sqlx::query_scalar(
+        "SELECT extract(epoch FROM expires_at - now())::float8 FROM link_grants WHERE device_code_hash = $1",
+    )
+    .bind(hash.as_slice())
+    .fetch_one(&e.db)
+    .await
+    .unwrap()
 }
 
 /// A1-02: confirming the address never approves a Krunk on its own. The grant stays pending

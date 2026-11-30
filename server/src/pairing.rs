@@ -398,11 +398,7 @@ pub async fn cancel(State(state): State<AppState>, s: WebSession, JsonBody(_): J
 /// Locks the pairing of a claimed token, refusing unknown, expired and used ones. The callers
 /// count every claim against the per-IP limit first (before their transaction), whether or not
 /// the token is known.
-async fn claimable(
-    conn: &mut PgConnection,
-    state: &AppState,
-    token: &str,
-) -> Result<PairRow, ApiError> {
+async fn claimable(conn: &mut PgConnection, state: &AppState, token: &str) -> Result<PairRow, ApiError> {
     if !valid_token(token) {
         return Err(not_found());
     }
