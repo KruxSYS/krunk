@@ -714,6 +714,8 @@ impl Browser {
             },
             // A page tool (`run_agent_tool` sends it there).
             Category::Passwords => done(ToolOutcome::error("fill_password is not available here")),
+            // Not a tool group of its own: the consent for script and macro changes (A3-02).
+            Category::Scripts => done(ToolOutcome::error("not a data tool")),
         }
     }
 

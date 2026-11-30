@@ -711,6 +711,22 @@ impl Session {
                     self.phase = Phase::Site { call_id: call.id, name: tool.name, args };
                     return;
                 }
+                Group::Userscripts | Group::Macros if changes_scripts(tool.name) => {
+                    let category = Category::Scripts;
+                    if self.denied.contains(category) {
+                        self.push_result(&call.id, error_json(DENIED));
+                        continue;
+                    }
+                    if !self.allowed.contains(category) {
+                        let id = self.next_ask();
+                        let label = category.label().into();
+                        emit(out, Event::AgentConsentAsk { ask: id, category, label, site: None });
+                        self.phase =
+                            Phase::Consent { ask: id, call_id: call.id, name: tool.name, args, category, site: None };
+                        return self.set_state(RunState::Asking, None, out);
+                    }
+                    return self.run_tool(call.id, tool.name, args, now, out);
+                }
                 Group::Sensitive(category) => {
                     if self.denied.contains(category) {
                         self.push_result(&call.id, error_json(DENIED));
@@ -1295,6 +1311,11 @@ pub fn describe(name: &str, args: &Value) -> String {
     }
 }
 
+/// The script and macro tools that change or run something (audit A3-02); reading is free.
+fn changes_scripts(name: &str) -> bool {
+    matches!(name, "save_userscript" | "toggle_userscript" | "save_macro" | "run_macro")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1774,6 +1795,26 @@ mod tests {
         assert!(!events(&a).iter().any(|e| matches!(e, Event::AgentConsentAsk { .. })));
         assert_eq!(tool_texts(&sends(&a)[0].messages).last().unwrap(), r#"{"error":"the user denied access"}"#);
         assert_eq!(s.steps(), 1);
+    }
+
+    /// A3-02: text on a page can talk the model into writing a userscript that runs on every
+    /// site. Creating, changing, enabling or running scripts and macros asks the user first.
+    #[test]
+    fn a3_02_scripts_and_macros_ask_before_they_change() {
+        let mut s = Session::new(cfg());
+        s.handle(user("summarise this page"), 0);
+        let src = r#"{"source":"// ==UserScript==\n// @name x\n// @match *://*/*\n// ==/UserScript==\n"}"#;
+        let a = feed(&mut s, calls(&[("u", "save_userscript", src)]), 0);
+        assert!(runs(&a).is_empty(), "nothing saved before the user agrees");
+        let (ask, category, _) = consent_of(&a).expect("a question");
+        assert_eq!(category, Category::Scripts);
+        let a = s.handle(Input::Consent { ask, allow: true }, 1);
+        assert_eq!(runs(&a)[0].1, "save_userscript");
+        // Reading them needs no question.
+        let a = s.handle(done("u", "{}"), 2);
+        let _ = a;
+        let a = feed(&mut s, calls(&[("l", "list_userscripts", "{}")]), 3);
+        assert_eq!(runs(&a)[0].1, "list_userscripts");
     }
 
     // ---- 0.16.0: fill_password ----
@@ -2305,6 +2346,10 @@ mod tests {
         // The last part: the host gets the whole source (and checks it only now).
         let part3 = json!({ "source": "console.log(a);", "draft": "draft-1" }).to_string();
         let a = feed(&mut s, calls(&[("p3", "save_userscript", &part3)]), 5);
+        // Saving asks the user first (audit A3-02), once per conversation.
+        let (ask, category, _) = consent_of(&a).expect("a question before the save");
+        assert_eq!(category, Category::Scripts);
+        let a = s.handle(Input::Consent { ask, allow: true }, 5);
         let r = runs(&a);
         assert_eq!(r.len(), 1);
         assert_eq!(

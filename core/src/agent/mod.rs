@@ -123,11 +123,21 @@ pub enum Category {
     Downloads,
     Cookies,
     Passwords,
+    /// 2026-11 audit A3-02: not data but an action, creating, changing, enabling or running
+    /// userscripts and macros (page text could talk the model into a script for every site).
+    /// Asked once per conversation; no keyword gate (the tools are offered as before).
+    Scripts,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] =
-        [Category::History, Category::Bookmarks, Category::Downloads, Category::Cookies, Category::Passwords];
+    pub const ALL: [Category; 6] = [
+        Category::History,
+        Category::Bookmarks,
+        Category::Downloads,
+        Category::Cookies,
+        Category::Passwords,
+        Category::Scripts,
+    ];
 
     fn bit(self) -> u8 {
         1 << (self as u8)
@@ -140,6 +150,7 @@ impl Category {
             Category::Downloads => "your downloads list",
             Category::Cookies => "cookies of a site",
             Category::Passwords => "entering a password on a site",
+            Category::Scripts => "creating, changing or running your userscripts and macros",
         }
     }
 }
@@ -474,7 +485,7 @@ mod tests {
         assert!(s.contains(Category::Cookies) && !s.contains(Category::Bookmarks));
         assert_eq!(s.iter().collect::<Vec<_>>(), vec![Category::History, Category::Cookies]);
         let all: CategorySet = Category::ALL.into_iter().collect();
-        assert_eq!(all.iter().count(), 5);
+        assert_eq!(all.iter().count(), 6);
         assert_eq!(serde_json::to_string(&Category::Passwords).unwrap(), "\"passwords\"");
     }
 
