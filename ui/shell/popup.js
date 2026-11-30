@@ -146,11 +146,95 @@
       name,
       sep(),
       c.hasOptions ? item('Options', '', () => act('options')) : null,
+      // 0.31.0: the icon moves to the overflow (puzzle) menu; the extension stays on.
+      item('Hide from toolbar', '', () => act('hide')),
       item('Manage extensions', '', () => act('manage')),
       sep(),
       item('Disable', '', () => act('disable'), !c.enabled),
       uninstall,
     ];
+  }
+
+  // 0.31.0: right-click on the VPN, AI agent or shield button. The host filled in the state
+  // (connected, the location, the panel, the blocked count); the popup only says which item was
+  // chosen. Arrows, Home/End, Enter and Esc work (menuKeys).
+  const VPN_STATE = { connected: 'Connected', connecting: 'Connecting…', reconnecting: 'Reconnecting…', failed: 'Error: connections are stopped', stopped: 'Off' };
+  function info(text, title) {
+    const d = el('div', { class: 'item info', role: 'none', text: text });
+    if (title) d.title = title;
+    return d;
+  }
+  function renderToolbarMenu(c) {
+    const m = c.menu || {};
+    const act = (action) => { LB.post('toolbarMenuAction', { button: m.button, action: action }); close(); };
+    let rows;
+    if (m.button === 'vpn') {
+      const on = m.state && m.state !== 'stopped';
+      rows = [
+        info('VPN: ' + (VPN_STATE[m.state] || m.state)),
+        m.location ? info(m.location, m.location) : null,
+        sep(),
+        on ? iconItem('m-vpn', 'Disconnect', '', () => act('vpnDisconnect'))
+          : iconItem('m-vpn', m.canConnect ? 'Connect' : 'Connect (add a VPN in Settings)', '', () => act('vpnConnect'), !m.canConnect),
+        iconItem(null, 'Change location…', '', () => act('vpnChangeLocation')),
+        iconItem(null, 'VPN settings', '', () => act('vpnSettings')),
+      ];
+    } else if (m.button === 'agent') {
+      rows = [
+        iconItem('m-agent', m.open ? 'Close panel' : 'Open panel', 'Ctrl+Shift+Space', () => act('agentToggle')),
+        m.hasConversation ? iconItem(null, 'New conversation', '', () => act('agentNew')) : null,
+        iconItem(null, 'Agent settings', '', () => act('agentSettings')),
+      ];
+    } else {
+      const blocked = m.blocked || 0;
+      rows = [
+        info(!m.enabled ? 'Ad blocking is off' : blocked + (blocked === 1 ? ' request blocked on this page' : ' requests blocked on this page')),
+        sep(),
+        iconItem('m-shield', m.allowed ? 'Resume on ' + (m.host || 'this site') : 'Pause on ' + (m.host || 'this site'), '',
+          () => act('shieldToggleSite'), !m.host || !m.enabled),
+        iconItem(null, 'Adblock settings', '', () => act('adblockSettings')),
+      ];
+    }
+    const label = { vpn: 'VPN', agent: 'AI agent', shield: 'Ad and tracker blocking' }[m.button] || '';
+    return [el('div', { class: 'toolbar-menu', role: 'menu', 'aria-label': label + ' menu' },
+      rows.concat([sep(), item('Hide from toolbar', '', () => act('hide'))]).filter(Boolean))];
+  }
+
+  // 0.31.0: the overflow (puzzle) button: hidden extensions and buttons, and what has no room.
+  // A click runs the item (an extension's popup opens under the puzzle button); the switch pins
+  // it to the toolbar or hides it, and the menu stays open with the new state.
+  const BUILTIN_ICON = { home: 'm-home', star: 'm-star', zoom: 'm-zoom', downloads: 'm-download', cast: 'm-cast', vpn: 'm-vpn', shield: 'm-shield', agent: 'm-agent' };
+  function symbol(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'icon micon');
+    svg.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#' + name);
+    svg.appendChild(use);
+    return svg;
+  }
+  function renderToolbarOverflow(c) {
+    const items = c.items || [];
+    const rows = items.map(function (it) {
+      const builtin = it.id.indexOf('builtin:') === 0;
+      const icon = builtin ? symbol(BUILTIN_ICON[it.id.slice(8)] || 'm-puzzle')
+        : it.icon ? el('img', { class: 'fav', src: it.icon, alt: '' })
+        : el('span', { class: 'ext-letter', 'aria-hidden': 'true', text: (it.name || '?').charAt(0).toUpperCase() });
+      const badge = it.badge ? el('span', { class: 'ovf-badge', text: it.badge }) : null;
+      if (badge && it.badgeColor) badge.style.background = it.badgeColor;   // CSSOM: no inline styles under the CSP
+      const run = el('button', { class: 'item with-icon ovf-run', role: 'menuitem', title: it.name, 'data-item': it.id,
+        onclick: function () { LB.post('overflowAction', { item: it.id }); } }, [icon, el('span', { class: 'label', text: it.name }), badge]);
+      const pin = it.canPin ? el('button', {
+        class: 'switch' + (it.pinned ? ' on' : ''), role: 'switch', 'aria-checked': it.pinned ? 'true' : 'false', 'data-pin': it.id,
+        title: it.pinned ? 'Hide from toolbar' : 'Pin to toolbar', 'aria-label': (it.pinned ? 'Hide from toolbar: ' : 'Pin to toolbar: ') + it.name,
+        onclick: function () { LB.post('toolbarPin', { item: it.id, pinned: !it.pinned }); },
+      }, [el('span', { class: 'knob' })]) : null;
+      return el('div', { class: 'ovf-row' }, [run, pin]);
+    });
+    const empty = rows.length ? null : el('div', { class: 'item info', text: 'Everything fits on the toolbar.' });
+    return [el('div', { class: 'toolbar-overflow', role: 'menu', 'aria-label': 'More tools' }, [
+      el('div', { class: 'ovf-head', text: 'Not on the toolbar' }),
+    ].concat(rows, [empty, sep(), item('Manage extensions', '', () => openPage('extensions'))]).filter(Boolean))];
   }
 
   // Right-click on Back or Forward (0.8.0): the tab's earlier pages (newest first) or later ones,
@@ -185,7 +269,7 @@
   }
   // Up/Down (wrapping), Home and End move between a menu's items.
   function menuKeys(e) {
-    if (!current || (current.kind !== 'navMenu' && current.kind !== 'bookmarkFolder')) return;
+    if (!current || ['navMenu', 'bookmarkFolder', 'toolbarMenu', 'toolbarOverflow', 'extMenu'].indexOf(current.kind) < 0) return;
     // A subfolder opened in place goes back up with Backspace or Left (0.11.0); Right opens
     // the focused subfolder.
     if (current.kind === 'bookmarkFolder') {
@@ -787,7 +871,7 @@
   }
   // Content whose height depends on its items: the window is opened with an upper bound
   // and fitted right after the render (the ⋮ menu used to leave a gap at the bottom).
-  const FITS = { vpn: true, cast: true, extInstall: true, suggest: true, cardFill: true, menu: true, tabMenu: true, extMenu: true, navMenu: true, httpAuth: true, bookmarkMenu: true, siteInfo: true, addressMenu: true, captionMenu: true, downloads: true, permission: true, passwordSaved: true, pip: true, bookmarkFolder: true, jsDialog: true };
+  const FITS = { toolbarMenu: true, toolbarOverflow: true, vpn: true, cast: true, extInstall: true, suggest: true, cardFill: true, menu: true, tabMenu: true, extMenu: true, navMenu: true, httpAuth: true, bookmarkMenu: true, siteInfo: true, addressMenu: true, captionMenu: true, downloads: true, permission: true, passwordSaved: true, pip: true, bookmarkFolder: true, jsDialog: true };
 
 
   // Login suggestions under a focused field: the matching usernames (with the host for a
@@ -1463,7 +1547,7 @@
       return;
     }
     current = m.content;
-    const render = { menu: renderMenu, shield: renderShield, vpn: renderVpn, cast: renderCast, siteInfo: renderSiteInfo, suggest: renderSuggest, savePassword: renderSave, passwordSaved: renderPasswordSaved, cardFill: renderCardFill, saveCard: renderSaveCard, pip: renderPip, pipVolume: renderPipVolume, extInstall: renderExtInstall, fill: renderFill, permission: renderPermission, addressSuggest: renderAddressSuggest, addressMenu: renderAddressMenu, captionMenu: renderCaptionMenu, downloads: renderDownloads, bookmarkFolder: renderFolder, unlock: renderUnlock, update: renderUpdate, tabMenu: renderTabMenu, extMenu: renderExtMenu, navMenu: renderNavMenu, httpAuth: renderHttpAuth, bookmarkMenu: renderBookmarkMenu, bookmarkEdit: renderBookmarkEdit, tabList: renderTabList, tabPreview: renderTabPreview, unresponsive: renderUnresponsive, jsDialog: renderJsDialog }[c.kind];
+    const render = { menu: renderMenu, shield: renderShield, vpn: renderVpn, cast: renderCast, siteInfo: renderSiteInfo, suggest: renderSuggest, savePassword: renderSave, passwordSaved: renderPasswordSaved, cardFill: renderCardFill, saveCard: renderSaveCard, pip: renderPip, pipVolume: renderPipVolume, extInstall: renderExtInstall, fill: renderFill, permission: renderPermission, addressSuggest: renderAddressSuggest, addressMenu: renderAddressMenu, captionMenu: renderCaptionMenu, downloads: renderDownloads, bookmarkFolder: renderFolder, unlock: renderUnlock, update: renderUpdate, tabMenu: renderTabMenu, extMenu: renderExtMenu, toolbarMenu: renderToolbarMenu, toolbarOverflow: renderToolbarOverflow, navMenu: renderNavMenu, httpAuth: renderHttpAuth, bookmarkMenu: renderBookmarkMenu, bookmarkEdit: renderBookmarkEdit, tabList: renderTabList, tabPreview: renderTabPreview, unresponsive: renderUnresponsive, jsDialog: renderJsDialog }[c.kind];
     root.textContent = '';
     root.dataset.kind = c.kind;
     // The volume bar matches the engine's floating window, which is always dark.

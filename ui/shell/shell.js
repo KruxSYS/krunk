@@ -408,7 +408,11 @@
       minimize: rectOf($('win-min')),
       maximize: rectOf($('win-max')),
       close: rectOf($('win-close')),
-      downloads: $('downloads').hidden ? { x: 0, y: 0, width: 0, height: 0 } : rectOf($('downloads')),
+      // The download flight's target (0.31.0): the button, or the overflow button while it has
+      // no room; nothing while it is off.
+      downloads: $('downloads').offsetParent !== null ? rectOf($('downloads'))
+        : ($('downloads').classList.contains('ovf') && $('overflow').offsetParent !== null) ? rectOf($('overflow'))
+        : { x: 0, y: 0, width: 0, height: 0 },
     };
     const json = JSON.stringify(map);
     if (json === lastMap) return;
@@ -424,23 +428,71 @@
   (function watchScale() {
     matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)').addEventListener('change', function () {
       reportScale();
+      if (typeof fitToolbarSoon === 'function') fitToolbarSoon();
       watchScale();
     }, { once: true });
   })();
   reportScale();
   // 0.15.4: a narrow window (the minimum size, a quarter of a small display, a large scale):
-  // the address field shrinks first; when less than 120 px of it are left the optional
-  // buttons go, in this order: extension icons, the zoom chip and the bookmark star, then
-  // Home (0.16.0) / downloads / VPN / AI. Back, Forward, Reload, the shield and the ⋮ menu
-  // always stay (the menu used to be pushed out of the window).
+  // the address field shrinks first. 0.31.0: when less than 120 px of it are left, optional
+  // buttons move to the overflow (puzzle) menu instead of disappearing: the extension icons
+  // (rightmost first), then Home, the star, the zoom chip, AI, VPN, cast, the shield and last
+  // downloads. Back, Forward, Reload, the ⋮ menu, a running macro's Stop and the DevTools
+  // controls always stay. Only hidden, never moved: the left-to-right order stays.
+  // Measured in CSS px, which follow the display scale (the shell is never zoomed): one layout
+  // read after the overflow classes are cleared, then arithmetic.
+  const MIN_ADDRESS = 120;
+  const OVF_BUILTINS = ['home', 'star', 'zoom', 'agent', 'vpn', 'cast', 'shield', 'downloads'];
+  let overflowed = [];          // ids the host gets: extension ids and builtin:<id>, left to right
+  let overflowSig = '';
+  function ovfId(node) { return node.dataset.ext ? node.dataset.ext : 'builtin:' + node.id; }
+  // Hidden by the user (the settings) but available: listed in the overflow menu.
+  function userHiddenCount() {
+    const a = state.appearance || {};
+    let n = (state.exts || []).filter(function (x) { return x.pinned === false; }).length;
+    if (state.vpnAvailable && a.showVpnButton === false) n++;
+    if (state.agentAvailable && a.showAgentButton === false) n++;
+    if (a.showShieldButton === false) n++;
+    return n;
+  }
   function fitToolbar() {
     const tb = $('toolbar');
-    const before = tb.className;
-    tb.classList.remove('tight-1', 'tight-2', 'tight-3');
+    const ovfBtn = $('overflow');
+    const exts = Array.prototype.slice.call($('ext-actions').children);
+    const cands = exts.slice().reverse().concat(OVF_BUILTINS.map($));
+    cands.forEach(function (n) { n.classList.remove('ovf'); });
+    const a = state.appearance || {};
+    // The button is there for a reason other than room: something hidden, or the setting asks
+    // for it once extensions are installed.
+    const base = userHiddenCount() > 0 || (a.showExtensionsButton !== false && (state.exts || []).length > 0);
+    ovfBtn.hidden = !base;
+    const out = [];
     if ($('omnibox').offsetParent !== null) {
-      for (let i = 1; i <= 3 && $('address-wrap').offsetWidth < 120; i++) tb.classList.add('tight-' + i);
+      let deficit = MIN_ADDRESS - $('address-wrap').getBoundingClientRect().width;
+      if (deficit > 0 && ovfBtn.hidden) deficit += 34;   // the overflow button and its gap
+      for (let i = 0; i < cands.length && deficit > 0; i++) {
+        const n = cands[i];
+        if (n.offsetParent === null) continue;            // not shown anyway
+        // Inside the omnibox (star, zoom) the gap is the omnibox's 6 px; on the toolbar 2 px.
+        deficit -= Math.ceil(n.getBoundingClientRect().width) + (n.parentNode === $('omnibox') || n.closest('#omnibox') ? 6 : 2);
+        out.push(n);
+      }
     }
-    if (tb.className !== before) reportHitMap();
+    out.forEach(function (n) { n.classList.add('ovf'); });
+    if (out.length) ovfBtn.hidden = false;
+    // Left to right, as the toolbar shows them.
+    overflowed = cands.filter(function (n) { return out.indexOf(n) >= 0; }).map(ovfId);
+    const order = exts.map(ovfId).concat(OVF_BUILTINS.map(function (id) { return 'builtin:' + id; }));
+    overflowed.sort(function (x, y) { return order.indexOf(x) - order.indexOf(y); });
+    const more = overflowed.length + userHiddenCount();
+    ovfBtn.title = more ? 'More tools (' + more + ' not on the toolbar)' : 'More tools';
+    const sig = overflowed.join(',') + '|' + ovfBtn.hidden;
+    if (sig !== overflowSig) {
+      overflowSig = sig;
+      // An open overflow menu follows (it lists what has no room).
+      if (state.popup === 'overflow') askOverflow();
+    }
+    reportHitMap();
   }
   let fitToolbarQueued = false;
   function fitToolbarSoon() {
@@ -450,10 +502,18 @@
   }
   new ResizeObserver(fitToolbarSoon).observe($('toolbar'));
   // A button that appears or goes (an extension, the zoom chip, the find bar) changes the room
-  // too. The toolbar's own class is what fitToolbar sets: not a reason to run again.
+  // too. What fitToolbar itself sets (the `ovf` class, the overflow button) is not a reason to
+  // run again (0.31.0: it would run every frame).
+  function onlyOvf(r) {
+    if (r.type !== 'attributes' || r.attributeName !== 'class') return false;
+    const strip = function (c) { return (c || '').split(/\s+/).filter(function (x) { return x && x !== 'ovf'; }).sort().join(' '); };
+    return strip(r.oldValue) === strip(r.target.getAttribute('class'));
+  }
   new MutationObserver(function (records) {
-    if (records.some(function (r) { return r.target !== $('toolbar') || r.type === 'childList'; })) fitToolbarSoon();
-  }).observe($('toolbar'), { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+    if (records.some(function (r) { return r.target !== $('toolbar') && r.target !== $('overflow') && !onlyOvf(r); })) fitToolbarSoon();
+    else if (records.some(function (r) { return r.type === 'childList'; })) fitToolbarSoon();
+  }).observe($('toolbar'), { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'class'] });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitToolbarSoon);
   $('tabs').addEventListener('scroll', function () { updateOverflow(); reportHitMap(); });
   // Tabs slide while they animate: the layout (narrow mode, scrolling) and the host's hit map
   // follow when they settle.
@@ -1102,10 +1162,12 @@
   // badge, the title). A click sends the button's rect: the host opens the popup under it.
   // 0.16.0: a right-click asks for the extension's menu at the click (its page, Options,
   // Manage extensions, Disable, Uninstall), like a tab's menu: the host fills it in.
+  // 0.31.0: only pinned icons are on the toolbar; the others are in the overflow menu.
   LB.on('extActions', function (m) {
     const box = $('ext-actions');
     box.textContent = '';
-    (m.actions || []).forEach(function (a) {
+    state.exts = m.actions || [];
+    (m.actions || []).filter(function (a) { return a.pinned !== false; }).forEach(function (a) {
       const badge = a.badge ? el('span', { class: 'badge ext-badge', text: a.badge }) : null;
       if (badge && a.badgeColor) badge.style.background = a.badgeColor;   // CSSOM: the shell's CSP has no inline styles
       const b = el('button', { class: 'tb ext-action', 'data-ext': a.id, title: a.title, 'aria-label': a.title }, [
@@ -1123,6 +1185,74 @@
       });
       box.appendChild(b);
     });
+    fitToolbarSoon();
+  });
+
+  // ---------- 0.31.0: the built-in buttons, the overflow menu, the context menus ----------
+  // On the toolbar: available (a VPN profile, AI on) and not hidden in Settings → Appearance.
+  // Available but hidden: in the overflow menu (the host lists it there).
+  function applyToolbarButtons() {
+    const a = state.appearance || {};
+    const show = { vpn: !!state.vpnAvailable && a.showVpnButton !== false, agent: !!state.agentAvailable && a.showAgentButton !== false, shield: a.showShieldButton !== false };
+    let changed = false;
+    Object.keys(show).forEach(function (id) {
+      const b = $(id);
+      if (b.hidden === !show[id]) return;
+      b.hidden = !show[id];
+      changed = true;
+      if (!show[id] && state.popup === id) { LB.post('hidePopup'); setPopup(null); }
+    });
+    fitToolbarSoon();
+    if (changed) reportHitMap();
+  }
+  function askOverflow() {
+    const r = $('overflow').getBoundingClientRect();
+    LB.post('showToolbarOverflow', { rect: { x: Math.max(0, r.left), y: r.top, width: r.width, height: r.height }, overflowed: overflowed.slice(0, 64) });
+  }
+  $('overflow').addEventListener('pointerdown', function () { rememberOpen('overflow'); });
+  $('overflow').addEventListener('click', function () {
+    if (state.popup === 'overflow' || downWhileOpen === 'overflow') {
+      downWhileOpen = null;
+      LB.post('hidePopup');
+      setPopup(null);
+      return;
+    }
+    askOverflow();
+    setPopup('overflow');
+  });
+  // Right-click (or the context-menu key, Shift+F10) on the VPN, AI or shield button: its menu
+  // at the click, filled in by the host. Left-click stays what it was.
+  ['vpn', 'agent', 'shield'].forEach(function (id) {
+    $(id).addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      const r = $(id).getBoundingClientRect();
+      // From the keyboard there is no pointer: under the button.
+      const kbd = e.button !== 2 || (e.clientX === 0 && e.clientY === 0);
+      const x = kbd ? r.left : e.clientX, y = kbd ? r.bottom : e.clientY;
+      LB.post('showToolbarMenu', { button: id, rect: { x: Math.max(0, x), y: Math.max(0, y), width: 260, height: 230 } });
+      setPopup('toolbarMenu');
+    });
+  });
+  // The host asks for a built-in button's click (from its menu or the overflow menu): its popup
+  // hangs under the button, or under the overflow button while the button has no place.
+  function anchorOf(id) {
+    const b = $(id);
+    return b && b.offsetParent !== null ? b : $('overflow');
+  }
+  LB.on('toolbarOpen', function (m) {
+    const id = m.item;
+    switch (id) {
+      case 'downloads': case 'vpn': case 'shield': case 'cast':
+        setPopup(null);
+        downWhileOpen = null;
+        togglePopup(id, anchorOf(id));
+        break;
+      case 'agent': LB.post('toggleAgent'); break;
+      case 'home': LB.post('home', { newTab: false }); break;
+      case 'star': LB.post('toggleBookmark'); break;
+      case 'zoom': LB.post('zoom', { action: 'reset' }); break;
+      default: break;
+    }
   });
 
   const POPUP_SIZES = { menu: [280, 730], shield: [300, 226], siteInfo: [360, 260], downloads: [380, 420], pip: [340, 300], vpn: [320, 330], cast: [340, 360] };
@@ -1148,6 +1278,8 @@
     if (kind !== null) downWhileOpen = null;
     state.popup = kind;
     $('menu').classList.toggle('on', kind === 'menu');
+    $('overflow').classList.toggle('on', kind === 'overflow');
+    $('overflow').setAttribute('aria-expanded', kind === 'overflow' ? 'true' : 'false');
     $('downloads').classList.toggle('on', kind === 'downloads');
     $('pip').classList.toggle('on', kind === 'pip');
     $('shield').classList.toggle('on', kind === 'shield');
@@ -1440,12 +1572,10 @@
       (p && look !== 'off' ? ' (' + p.name + ')' : '');
     b.title = text;
     b.setAttribute('aria-label', text);
-    const hide = !m.showButton;
-    if (b.hidden !== hide) {
-      b.hidden = hide;
-      if (hide && state.popup === 'vpn') { LB.post('hidePopup'); setPopup(null); }
-      reportHitMap();
-    }
+    // 0.31.0: `showButton` means there is something to do with it (a profile, a connection);
+    // on the toolbar or in the overflow menu as Settings → Appearance says.
+    state.vpnAvailable = !!m.showButton;
+    applyToolbarButtons();
   });
   // 0.30.0: the cast button (only while a tab casts): the picker with the session's controls.
   $('cast').addEventListener('pointerdown', function () { rememberOpen('cast'); });
@@ -1469,7 +1599,8 @@
   $('macro-stop').addEventListener('click', function () { LB.post('stopMacros'); });
   LB.on('agentButton', function (m) {
     const b = $('agent');
-    b.hidden = !m.visible;
+    state.agentAvailable = !!m.visible;
+    applyToolbarButtons();
     b.classList.toggle('on', !!m.open);
     b.setAttribute('aria-pressed', m.open ? 'true' : 'false');
     reportHitMap();
@@ -1580,7 +1711,9 @@
       set(v + 'ghost-fg', p.ghostFg);
     });
     state.showDownloads = a.showDownloadsButton !== false;
-    $('downloads').classList.toggle('off', !state.showDownloads);
+    state.appearance = a;
+    applyDownloadsButton();
+    applyToolbarButtons();
     // 0.16.0: the Home button, only when asked for (older hosts send no such key).
     $('home').hidden = a.showHomeButton !== true;
     $('zoom').classList.toggle('off', a.showZoomChip === false);
@@ -1630,9 +1763,21 @@
     b.title = m.version ? 'Menu – update available: Krunk ' + m.version : 'Menu';
     b.setAttribute('aria-label', b.title);
   });
+  // 0.31.0 (R1): the downloads button is there from the start while Settings → Appearance →
+  // Show the downloads button is on (the default), with or without downloads. Off, it shows
+  // only while something downloads (and the flight lands on it).
+  state.dlActive = 0;
+  function applyDownloadsButton() {
+    const on = state.showDownloads !== false || state.dlActive > 0;
+    const b = $('downloads');
+    if (b.classList.contains('off') === !on) return;
+    b.classList.toggle('off', !on);
+    if (!on && state.popup === 'downloads') { LB.post('hidePopup'); setPopup(null); }
+    reportHitMap();
+  }
   LB.on('downloadsChanged', function (m) {
-    // Shown once something was downloaded in this session; badge while active.
-    if (m.active > 0) $('downloads').hidden = false;
+    state.dlActive = m.active || 0;
+    applyDownloadsButton();
     $('downloads').classList.toggle('idle', m.active === 0);
     $('downloads-count').textContent = String(m.active);
     $('downloads').title = m.active ? m.active + ' download(s) in progress (Ctrl+J)' : 'Downloads (Ctrl+J)';
@@ -1642,7 +1787,7 @@
   $('downloads').addEventListener('click', function () { togglePopup('downloads', $('downloads')); });
   LB.on('downloadStarted', function () {
     const b = $('downloads');
-    b.hidden = false;
+    if (state.dlActive < 1) { state.dlActive = 1; applyDownloadsButton(); }
     b.classList.remove('pulse');
     void b.offsetWidth;
     b.classList.add('pulse');
