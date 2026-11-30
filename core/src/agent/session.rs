@@ -317,6 +317,12 @@ impl Session {
         self.steps
     }
 
+    /// 0.31.0: there is a conversation to start over from (the agent button's menu offers
+    /// "New conversation" only then).
+    pub fn has_conversation(&self) -> bool {
+        !self.history.is_empty() || self.is_busy()
+    }
+
     /// A task is running or waiting for the user.
     pub fn is_busy(&self) -> bool {
         matches!(self.state, RunState::Running | RunState::Asking | RunState::MaxSteps)

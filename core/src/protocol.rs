@@ -3328,6 +3328,12 @@ pub enum Event {
         #[serde(flatten)]
         view: crate::cast::ButtonView,
     },
+    /// 0.31.0, to a shell: do what a click on built-in button `item` (`OVERFLOW_BUILTINS`) does,
+    /// as chosen in its context menu or the overflow menu. Its popup hangs under the button, or
+    /// under the overflow button while the button is not on the toolbar.
+    ToolbarOpen {
+        item: String,
+    },
 }
 
 /// A saved card as the fill dropdown shows it (0.6.0).
@@ -5792,6 +5798,7 @@ mod tests {
         assert!(parse_request(
             Sender::Popup,
             r#"{"cmd":"extMenuAction","id":"abcdefghijklmnopabcdefghijklmnop","action":"hide"}"#
+        assert_eq!(Event::ToolbarOpen { item: "vpn".into() }.to_json(), r#"{"event":"toolbarOpen","item":"vpn"}"#);
         )
         .is_ok());
     }

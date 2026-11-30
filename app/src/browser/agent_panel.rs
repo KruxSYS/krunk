@@ -209,11 +209,21 @@ impl Browser {
         }
     }
 
+    /// 0.31.0: every window's agent button (Settings → Appearance changed).
+    pub(super) fn send_agent_button_all(&self) {
+        for f in self.all_frames() {
+            self.send_agent_button_to(f.id);
+        }
+    }
+
     /// Tells window `win`'s shell whether to show the agent button and whether it is pressed.
     pub(super) fn send_agent_button_to(&self, win: WindowId) {
+        // 0.31.0: the button also follows Settings → Appearance (hidden: in the overflow menu,
+        // which the shell builds from the same flag).
         let visible = self.ai_enabled();
         let open = visible && self.agent_panel_open(win);
-        self.post_shell_to(win, &Event::AgentButton { visible, open });
+        let has_conversation = visible && self.agent_has_conversation(win);
+        self.post_shell_to(win, &Event::AgentButton { visible, open, has_conversation });
     }
 
     /// AI was turned on or off in Settings: off closes every panel (the agent stops) and hides

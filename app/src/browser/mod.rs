@@ -108,6 +108,7 @@ mod sync;
 mod tablist;
 mod tabpreview;
 mod tasks;
+mod toolbar;
 mod updater;
 mod userscripts;
 mod vpn;
@@ -360,6 +361,8 @@ pub struct Browser {
     /// The entries the open history menu offers, with its tab (0.8.0): a click can jump to
     /// these only.
     nav_offer: RefCell<Option<(TabId, Vec<i64>)>>,
+    /// 0.31.0: the open overflow menu (what it offered, where its button is).
+    toolbar: toolbar::ToolbarHost,
     /// Settings → Account (0.8.0).
     account: account::AccountHost,
     sync: sync::SyncHost,
@@ -561,6 +564,7 @@ impl Browser {
             flight: flight::FlightHost::default(),
             menu_popup: RefCell::new(None),
             nav_offer: RefCell::new(None),
+            toolbar: toolbar::ToolbarHost::default(),
             account: account::AccountHost::default(),
             sync: sync::SyncHost::default(),
             http_auth: http_auth::HttpAuthHost::default(),
@@ -3599,12 +3603,24 @@ impl Browser {
             Request::Ext { ext, op, data } => self.ext_page_request(tab, req_id, &ext, &op, data),
             Request::ExtAction { id, rect } => self.ext_action_clicked(&id, rect),
             Request::ShowExtMenu { id, rect } => self.show_ext_menu(&id, rect),
+            // 0.31.0: the toolbar's context menus and overflow menu (toolbar.rs).
+            Request::ShowToolbarMenu { button, rect } => self.show_toolbar_menu(button, rect),
+            Request::ToolbarMenuAction { button, action } => self.toolbar_menu_action(button, action),
+            Request::ShowToolbarOverflow { rect, overflowed } => self.show_toolbar_overflow(rect, overflowed),
+            Request::OverflowAction { item } => self.overflow_action(&item),
+            Request::ToolbarPin { item, pinned } => self.toolbar_pin(&item, pinned),
             Request::ExtMenuAction { id, action } => self.ext_menu_action(&id, action),
             Request::ExtList => self.reply(tab, Event::ok(req_id, self.ext_list_json())),
             Request::ExtInstallFile => self.ext_install_file(tab, req_id),
             Request::ExtInstallFolder => self.ext_install_folder(tab, req_id),
             Request::ExtInstallUrl { url } => self.ext_install_url(tab, req_id, &url),
-            Request::ExtSet { id, enabled, private } => {
+            Request::ExtSet { id, enabled, private, pinned } => {
+                // 0.31.0: "Show in toolbar" (a setting, not part of the extension's state).
+                if let Some(p) = pinned {
+                    if self.ext.exts.borrow().iter().any(|e| e.installed.id == id) {
+                        self.set_ext_pinned(&id, p);
+                    }
+                }
                 self.ext_set(&id, enabled, private);
                 self.reply(tab, Event::ok(req_id, self.ext_list_json()));
             }

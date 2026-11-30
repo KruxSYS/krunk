@@ -272,6 +272,17 @@ impl Browser {
         {
             self.start_power_timer();
         }
+        // 0.31.0: the toolbar's buttons: the VPN and agent buttons follow their own events,
+        // extension icons the actions list (the shell reads the rest from the appearance).
+        if old.appearance.show_vpn_button != new.appearance.show_vpn_button {
+            self.vpn_push();
+        }
+        if old.appearance.show_agent_button != new.appearance.show_agent_button {
+            self.send_agent_button_all();
+        }
+        if old.appearance.extension_pins != new.appearance.extension_pins {
+            self.ext_pins_changed();
+        }
         if old.theme != new.theme || old.appearance != new.appearance {
             // Appearance options are CSS variables: the shell, the popup and the pages take
             // them live through the same path as the theme.

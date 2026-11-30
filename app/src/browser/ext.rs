@@ -95,6 +95,8 @@ impl LoadedExt {
             badge: self.badge.clone(),
             badge_color: self.badge_color.clone(),
             has_popup: self.popup_path().is_some(),
+            // Set from the settings by `Browser::ext_actions`.
+            pinned: true,
         })
     }
 
@@ -1211,7 +1213,7 @@ impl Browser {
         self.own_route()
     }
 
-    fn ext_name(&self, ext_id: &str) -> String {
+    pub(super) fn ext_name(&self, ext_id: &str) -> String {
         self.ext
             .exts
             .borrow()
@@ -1223,8 +1225,28 @@ impl Browser {
 
     // ------------------------------------------------------------ the action button and popup
 
-    fn ext_actions(&self) -> Vec<ExtAction> {
-        self.ext.exts.borrow().iter().filter(|e| e.installed.enabled).filter_map(LoadedExt::action).collect()
+    /// The enabled extensions' toolbar buttons; 0.31.0: with whether each is pinned
+    /// (`appearance.extensionPins`; hidden ones are in the overflow menu).
+    pub(super) fn ext_actions(&self) -> Vec<ExtAction> {
+        let settings = self.settings.borrow();
+        self.ext
+            .exts
+            .borrow()
+            .iter()
+            .filter(|e| e.installed.enabled)
+            .filter_map(LoadedExt::action)
+            .map(|a| ExtAction { pinned: settings.appearance.is_pinned(&a.id), ..a })
+            .collect()
+    }
+
+    /// 0.31.0: a pin changed (`appearance.extensionPins`): the shells' icons and open
+    /// krunk://extensions pages follow (nothing else about the extensions changed).
+    pub(super) fn ext_pins_changed(&self) {
+        self.ext_send_actions();
+        let list = self.ext_list_json();
+        for id in self.tabs_showing(Page::Extensions) {
+            self.reply(Some(id), Event::ExtChanged { extensions: list.clone() });
+        }
     }
 
     pub(super) fn ext_send_actions(&self) {
@@ -1273,6 +1295,7 @@ impl Browser {
             ExtMenuAction::Manage => self.open_page(Page::Extensions),
             ExtMenuAction::Disable => self.ext_set(ext_id, Some(false), None),
             ExtMenuAction::Uninstall => self.ext_remove(ext_id),
+            ExtMenuAction::Hide => self.set_ext_pinned(ext_id, false),
         }
     }
 
@@ -2848,11 +2871,18 @@ impl Browser {
         let _ = std::fs::remove_dir_all(self.ext_dir().join(id));
         let _ = std::fs::remove_file(self.ext_dir().join(format!("{id}.storage.json")));
         info!("extension removed: {name} ({id})");
+        // 0.31.0: a reinstall starts pinned, like any new install.
+        if !self.settings.borrow().appearance.is_pinned(id) {
+            self.change_settings(|s| {
+                s.appearance.set_pinned(id, true);
+            });
+        }
         self.ext_apply_all(true);
     }
 
     /// krunk://extensions' list.
     pub(super) fn ext_list_json(&self) -> Value {
+        let pins = self.settings.borrow().appearance.clone();
         let exts = self.ext.exts.borrow();
         let errors = self.ext.errors.borrow();
         Value::Array(
@@ -2876,6 +2906,7 @@ impl Browser {
                         "dnrTranslated": i.dnr_translated, "dnrSkipped": i.dnr_skipped,
                         "hasOptions": e.manifest.options().is_some(), "hasPopup": e.popup_path().is_some(),
                         "hasBackground": e.manifest.background_script().is_some(),
+                        "pinned": pins.is_pinned(&i.id),
                         "contentScripts": e.manifest.content_scripts.len(),
                         "icon": e.manifest.icon().map(|p| format!("{}/{}", e.origin(), p.trim_start_matches('/'))),
                         "permissions": e.manifest.api_permissions(),

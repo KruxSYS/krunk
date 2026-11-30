@@ -157,10 +157,33 @@ pub struct VpnView {
     pub profiles: Vec<VpnProfileView>,
     /// The profile the VPN runs with, or else the one used last (`vpn.active_profile`).
     pub active: String,
+    /// 0.31.0: the toolbar may show the VPN button: a profile exists, or the VPN is not
+    /// stopped ([`VpnView::button_available`]). Whether it is on the toolbar or in the
+    /// overflow menu is `appearance.showVpnButton`, which the shell has. (Before 0.31.0 this
+    /// was the setting `vpn.showButton`.)
     pub show_button: bool,
     /// 0.22.0: every tab, or private tabs only (`vpn.scope`).
     #[serde(default)]
     pub scope: crate::settings::VpnScope,
+}
+
+impl VpnView {
+    /// 0.31.0: a button would do something: there is a profile to connect with, or a
+    /// connection (or its kill-switch block) to see and stop.
+    pub fn button_available(&self) -> bool {
+        !self.profiles.is_empty() || self.status.state.engaged()
+    }
+
+    /// 0.31.0: where the VPN goes out, for the button's menu: the profile's name and its server
+    /// while it is not stopped; `None` when stopped or not known.
+    pub fn location(&self) -> Option<String> {
+        if !self.status.state.engaged() {
+            return None;
+        }
+        let p = self.profiles.iter().find(|p| p.id == self.active)?;
+        let server = if self.status.server.is_empty() { p.server.as_str() } else { self.status.server.as_str() };
+        Some(if server.is_empty() || server == p.name { p.name.clone() } else { format!("{} · {server}", p.name) })
+    }
 }
 
 /// What the blob holds: the profile file (after the import rewrite) and the OpenVPN user name
@@ -349,6 +372,31 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn button_and_location_0310() {
+        let mut v = VpnView::default();
+        assert!(!v.button_available(), "no profile, stopped: nothing to show");
+        assert_eq!(v.location(), None);
+        v.profiles.push(VpnProfileView {
+            id: "p1".into(),
+            name: "Home".into(),
+            kind: VpnKind::WireGuard,
+            server: "vpn.example:51820".into(),
+            needs_credentials: false,
+            has_credentials: false,
+        });
+        v.active = "p1".into();
+        assert!(v.button_available());
+        assert_eq!(v.location(), None, "stopped: no location");
+        v.status.state = VpnState::Connected;
+        assert_eq!(v.location().as_deref(), Some("Home · vpn.example:51820"));
+        v.status.server = "10.0.0.1:51820".into();
+        assert_eq!(v.location().as_deref(), Some("Home · 10.0.0.1:51820"), "the server it really uses");
+        v.profiles.clear();
+        assert!(v.button_available(), "connected (or blocked) without the profile list: still shown");
+        assert_eq!(v.location(), None, "unknown profile: no location");
+    }
+
     use super::*;
 
     /// A wrapper that only marks and reverses the bytes (the host's is DPAPI).

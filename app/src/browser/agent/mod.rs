@@ -322,6 +322,22 @@ impl Browser {
         self.agent_fetch_models();
     }
 
+    /// "New conversation" in window `win` (the panel, and 0.31.0 the agent button's menu).
+    pub(super) fn agent_new(&self, win: WindowId) {
+        if let Some(w) = self.agent.wins.borrow_mut().get_mut(&win) {
+            w.send_gen += 1;
+            w.shots.clear();
+            w.passwords.clear();
+        }
+        self.post_panel(win, &Event::AgentClear);
+        self.agent_input(win, Input::New);
+    }
+
+    /// 0.31.0: does window `win`'s agent have a conversation (to start over from)?
+    pub(super) fn agent_has_conversation(&self, win: WindowId) -> bool {
+        self.agent.wins.borrow().get(&win).is_some_and(|w| w.session.has_conversation())
+    }
+
     // ------------------------------------------------------------ panel requests
 
     /// A request from window `win`'s panel (`agent*` commands).
@@ -344,13 +360,7 @@ impl Browser {
                 Ok(())
             }
             Request::AgentNew => {
-                if let Some(w) = self.agent.wins.borrow_mut().get_mut(&win) {
-                    w.send_gen += 1;
-                    w.shots.clear();
-                    w.passwords.clear();
-                }
-                self.post_panel(win, &Event::AgentClear);
-                self.agent_input(win, Input::New);
+                self.agent_new(win);
                 Ok(())
             }
             Request::AgentScratchClear => {

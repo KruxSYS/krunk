@@ -339,13 +339,17 @@ impl Browser {
             Some(r) => r.id.clone(),
             None => self.settings.borrow().vpn.active_profile.clone(),
         };
-        VpnView {
+        let mut view = VpnView {
             status: self.vpn.status.borrow().clone(),
             profiles: self.vpn.profiles.borrow().clone(),
             active,
-            show_button: self.settings.borrow().vpn.show_button,
+            show_button: false,
             scope: self.settings.borrow().vpn.scope,
-        }
+        };
+        // 0.31.0: the button is available once there is something to do with it; the shell
+        // shows it on the toolbar or in the overflow menu (`appearance.showVpnButton`).
+        view.show_button = view.button_available();
+        view
     }
 
     /// The `vpn` event to every Settings page, every shell (the button) and an open VPN popup.
