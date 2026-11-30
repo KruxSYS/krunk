@@ -3,7 +3,7 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
-## Unreleased
+## 0.31.0 — 2026-11-30
 
 - **The downloads button is back.** It is now on the toolbar from the start, not only after
   something has downloaded. If you turn it off in Settings → Appearance, it shows only while
