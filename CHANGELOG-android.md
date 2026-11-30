@@ -7,8 +7,7 @@ What changed in each Krunk for Android release, newest first. The Windows browse
 
 - **Security fixes from an audit.** A specially made web address could make Krunk quit. When you
   approve a new device for sync without sharing passwords, Krunk now checks the server's sync
-  details against what it already knows before passing them on. Krunk no longer writes the
-  addresses of sites to the system log when a site icon or a certificate check fails.
+  details against what it already knows before passing them on.
 - **Website and account:** linking a new Krunk after sign-up now asks you to confirm the device on
   the website, and the website asks before a Krunk signs it in.
 
