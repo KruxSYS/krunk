@@ -18,8 +18,12 @@ A() { R act.ps1 "$@"; }
 at() { local p; p=$(D rect "$1"); [ "$p" = none ] && { echo "!! $1 not visible"; return 1; }; echo "-Cx ${p% *} -Cy ${p#* }"; }
 log() { echo "== $*"; }
 tunnel() {
-  for p in $(pgrep -f 'ssh.*19870:127.0.0.1:9222' || true); do kill "$p" 2>/dev/null; done
-  ssh -f -N -o ExitOnForwardFailure=yes -L 19870:127.0.0.1:9222 windows
+  # Only real ssh processes (pgrep -f also matches other programs whose arguments quote this
+  # command line, e.g. the agent running the harness: killing that ends the session).
+  for p in $(pgrep -x ssh || true); do
+    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '-L 19870:127.0.0.1:9222' && kill "$p" 2>/dev/null
+  done
+  ssh -f -N -o ExitOnForwardFailure=yes -L 19870:127.0.0.1:9222 windows </dev/null >/dev/null 2>&1
   for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:19870/json/version >/dev/null && return 0; sleep 1; done
   echo "!! no CDP"
 }
@@ -40,6 +44,8 @@ deploy)
 run)
   APP=${2:-app310f}
   U=http://127.0.0.1:18113
+  # Other programs on the shared VM steal the focus (a Firefox session-restore window did).
+  ssh windows "Get-Process firefox -ErrorAction SilentlyContinue | Stop-Process -Force" || true
   log "(a) fresh profile, AI on, a VPN profile, the fixture extension installed"
   R start.ps1 -App $APP -Prof t1 -Dev -Set '"ai.enabled=true vpnrow"'
   tunnel
@@ -64,22 +70,26 @@ run)
   D toolbar
   # shellcheck disable=SC2046
   A $(at '#overflow') -Name c1-overflow; D popup
-  id=$(D ext-list | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())[0]["id"])' 2>/dev/null || echo '')
+  id=pbjhgalngnghegmojbiidgmjhfibfjhn   # the fixture (krunk-fixture.zip) id; krunk://extensions is no longer open here
   A -Keys '^l' -Type "$U/a.html"
   # shellcheck disable=SC2046
   A $(at '#overflow') -Wait 1200
   D pclick-item "$id"; sleep 2; A -Name c2-ext-popup-from-overflow
   A -Keys "'{ESC}'"
   log "(d) a 600 px window"
-  A -Size 600,700 -Name d-narrow; D toolbar
+  A -Size "'600,700'" -Name d-narrow; D toolbar
   # shellcheck disable=SC2046
   A $(at '#overflow') -Name d-narrow-overflow; D popup; A -Keys "'{ESC}'"
-  A -Size 1280,760
+  A -Size "'420,700'" -Name d2-420; D toolbar
+  # shellcheck disable=SC2046
+  A $(at '#overflow') -Name d2-420-overflow; D popup; A -Keys "'{ESC}'"
+  A -Size "'1280,760'"
   log "middle-click Back"
   A -Keys '^l' -Type "$U/a.html"; A -Keys '^l' -Type "$U/b.html"
   # shellcheck disable=SC2046
   A $(at '#back') -Middle -Wait 2000 -Name m1-middle-back; D toolbar; D tabs
-  A -Keys "'^{TAB}'" -Wait 1500 -Name m2-new-tab; D toolbar
+  # shellcheck disable=SC2046
+  A $(at '.tab:not(.active)') -Wait 1500 -Name m2-new-tab; D toolbar
   log "(e) restart with the same profile"
   R start.ps1 -App $APP -Prof t1 -Dev -KeepProfile
   tunnel
@@ -93,8 +103,8 @@ release)
   # The published build itself (no DevTools port): a fresh start and a 600 px window, by eye.
   R start.ps1 -App "${2:-app310r}" -Prof r1 -Url http://127.0.0.1:18113/a.html
   A -Name r-fresh
-  A -Size 600,700 -Name r-narrow
-  A -Size 1280,760
+  A -Size "'420,700'" -Name r-narrow
+  A -Size "'1280,760'"
   scp -q -r 'windows:C:/pipeline/krunk/v0310/shots/*' "$ev/"
   ;;
 esac

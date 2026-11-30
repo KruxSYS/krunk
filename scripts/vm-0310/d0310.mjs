@@ -19,14 +19,15 @@ function session(t) {
     ws.onopen = () => resolve({ send: (method, params = {}) => new Promise((r) => { const id = ++n; wait.set(id, r); ws.send(JSON.stringify({ id, method, params })); }), close: () => ws.close() });
   });
 }
-// Krunk keeps a hidden spare window and tab: the matching target with the focus wins, else the largest.
+// Krunk keeps a hidden spare window and tab: a shell with tabs wins (the spare's has none), then
+// the focused, visible, largest target.
 async function find(pred) {
   for (let i = 0; i < 40; i++) {
     const all = (await targets()).filter(pred);
     let best = null, score = -1;
     for (const t of all) {
       const s = await session(t);
-      const r = await s.send('Runtime.evaluate', { expression: '(document.hasFocus() ? 1e9 : 0) + (document.visibilityState === "visible" ? 1e8 : 0) + innerWidth * innerHeight', returnByValue: true });
+      const r = await s.send('Runtime.evaluate', { expression: '(document.querySelector(".tab:not(.ghost)") ? 1e10 : 0) + (document.hasFocus() ? 1e9 : 0) + (document.visibilityState === "visible" ? 1e8 : 0) + innerWidth * innerHeight', returnByValue: true });
       s.close();
       const v = r.result?.result?.value ?? 0;
       if (v > score) { score = v; best = t; }
@@ -46,6 +47,8 @@ const isShell = (t) => /shell\.krunk\.invalid\/shell/.test(t.url);
 const isPopup = (t) => /shell\.krunk\.invalid\/popup/.test(t.url);
 const isExtPage = (t) => /^krunk:\/\/extensions|extensions\.html/.test(t.url);
 const [step, arg] = process.argv.slice(2);
+// No step may hang the pass.
+setTimeout(() => { console.log('TIMEOUT ' + step); process.exit(2); }, 30000);
 const popupState = `JSON.stringify({ kind: document.getElementById('root').dataset.kind || null, text: document.getElementById('root').innerText.slice(0, 600) })`;
 if (step === 'rect') {
   console.log(await evalIn(isShell, `(() => { const e = document.querySelector(${JSON.stringify(arg)}); if (!e || !e.offsetParent) return 'none'; const r = e.getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2); })()`));
@@ -71,7 +74,9 @@ if (step === 'rect') {
 } else if (step === 'pclick-item') {
   console.log(await evalIn(isPopup, `(() => { const b = document.querySelector('[data-item=${JSON.stringify(arg)}]'); if (!b) return 'missing'; b.click(); return 'clicked'; })()`));
 } else if (step === 'ext-install') {
-  console.log(await evalIn(isExtPage, `(document.getElementById('install-file').click(), 'clicked')`));
+  // Deferred: the host opens the (modal) file dialog while the call is still pending, and the
+  // evaluate would not return until the dialog closes.
+  console.log(await evalIn(isExtPage, `(setTimeout(() => document.getElementById('install-file').click(), 300), 'clicking')`));
 } else if (step === 'ext-list') {
   console.log(await evalIn(isExtPage, `LB.request('extList').then((r) => JSON.stringify((r.extensions || r).map((x) => ({ id: x.id, name: x.name, enabled: x.enabled, pinned: x.pinned }))))`));
 } else if (step === 'tabs') {
@@ -81,3 +86,4 @@ if (step === 'rect') {
 } else {
   console.log('unknown step');
 }
+process.exit(0);
