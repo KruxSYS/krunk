@@ -198,6 +198,11 @@ pub enum PopupKind {
     /// The cast device picker (0.30.0): from the ⋮ menu, the page's context menu, the toolbar's
     /// cast button or a page's own cast button (the engine asks).
     Cast,
+    /// 0.31.0: the context menu of the VPN, AI agent or shield button (right-click).
+    ToolbarMenu,
+    /// 0.31.0: the toolbar's overflow (puzzle) button: hidden extensions and buttons, and what
+    /// doesn't fit the window.
+    ToolbarOverflow,
 }
 
 impl PopupKind {
@@ -231,7 +236,8 @@ impl PopupKind {
             | PopupKind::BookmarkMenu
             | PopupKind::CaptionMenu
             | PopupKind::AddressMenu
-            | PopupKind::ExtMenu => PopupAnchor::Point,
+            | PopupKind::ExtMenu
+            | PopupKind::ToolbarMenu => PopupAnchor::Point,
             PopupKind::BookmarkFolder
             | PopupKind::TabList
             | PopupKind::AddressSuggest
@@ -294,6 +300,116 @@ pub enum ExtMenuAction {
     Disable,
     /// Removes it with its files and stored data. The menu asks "Remove <name>?" first.
     Uninstall,
+    /// 0.31.0: "Hide from toolbar": the icon moves to the overflow menu (still enabled).
+    Hide,
+}
+
+/// A built-in toolbar button with a context menu (0.31.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolbarButton {
+    Vpn,
+    Agent,
+    Shield,
+}
+
+/// What a built-in button's context menu can do (0.31.0). Each action belongs to one button
+/// ([`ToolbarMenuAction::belongs_to`]); `Hide` to all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolbarMenuAction {
+    VpnConnect,
+    VpnDisconnect,
+    /// The VPN popup with its profile picker.
+    VpnChangeLocation,
+    VpnSettings,
+    /// Open or close the agent panel (what a click on the button does).
+    AgentToggle,
+    /// "New conversation" (only offered while there is one).
+    AgentNew,
+    AgentSettings,
+    /// Pause or resume ad blocking on the active tab's site.
+    ShieldToggleSite,
+    AdblockSettings,
+    /// "Hide from toolbar": `appearance.show<Button>Button = false`.
+    Hide,
+}
+
+impl ToolbarMenuAction {
+    pub fn belongs_to(self, button: ToolbarButton) -> bool {
+        use ToolbarMenuAction as A;
+        match self {
+            A::Hide => true,
+            A::VpnConnect | A::VpnDisconnect | A::VpnChangeLocation | A::VpnSettings => button == ToolbarButton::Vpn,
+            A::AgentToggle | A::AgentNew | A::AgentSettings => button == ToolbarButton::Agent,
+            A::ShieldToggleSite | A::AdblockSettings => button == ToolbarButton::Shield,
+        }
+    }
+}
+
+/// What a built-in button's context menu shows (0.31.0): read by the host from its own state,
+/// never from the shell.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "button", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum ToolbarMenuView {
+    Vpn {
+        /// `connected`, `connecting`, `reconnecting`, `failed` or `stopped`.
+        state: String,
+        /// The profile's name (and its server) while connected; `None` when not known.
+        location: Option<String>,
+        /// A profile exists to connect with.
+        can_connect: bool,
+    },
+    Agent {
+        open: bool,
+        has_conversation: bool,
+    },
+    Shield {
+        /// The active tab's site; empty for pages without one (krunk://, the new tab page).
+        host: String,
+        blocked: u32,
+        /// Ad blocking is paused on this site.
+        allowed: bool,
+        /// Ad blocking is on at all.
+        enabled: bool,
+    },
+}
+
+impl ToolbarMenuView {
+    pub fn button(&self) -> ToolbarButton {
+        match self {
+            ToolbarMenuView::Vpn { .. } => ToolbarButton::Vpn,
+            ToolbarMenuView::Agent { .. } => ToolbarButton::Agent,
+            ToolbarMenuView::Shield { .. } => ToolbarButton::Shield,
+        }
+    }
+}
+
+/// The overflow item id of a built-in button (`builtin:<name>`, 0.31.0).
+pub const BUILTIN_PREFIX: &str = "builtin:";
+/// The built-in buttons that can be in the overflow menu, in the toolbar's left-to-right order.
+pub const OVERFLOW_BUILTINS: [&str; 9] =
+    ["home", "star", "zoom", "downloads", "cast", "vpn", "shield", "agent", "macro"];
+/// At most this many items in one overflow menu.
+pub const MAX_OVERFLOW_ITEMS: usize = 64;
+
+/// One row of the overflow menu (0.31.0).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverflowItem {
+    /// An extension id, or `builtin:<name>`.
+    pub id: String,
+    pub name: String,
+    /// An extension's icon (on its origin); built-ins use the shell's own symbols.
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub badge: String,
+    #[serde(default)]
+    pub badge_color: String,
+    /// On the toolbar (it is here only because the window is too narrow).
+    pub pinned: bool,
+    /// The pin switch is offered (extensions, and the VPN, agent and shield buttons).
+    pub can_pin: bool,
 }
 
 /// What the bookmarks bar's context menu can do.
@@ -545,6 +661,10 @@ pub enum PopupContent {
     /// the installed extension: `has_options`: it has an options page; `enabled`: it is on
     /// (only then "Disable" applies).
     ExtMenu { id: String, name: String, has_options: bool, enabled: bool },
+    /// 0.31.0: the context menu of the VPN, AI agent or shield button.
+    ToolbarMenu { menu: ToolbarMenuView },
+    /// 0.31.0: the overflow (puzzle) button's list.
+    ToolbarOverflow { items: Vec<OverflowItem> },
     /// The downloads button's popup: the most recent downloads first.
     Downloads { items: Vec<crate::downloads::DownloadItem> },
     /// Back's (`forward: false`) or Forward's history menu of tab `tab_id` (0.8.0).
@@ -778,6 +898,8 @@ impl PopupContent {
             PopupContent::Update { .. } => PopupKind::Update,
             PopupContent::TabMenu { .. } => PopupKind::TabMenu,
             PopupContent::ExtMenu { .. } => PopupKind::ExtMenu,
+            PopupContent::ToolbarMenu { .. } => PopupKind::ToolbarMenu,
+            PopupContent::ToolbarOverflow { .. } => PopupKind::ToolbarOverflow,
             PopupContent::NavMenu { .. } => PopupKind::NavMenu,
             PopupContent::HttpAuth { .. } => PopupKind::HttpAuth,
             PopupContent::TabPreview { .. } => PopupKind::TabPreview,
@@ -808,6 +930,7 @@ impl PopupContent {
             PopupContent::TabList { .. } => Some("tabList".into()),
             PopupContent::Vpn { .. } => Some("vpn".into()),
             PopupContent::Cast { .. } => Some("cast".into()),
+            PopupContent::ToolbarOverflow { .. } => Some("overflow".into()),
             PopupContent::BookmarkFolder { id, .. } => Some(format!("folder:{id}")),
             _ => None,
         }
@@ -1728,6 +1851,36 @@ pub enum Request {
         id: String,
         rect: PopupRect,
     },
+    /// 0.31.0: right-click on the VPN, AI agent or shield button: its menu at the click (`rect`,
+    /// shell CSS px). The host fills it in from its own state.
+    ShowToolbarMenu {
+        button: ToolbarButton,
+        rect: PopupRect,
+    },
+    /// 0.31.0: a choice in that menu (popup). The host acts only while that button's menu is open.
+    ToolbarMenuAction {
+        button: ToolbarButton,
+        action: ToolbarMenuAction,
+    },
+    /// 0.31.0: the overflow (puzzle) button: its list under `rect`. `overflowed`: what the shell
+    /// had no room for (extension ids, `builtin:<name>`); the host checks every id and adds the
+    /// hidden extensions and buttons itself.
+    ShowToolbarOverflow {
+        rect: PopupRect,
+        #[serde(default)]
+        overflowed: Vec<String>,
+    },
+    /// 0.31.0: a row of the overflow menu was clicked (popup): an extension's action, with its
+    /// popup under the overflow button, or the built-in button's click. Only an offered item.
+    OverflowAction {
+        item: String,
+    },
+    /// 0.31.0: the pin switch of an overflow row (popup): an extension on or off the toolbar, or
+    /// the VPN, agent or shield button shown again or hidden. Only an offered item.
+    ToolbarPin {
+        item: String,
+        pinned: bool,
+    },
     /// A choice in that menu (popup). Apart from krunk://extensions' own requests below this is
     /// the only way to disable or remove an extension; the host acts only for the extension
     /// whose menu it has open.
@@ -1748,6 +1901,9 @@ pub enum Request {
         enabled: Option<bool>,
         #[serde(default)]
         private: Option<bool>,
+        /// 0.31.0: on the toolbar (`true`) or in the overflow menu only.
+        #[serde(default)]
+        pinned: Option<bool>,
     },
     ExtRemove {
         id: String,
@@ -2176,6 +2332,8 @@ impl Sender {
                     | R::TabWarm { .. }
                     | R::ShowNavMenu { .. }
                     | R::HistoryStepNewTab { .. }
+                    | R::ShowToolbarMenu { .. }
+                    | R::ShowToolbarOverflow { .. }
                     | R::DevToolsDock { .. }
                     | R::DevToolsClose
                     | R::ReopenClosedTab
@@ -2229,6 +2387,9 @@ impl Sender {
                     | R::ExtMenuAction { .. }
                     | R::NavToEntry { .. }
                     | R::NavToEntryNewTab { .. }
+                    | R::ToolbarMenuAction { .. }
+                    | R::OverflowAction { .. }
+                    | R::ToolbarPin { .. }
                     | R::HttpAuthReply { .. }
                     | R::HttpAuthCancel { .. }
                     | R::HttpAuthUnlock { .. }
@@ -2845,6 +3006,9 @@ pub struct ExtAction {
     #[serde(default)]
     pub badge_color: String,
     pub has_popup: bool,
+    /// 0.31.0: on the toolbar; `false`: only in the overflow menu.
+    #[serde(default = "yes")]
+    pub pinned: bool,
 }
 
 /// Messages to the shell or a built-in page.
@@ -3059,6 +3223,9 @@ pub enum Event {
     AgentButton {
         visible: bool,
         open: bool,
+        /// 0.31.0: the window's agent has a conversation (its menu offers "New conversation").
+        #[serde(default)]
+        has_conversation: bool,
     },
     /// To the shell: a macro is running (its name) or none (`None`): the toolbar's Stop.
     MacroRunning {
@@ -3666,8 +3833,8 @@ mod tests {
         let j = Event::AgentPassword { id: 3, site: "https://shop.example".into(), length: 20, fields: 2 }.to_json();
         assert_eq!(j, r#"{"event":"agentPassword","id":3,"site":"https://shop.example","length":20,"fields":2}"#);
         assert_eq!(Event::ScriptsChanged.to_json(), r#"{"event":"scriptsChanged"}"#);
-        let j = Event::AgentButton { visible: true, open: false }.to_json();
-        assert_eq!(j, r#"{"event":"agentButton","visible":true,"open":false}"#);
+        let j = Event::AgentButton { visible: true, open: false, has_conversation: false }.to_json();
+        assert_eq!(j, r#"{"event":"agentButton","visible":true,"open":false,"hasConversation":false}"#);
         // 0.16.0: the scratchpad view.
         let mut scratch = crate::agent::scratch::Scratch::default();
         scratch.note_write("found", "a<b>", false).unwrap();
@@ -4645,7 +4812,7 @@ mod tests {
             assert!(!Sender::Page(*p).permits(&call), "{p:?}");
         }
         let list = Request::ExtList;
-        let set = Request::ExtSet { id: id.clone(), enabled: Some(false), private: None };
+        let set = Request::ExtSet { id: id.clone(), enabled: Some(false), private: None, pinned: None };
         assert!(Sender::Page(Page::Extensions).permits(&list) && Sender::Page(Page::Extensions).permits(&set));
         assert!(
             !Sender::Ext.permits(&list) && !Sender::Page(Page::Settings).permits(&set) && !Sender::Shell.permits(&list)
@@ -4666,6 +4833,7 @@ mod tests {
                 badge: String::new(),
                 badge_color: String::new(),
                 has_popup: true,
+                pinned: true,
             }],
         };
         assert!(ev.to_json().contains("\"event\":\"extActions\"") && ev.to_json().contains("\"hasPopup\":true"));
@@ -5324,7 +5492,7 @@ mod tests {
         // The management requests stay with krunk://extensions: neither the shell nor the popup
         // may send them.
         for r in [
-            Request::ExtSet { id: id.into(), enabled: Some(false), private: None },
+            Request::ExtSet { id: id.into(), enabled: Some(false), private: None, pinned: None },
             Request::ExtRemove { id: id.into() },
             Request::ExtOpenOptions { id: id.into() },
         ] {
@@ -5522,6 +5690,110 @@ mod tests {
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["kind"], "httpAuth");
         assert_eq!(v["logins"][0]["entryId"], "e9");
+    }
+
+    /// 0.31.0: the toolbar's context menus, overflow menu and pins: the shell asks, the popup
+    /// answers, nobody else.
+    #[test]
+    fn toolbar_menus_and_overflow_0310() {
+        let rect = PopupRect { x: 900.0, y: 20.0, width: 260.0, height: 230.0 };
+        let shell_side = [
+            Request::ShowToolbarMenu { button: ToolbarButton::Shield, rect },
+            Request::ShowToolbarOverflow { rect, overflowed: vec!["builtin:vpn".into()] },
+        ];
+        let popup_side = [
+            Request::ToolbarMenuAction { button: ToolbarButton::Vpn, action: ToolbarMenuAction::VpnConnect },
+            Request::OverflowAction { item: "abcdefghijklmnopabcdefghijklmnop".into() },
+            Request::ToolbarPin { item: "builtin:agent".into(), pinned: false },
+        ];
+        for r in &shell_side {
+            assert!(Sender::Shell.permits(r) && !Sender::Popup.permits(r), "{r:?}");
+        }
+        for r in &popup_side {
+            assert!(Sender::Popup.permits(r) && !Sender::Shell.permits(r), "{r:?}");
+        }
+        for r in shell_side.iter().chain(popup_side.iter()) {
+            assert!(!Sender::Ext.permits(r) && !Sender::Agent.permits(r) && !Sender::Runner.permits(r), "{r:?}");
+            for p in Page::ALL {
+                assert!(!Sender::Page(p).permits(r), "{p:?} {r:?}");
+            }
+            // Round trip through the wire form.
+            let json = serde_json::to_string(r).unwrap();
+            let sender = if shell_side.contains(r) { Sender::Shell } else { Sender::Popup };
+            assert_eq!(&parse_request(sender, &json).unwrap().request, r, "{json}");
+        }
+        let p = parse_request(
+            Sender::Shell,
+            r#"{"cmd":"showToolbarMenu","button":"vpn","rect":{"x":1,"y":2,"width":3,"height":4}}"#,
+        )
+        .unwrap();
+        assert!(matches!(p.request, Request::ShowToolbarMenu { button: ToolbarButton::Vpn, .. }));
+        let p =
+            parse_request(Sender::Shell, r#"{"cmd":"showToolbarOverflow","rect":{"x":1,"y":2,"width":3,"height":4}}"#)
+                .unwrap();
+        assert_eq!(
+            p.request,
+            Request::ShowToolbarOverflow {
+                rect: PopupRect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 },
+                overflowed: vec![]
+            }
+        );
+        for bad in [
+            r#"{"cmd":"showToolbarMenu","button":"menu","rect":{"x":1,"y":2,"width":3,"height":4}}"#,
+            r#"{"cmd":"showToolbarMenu","button":"vpn","rect":{"x":1,"y":2,"width":3,"height":4},"profile":"x"}"#,
+        ] {
+            assert!(parse_request(Sender::Shell, bad).is_err(), "{bad}");
+        }
+        assert!(parse_request(
+            Sender::Popup,
+            r#"{"cmd":"toolbarMenuAction","button":"shield","action":"shieldToggleSite"}"#
+        )
+        .is_ok());
+        assert!(parse_request(Sender::Popup, r#"{"cmd":"toolbarPin","item":"x","pinned":true,"url":"y"}"#).is_err());
+        // Every action belongs to its own button only; Hide to every button.
+        use ToolbarMenuAction as A;
+        for (a, b) in [
+            (A::VpnConnect, ToolbarButton::Vpn),
+            (A::AgentNew, ToolbarButton::Agent),
+            (A::ShieldToggleSite, ToolbarButton::Shield),
+        ] {
+            for other in [ToolbarButton::Vpn, ToolbarButton::Agent, ToolbarButton::Shield] {
+                assert_eq!(a.belongs_to(other), other == b, "{a:?} {other:?}");
+                assert!(A::Hide.belongs_to(other));
+            }
+        }
+        // The popup content: kinds, anchors, and the wire form the popup renders.
+        let menu = PopupContent::ToolbarMenu {
+            menu: ToolbarMenuView::Shield { host: "a.example".into(), blocked: 3, allowed: false, enabled: true },
+        };
+        assert_eq!(menu.kind(), PopupKind::ToolbarMenu);
+        assert_eq!(PopupKind::ToolbarMenu.anchor(), crate::layout::PopupAnchor::Point);
+        assert!(PopupKind::ToolbarMenu.takes_focus() && !PopupKind::ToolbarMenu.shell_may_open());
+        let j = serde_json::to_value(&menu).unwrap();
+        assert_eq!(
+            (j["kind"].as_str(), j["menu"]["button"].as_str(), j["menu"]["blocked"].as_u64()),
+            (Some("toolbarMenu"), Some("shield"), Some(3))
+        );
+        let vpn = ToolbarMenuView::Vpn { state: "connected".into(), location: Some("Home".into()), can_connect: true };
+        assert_eq!(serde_json::to_value(&vpn).unwrap()["canConnect"], true);
+        assert_eq!(vpn.button(), ToolbarButton::Vpn);
+        let over = PopupContent::ToolbarOverflow { items: vec![] };
+        assert_eq!((over.kind(), over.toggle_anchor()), (PopupKind::ToolbarOverflow, Some("overflow".into())));
+        assert!(!PopupKind::ToolbarOverflow.shell_may_open(), "the shell asks with showToolbarOverflow");
+        // ExtAction.pinned: older messages (none) mean pinned; ExtSet takes `pinned`.
+        let a: ExtAction = serde_json::from_str(r#"{"id":"x","title":"t","icon":null,"hasPopup":false}"#).unwrap();
+        assert!(a.pinned);
+        let p = parse_request(
+            Sender::Page(Page::Extensions),
+            r#"{"cmd":"extSet","id":"abcdefghijklmnopabcdefghijklmnop","pinned":false}"#,
+        )
+        .unwrap();
+        assert!(matches!(p.request, Request::ExtSet { pinned: Some(false), enabled: None, .. }));
+        assert!(parse_request(
+            Sender::Popup,
+            r#"{"cmd":"extMenuAction","id":"abcdefghijklmnopabcdefghijklmnop","action":"hide"}"#
+        )
+        .is_ok());
     }
 
     #[test]

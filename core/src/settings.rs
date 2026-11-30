@@ -183,6 +183,18 @@ pub struct Appearance {
     /// ([`Settings::home_target`]). Not the top-level `showHomeButton` of 0.4, which 0.5
     /// removed and which is still ignored.
     pub show_home_button: bool,
+    /// 0.31.0: the toolbar's VPN button. It shows only once a VPN profile exists (or while the
+    /// VPN is connected). It replaces `vpn.show_button`, which stays in the file, unchanged, for
+    /// older versions.
+    pub show_vpn_button: bool,
+    /// 0.31.0: the toolbar's AI agent button (only while AI is on, `ai.enabled`).
+    pub show_agent_button: bool,
+    /// 0.31.0: the toolbar's shield (ad and tracker blocking).
+    pub show_shield_button: bool,
+    /// 0.31.0: extensions hidden from the toolbar (in the overflow menu): extension id → `false`.
+    /// An extension without an entry is pinned, so new installs and every extension of an older
+    /// profile start on the toolbar. Only `false` entries are kept ([`Appearance::set_pinned`]).
+    pub extension_pins: std::collections::BTreeMap<String, bool>,
     /// 0.15.0: how the tab strip is filled (`ombre` spreads the gradient across the strip).
     pub tab_style: BarStyle,
     /// 0.15.0: how the toolbar is filled (`ombre` is not offered for it).
@@ -250,6 +262,46 @@ pub enum ActiveHighlight {
     None,
 }
 
+/// At most this many hidden extensions are remembered (far more than anyone installs).
+pub const MAX_EXTENSION_PINS: usize = 256;
+
+impl Appearance {
+    /// Is extension `id` on the toolbar (0.31.0)? Pinned unless hidden.
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.extension_pins.get(id).copied().unwrap_or(true)
+    }
+
+    /// Pins or hides extension `id`. Pinned is stored as no entry. Returns false (and changes
+    /// nothing) for an id that is not an extension id, or when the map is full.
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) -> bool {
+        if !crate::ext::valid_id(id) {
+            return false;
+        }
+        if pinned {
+            self.extension_pins.remove(id);
+        } else if self.extension_pins.len() < MAX_EXTENSION_PINS || self.extension_pins.contains_key(id) {
+            self.extension_pins.insert(id.to_string(), false);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Drops entries that are not extension ids or not `false`, and anything past the limit.
+    pub fn clean_extension_pins(&mut self) {
+        self.extension_pins.retain(|k, v| !*v && crate::ext::valid_id(k));
+        while self.extension_pins.len() > MAX_EXTENSION_PINS {
+            let Some(last) = self.extension_pins.keys().next_back().cloned() else { break };
+            self.extension_pins.remove(&last);
+        }
+    }
+
+    fn extension_pins_valid(&self) -> bool {
+        self.extension_pins.len() <= MAX_EXTENSION_PINS
+            && self.extension_pins.iter().all(|(k, v)| !*v && crate::ext::valid_id(k))
+    }
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         Appearance {
@@ -264,6 +316,10 @@ impl Default for Appearance {
             show_zoom_chip: true,
             show_extensions_button: true,
             show_home_button: false,
+            show_vpn_button: true,
+            show_agent_button: true,
+            show_shield_button: true,
+            extension_pins: std::collections::BTreeMap::new(),
             tab_style: BarStyle::Solid,
             toolbar_style: BarStyle::Solid,
             gradient_from: String::new(),
@@ -1292,6 +1348,9 @@ impl Settings {
         if self.appearance.tab_radius > 16 {
             err("appearance.tabRadius", "Between 0 and 16 px");
         }
+        if !self.appearance.extension_pins_valid() {
+            err("appearance.extensionPins", "Not a list of hidden extensions");
+        }
         if self.appearance.toolbar_style == BarStyle::Ombre {
             err("appearance.toolbarStyle", "Ombre is for the tab strip; choose gradient for the toolbar");
         }
@@ -1553,6 +1612,7 @@ impl Settings {
                     "ai.maxSteps" => s.ai.max_steps = d.ai.max_steps,
                     "ai.panelWidth" => s.ai.panel_width = d.ai.panel_width,
                     "ai.activeModel" => s.ai.active_model.clear(),
+                    "appearance.extensionPins" => s.appearance.clean_extension_pins(),
                     _ => {}
                 }
             }
@@ -2840,6 +2900,59 @@ mod tests {
             s.browser_switches().into_iter().filter(|x| x.starts_with("--host-resolver-rules")).collect();
         assert_eq!(rules.len(), 1);
         assert!(rules[0].starts_with("--host-resolver-rules=MAP krunk.invalid"));
+    }
+
+    #[test]
+    fn toolbar_buttons_0310_migrate_to_shown() {
+        // D1: an older profile had only `vpn.showButton` (off by default). Saved true or false,
+        // the new key starts on (the button still needs a profile); the old key is kept as it
+        // was, for older versions, and nothing else changes.
+        for saved in [true, false] {
+            let json = format!(r##"{{"vpn": {{"showButton": {saved}}}, "appearance": {{"accent": "#2563eb"}}}}"##);
+            let s = Settings::from_json_lenient(&json);
+            assert!(s.appearance.show_vpn_button, "vpn.showButton {saved}");
+            assert_eq!(s.vpn.show_button, saved, "the old key stays as saved");
+            assert!(s.appearance.show_agent_button && s.appearance.show_shield_button);
+            assert!(s.appearance.extension_pins.is_empty(), "every extension pinned");
+            assert_eq!(s.appearance.accent, "#2563eb", "other prefs kept");
+            assert_eq!(s.validate(), Ok(()));
+        }
+        // Once saved by 0.31.0, the new key is what counts.
+        let s = Settings::from_json_lenient(r#"{"vpn": {"showButton": true}, "appearance": {"showVpnButton": false}}"#);
+        assert!(!s.appearance.show_vpn_button);
+    }
+
+    #[test]
+    fn extension_pins_0310() {
+        let a = "abcdefghijklmnopabcdefghijklmnop";
+        let mut ap = Appearance::default();
+        assert!(ap.is_pinned(a), "new installs are pinned");
+        assert!(ap.set_pinned(a, false));
+        assert!(!ap.is_pinned(a));
+        assert_eq!(ap.extension_pins.len(), 1);
+        assert!(ap.set_pinned(a, true));
+        assert!(ap.extension_pins.is_empty(), "pinned is stored as no entry");
+        assert!(!ap.set_pinned("not-an-id", false), "only extension ids");
+        // Round trip through the stored form.
+        ap.set_pinned(a, false);
+        let mut s = Settings { appearance: ap, ..Settings::default() };
+        let back = Settings::from_json_lenient(&serde_json::to_string(&s).unwrap());
+        assert!(!back.appearance.is_pinned(a));
+        // A bad map (a non-id, a `true` entry) fails validation; the lenient loader keeps the
+        // good entries only.
+        s.appearance.extension_pins.insert("bogus".into(), false);
+        s.appearance.extension_pins.insert("pppppppppppppppppppppppppppppppp".into(), true);
+        assert!(s.validate().is_err());
+        let loaded = Settings::from_json_lenient(&serde_json::to_string(&s).unwrap());
+        assert_eq!(loaded.appearance.extension_pins.keys().collect::<Vec<_>>(), [a]);
+        assert_eq!(loaded.validate(), Ok(()));
+        // The limit.
+        let mut full = Appearance::default();
+        for i in 0..MAX_EXTENSION_PINS + 5 {
+            let id: String = format!("{i:032}").bytes().map(|b| (b'a' + (b - b'0')) as char).collect();
+            full.set_pinned(&id, false);
+        }
+        assert_eq!(full.extension_pins.len(), MAX_EXTENSION_PINS);
     }
 
     #[test]

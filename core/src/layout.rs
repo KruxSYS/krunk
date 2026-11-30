@@ -468,6 +468,21 @@ pub fn ext_menu_rect(x: f64, y: f64) -> PopupRect {
     PopupRect { x, y, width: EXT_MENU_SIZE.0, height: EXT_MENU_SIZE.1 }
 }
 
+/// 0.31.0: the VPN, agent and shield buttons' context menus (the popup then fits its height).
+pub const TOOLBAR_MENU_SIZE: (f64, f64) = (260.0, 230.0);
+
+/// Where such a menu opens: at the click (CSS px of the shell).
+pub fn toolbar_menu_rect(x: f64, y: f64) -> PopupRect {
+    PopupRect { x, y, width: TOOLBAR_MENU_SIZE.0, height: TOOLBAR_MENU_SIZE.1 }
+}
+
+/// 0.31.0: the overflow menu: one 40 px row per item (at most 10 before it scrolls), a
+/// heading and "Manage extensions".
+pub const OVERFLOW_WIDTH: f64 = 300.0;
+pub fn overflow_height(items: usize) -> f64 {
+    16.0 + 32.0 + 40.0 * items.clamp(1, 10) as f64 + 44.0
+}
+
 /// The shield panel at `anchor` (the rect the shell asked for, under the shield button):
 /// with `rows` blocked addresses listed it is wider and taller, its right edge staying put.
 pub fn shield_rect(anchor: PopupRect, rows: usize) -> PopupRect {
@@ -530,6 +545,8 @@ pub fn prompt_rect(kind: PopupKind, entries: usize, shell_width_css: f64) -> Pop
         PopupKind::Update => (360.0, 150.0),
         PopupKind::TabMenu => TAB_MENU_SIZE,
         PopupKind::ExtMenu => EXT_MENU_SIZE,
+        PopupKind::ToolbarMenu => TOOLBAR_MENU_SIZE,
+        PopupKind::ToolbarOverflow => (OVERFLOW_WIDTH, overflow_height(entries)),
         PopupKind::NavMenu => (NAV_MENU_WIDTH, nav_menu_height(entries)),
         PopupKind::HttpAuth => (380.0, 286.0 + 38.0 * entries.min(5) as f64),
         PopupKind::TabPreview => (TAB_PREVIEW_WIDTH, tab_preview_height(entries > 0)),

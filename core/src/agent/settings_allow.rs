@@ -129,6 +129,13 @@ static KEYS: &[Key] = &[
         kind: Kind::Bool,
         note: "a Home button after Reload; it opens `homepage` (the new tab page when that is empty)",
     },
+    // 0.31.0: the toolbar's built-in buttons (a hidden one is in the toolbar's overflow menu).
+    Key { path: "appearance.showVpnButton", kind: Kind::Bool, note: "shown once a VPN profile exists" },
+    Key { path: "appearance.showAgentButton", kind: Kind::Bool, note: "shown while AI is on" },
+    Key { path: "appearance.showShieldButton", kind: Kind::Bool, note: "" },
+    // Not `appearance.extensionPins` (0.31.0): it is keyed by the profile's extension ids, and
+    // which extensions show on the toolbar is the user's call, not the agent's.
+
     // 0.15.0
     Key {
         path: "appearance.preset",
@@ -436,6 +443,10 @@ mod tests {
 
     /// A pattern matches at a word start ("card" in `offerSaveCards`, not in `tabDiscardEnabled`).
     fn excluded(path: &str) -> bool {
+        // 0.31.0: whether the toolbar shows the VPN button says nothing about the VPN itself.
+        if path == "appearance.showVpnButton" {
+            return false;
+        }
         let w = words(path);
         w.first().is_some_and(|f| f == "ai")
             || EXCLUDED.iter().any(|p| (0..w.len()).any(|i| w[i..].concat().starts_with(p)))
@@ -478,7 +489,9 @@ mod tests {
         let mut leaves = Vec::new();
         leaf_paths(&all, "", &mut leaves);
         let got = get_all(&s);
-        let text = got.to_string().to_ascii_lowercase();
+        // 0.31.0: the VPN *button* is an appearance setting (no VPN detail): out of this check.
+        let text =
+            got.to_string().to_ascii_lowercase().replace("appearance.showvpnbutton", "").replace("vpn profile", "");
         let mut n = 0;
         for l in leaves.iter().filter(|l| excluded(l)) {
             n += 1;
@@ -502,6 +515,7 @@ mod tests {
             "vpn",
             "vpn.autoConnect",
             "vpn.showButton",
+            "appearance.extensionPins",
             "dns",
             "headers",
             "passgen",
