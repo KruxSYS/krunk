@@ -324,3 +324,15 @@ body.pv-dark { --bg-raised: #202124; --bg-hover: #3c4043; --fg: #e8eaed; --fg-mu
 .cast-range.small { flex: 0 1 90px; min-width: 60px; }
 .cast-time, .cast-vol-label { font-size: .923rem; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .cast-pop .link { margin-top: 2px; }
+
+/* 0.31.0: the VPN, AI agent and shield buttons' context menus: state rows that are not choices. */
+.item.info { cursor: default; color: var(--fg-muted); height: auto; min-height: 26px; white-space: normal; }
+.item.info:hover { background: none; }
+.toolbar-menu .item.info:first-child { color: var(--fg); font-weight: 600; }
+/* 0.31.0: the overflow (puzzle) menu: a row runs the item, its switch pins it to the toolbar. */
+.toolbar-overflow { max-height: 480px; overflow-y: auto; }
+.ovf-head { padding: 6px 10px 4px; font-size: 0.923rem; color: var(--fg-muted); }
+.ovf-row { display: flex; align-items: center; gap: 8px; padding-right: 10px; }
+.ovf-row .ovf-run { flex: 1; min-width: 0; height: 40px; }
+.ovf-row .ext-letter { width: 16px; text-align: center; font-weight: 700; flex: none; }
+.ovf-badge { flex: none; font-size: 0.769rem; line-height: 14px; min-width: 14px; padding: 0 4px; border-radius: 7px; background: #c62828; color: #fff; text-align: center; }
