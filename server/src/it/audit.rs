@@ -126,3 +126,20 @@ async fn a1_03_revoking_a_device_ends_its_web_sessions() {
     assert_eq!(site.get(&e, "me").await.status, StatusCode::UNAUTHORIZED, "the device's web session ended");
     assert_eq!(owner.get(&e, "me").await.status, StatusCode::OK, "the owner's own session stays");
 }
+
+/// A1-06: a linked device without keys can't make the server mail the owner without end: on top
+/// of 5 a minute, escrow fetches that are mailed are capped per day.
+#[tokio::test]
+async fn a1_06_mailed_escrow_fetches_are_capped_per_day() {
+    let Some(e) = env().await else { return };
+    let mut owner = super::s3::signed_in(&e, "mails@example.org").await;
+    let d = super::s3::Device::new();
+    let (_, access, _, _) = super::s3::linked(&e, &mut owner, &d).await;
+    let mut last = StatusCode::OK;
+    for _ in 0..31 {
+        // Only the per-minute bucket is emptied: a patient attacker waits it out anyway.
+        sqlx::query("DELETE FROM rate_limits WHERE bucket = 'keys-escrow/account'").execute(&e.db).await.unwrap();
+        last = d.call(&e, Method::GET, "keys/escrow", None, Some(&access)).await.status;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS, "the 31st mailed fetch of the day is refused");
+}

@@ -6,7 +6,7 @@
 //! `nonce_N`, `box_N`) → `confirmed` (N: `tag_N`, sent only if the typed SAS matched) → `done`
 //! (A: `box_A`, after committing N into `ak_dir`). Each step happens once; a wrong order is 409.
 //! The approval is deleted when N has collected `box_A`, when either side cancels (a SAS
-//! mismatch), or after 10 minutes. At most 5 are created per account per day, each one mailed.
+//! mismatch), or after 10 minutes. At most 5 are created per account a minute and 20 a day, each one mailed.
 //!
 //! Kinds (`kind`, 0.20.x addition): `join` (the default) is the above, asked by a device without
 //! keys. `pak` is asked by a device that already has the keys but lacks the passwords key: the
@@ -89,6 +89,7 @@ pub async fn create(State(state): State<AppState>, d: DeviceAuth, JsonBody(req):
         return Err(crate::keys::no_keyset());
     }
     hit(&state.db, rl::APPROVALS_CREATE, &rl::id_key(&d.account_id)).await?;
+    hit(&state.db, rl::APPROVALS_CREATE_DAY, &rl::id_key(&d.account_id)).await?;
     let id = Uuid::new_v4();
     let mut tx = state.db.begin().await?;
     sqlx::query("DELETE FROM approvals WHERE new_device_id = $1").bind(d.device_id).execute(&mut *tx).await?;

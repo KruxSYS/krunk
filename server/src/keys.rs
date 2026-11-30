@@ -8,7 +8,7 @@
 //!   parameters match the escrow's. The cryptographic checks (MACs, seals) are the clients'
 //!   (§4.4): a server that lies is caught there.
 //! - **Escrow:** the recovery root wrapped under the passphrase and the recovery key. Every fetch
-//!   is mailed to the account (5 per day).
+//!   by a device without keys is mailed to the account (5 a minute, 30 a day).
 //! - **Rotation state:** removing a device that ever held keys sets `rotation_ak/pak`; until the
 //!   next epoch is committed, a same-epoch commit is refused (423) and so are record writes (S7).
 //!
@@ -491,10 +491,14 @@ struct EscrowRow {
     rr_wrap_vault: Option<Value>,
 }
 
-/// `GET keys/escrow` → the recovery root's wraps (5 per day per account). A fetch by a device
+/// `GET keys/escrow` → the recovery root's wraps (5 a minute per account; mailed fetches 30 a
+/// day). A fetch by a device
 /// that holds no keys yet (a new device restoring) is mailed; devices that sync aren't (0.21.1).
 pub async fn keys_escrow(State(state): State<AppState>, d: DeviceAuth) -> ApiResult {
     hit(&state.db, rl::KEYS_ESCROW, &rl::id_key(&d.account_id)).await?;
+    if !d.has_keys {
+        hit(&state.db, rl::KEYS_ESCROW_MAILED_DAY, &rl::id_key(&d.account_id)).await?;
+    }
     let mut tx = state.db.begin().await?;
     let row: Option<EscrowRow> = sqlx::query_as(
         "SELECT rr_gen, rr_wrap_pp, rr_wrap_rk, pp_kdf, rr_wrap_vault FROM escrow WHERE account_id = $1",
