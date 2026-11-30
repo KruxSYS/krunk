@@ -449,6 +449,11 @@ pub async fn revoke_device(conn: &mut PgConnection, device_id: Uuid) -> Result<(
         .execute(&mut *conn)
         .await?;
     sqlx::query("DELETE FROM access_tokens WHERE device_id = $1").bind(device_id).execute(&mut *conn).await?;
+    // Website sessions the device signed in (web sign-in) end with it (audit A1-03).
+    sqlx::query("UPDATE web_sessions SET revoked_at = now() WHERE via_device = $1 AND revoked_at IS NULL")
+        .bind(device_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

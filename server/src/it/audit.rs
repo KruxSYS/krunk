@@ -108,3 +108,21 @@ async fn w1_web_sign_in_code_can_be_checked_before_use() {
     let r = Browser::new().post(&e, "device-sign-in", json!({"code": c, "peek": true})).await;
     assert_eq!(err(&r), "invalid_code", "used codes name nobody");
 }
+
+/// A1-03: removing a device also ends the website sessions it signed in (web sign-in).
+#[tokio::test]
+async fn a1_03_revoking_a_device_ends_its_web_sessions() {
+    let Some(e) = env().await else { return };
+    let mut owner = super::s3::signed_in(&e, "rev@example.org").await;
+    let d = super::s3::Device::new();
+    let (device_id, access, _, _) = super::s3::linked(&e, &mut owner, &d).await;
+    let r = d.call(&e, Method::POST, "device/web-sign-in", Some(json!({})), Some(&access)).await;
+    let c = r.body["code"].as_str().unwrap().to_string();
+    let mut site = Browser::new();
+    assert_eq!(site.post(&e, "device-sign-in", json!({"code": c})).await.status, StatusCode::OK);
+    assert_eq!(site.get(&e, "me").await.status, StatusCode::OK);
+    let mut conn = e.db.acquire().await.unwrap();
+    crate::devices::revoke_device(&mut conn, device_id.parse().unwrap()).await.unwrap();
+    assert_eq!(site.get(&e, "me").await.status, StatusCode::UNAUTHORIZED, "the device's web session ended");
+    assert_eq!(owner.get(&e, "me").await.status, StatusCode::OK, "the owner's own session stays");
+}
