@@ -212,7 +212,9 @@ Function PrepareFiles
     DetailPrint "Ending Krunk processes that still use $R7"
     ; (The folder goes through the environment: a quote in it cannot break the command.)
     System::Call 'kernel32::SetEnvironmentVariable(t "KRUNK_DIR", t "$INSTDIR\")'
-    nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith($$env:KRUNK_DIR, 'OrdinalIgnoreCase') } | Stop-Process -Force"`
+    ; By full path (audit A3-01): a bare name is searched in the installer's own folder first,
+    ; and that is often Downloads, where a site may have saved a file called powershell.exe.
+    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith($$env:KRUNK_DIR, 'OrdinalIgnoreCase') } | Stop-Process -Force"`
     Pop $0
     Sleep 2000
     Call CheckAllFiles
