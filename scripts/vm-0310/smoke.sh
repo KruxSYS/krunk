@@ -1,8 +1,11 @@
 #!/bin/bash
 # Krunk 0.31.0 toolbar smoke on the Windows VM (never Wine). Needs dist/Krunk-win-x64 (release).
-#   scripts/vm-0310/smoke.sh deploy   copy the build to C:\pipeline\krunk\app310 and this folder to v0310
-#   scripts/vm-0310/smoke.sh run      the pass: (a) fresh start, (b) menus, (c) hide + overflow,
+#   scripts/vm-0310/smoke.sh deploy [APP] [DIST]   copy DIST (default target/fast-dist: the pass needs
+#                                     the DevTools port of a test build) to C:\pipeline\krunk\APP
+#                                     (default app310f) and this folder to v0310
+#   scripts/vm-0310/smoke.sh run [APP]  the pass: (a) fresh start, (b) menus, (c) hide + overflow,
 #                                     (d) narrow window, middle-click Back, (e) restart
+#   scripts/vm-0310/smoke.sh release [APP]  the release build (deploy app310r dist first): start, 600 px
 # Output: C:\pipeline\krunk\v0310\shots (pulled to .pipeline/evidence-0.31.0/vm), CDP state on stdout.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -22,15 +25,23 @@ tunnel() {
 }
 case "${1:-run}" in
 deploy)
-  KRUNK_APP=app310 "$root/scripts/vm.sh" deploy
+  app=${2:-app310f}; dist=${3:-$root/target/fast-dist}
+  # --fast makes no zip: vm.sh deploy would keep an old copy without one.
+  if [ ! -f "$dist/Krunk-win-x64.zip" ] || [ "$dist/Krunk-win-x64/Krunk.dll" -nt "$dist/Krunk-win-x64.zip" ]; then
+    rm -f "$dist/Krunk-win-x64.zip"; (cd "$dist" && zip -qr Krunk-win-x64.zip Krunk-win-x64)
+  fi
+  ssh windows "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:/pipeline/krunk/$app" || true
+  ssh windows "if (-not (Test-Path C:/pipeline/krunk/app300)) { exit 1 }; Copy-Item -Recurse C:/pipeline/krunk/app300 C:/pipeline/krunk/$app"
+  KRUNK_APP=$app KRUNK_DIST=$dist "$root/scripts/vm.sh" deploy
   ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0310 | Out-Null"
   for f in start.ps1 act.ps1 shot.ps1 setprof.py a.html b.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0310/$f"; done
   ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0310/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0310 | Select-Object Name"
   ;;
 run)
+  APP=${2:-app310f}
   U=http://127.0.0.1:18113
   log "(a) fresh profile, AI on, a VPN profile, the fixture extension installed"
-  R start.ps1 -App app310 -Prof t1 -Dev -Set '"ai.enabled=true vpnrow"'
+  R start.ps1 -App $APP -Prof t1 -Dev -Set '"ai.enabled=true vpnrow"'
   tunnel
   A -Keys '^l' -Type krunk://extensions
   D ext-install
@@ -70,12 +81,20 @@ run)
   A $(at '#back') -Middle -Wait 2000 -Name m1-middle-back; D toolbar; D tabs
   A -Keys "'^{TAB}'" -Wait 1500 -Name m2-new-tab; D toolbar
   log "(e) restart with the same profile"
-  R start.ps1 -App app310 -Prof t1 -Dev -KeepProfile
+  R start.ps1 -App $APP -Prof t1 -Dev -KeepProfile
   tunnel
   A -Name e-restart; D toolbar
   # shellcheck disable=SC2046
   A $(at '#overflow') -Name e-overflow; D popup; A -Keys "'{ESC}'"
   scp -q -r 'windows:C:/pipeline/krunk/v0310/shots/*' "$ev/"
   ls "$ev"
+  ;;
+release)
+  # The published build itself (no DevTools port): a fresh start and a 600 px window, by eye.
+  R start.ps1 -App "${2:-app310r}" -Prof r1 -Url http://127.0.0.1:18113/a.html
+  A -Name r-fresh
+  A -Size 600,700 -Name r-narrow
+  A -Size 1280,760
+  scp -q -r 'windows:C:/pipeline/krunk/v0310/shots/*' "$ev/"
   ;;
 esac

@@ -34,5 +34,7 @@ if ($Set) {
 }
 StartKrunk
 Click 640 30 300
+# A test build shows the Repair popup (its files differ from the published release): Later.
+if ($Dev) { Start-Sleep 14; Click 1127 175 800; Click 640 30 300 }
 if ($Url -ne 'about:blank') { Go $Url 2500 }
 Log "krunk $App $Prof $Url set=[$Set] ${W}x$H"
