@@ -80,6 +80,18 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
 
     /** One writer for the kv rows, so an older save can never land after a newer one. */
     private val persist = Dispatchers.IO.limitedParallelism(1)
+
+    /**
+     * The session rows and the clean-exit flag (0.16.2): handed over at app switches, written on
+     * [persist], a clean exit in one transaction with its session.
+     */
+    private val sessionWriter = SessionWriter(
+        scope = scope,
+        writer = persist,
+        cleanKey = KV_CLEAN_EXIT,
+        write = { rows -> core.store.kvSetMany(rows.map { (k, v) -> KvEntry(k, v) }) },
+        failed = { Log.w(KrunkApp.TAG, "session save failed", it) },
+    )
     private val model = TabModel()
     private val sessions = HashMap<UInt, KrunkSession>()
     private val errorPage = ErrorPage(context)
@@ -237,13 +249,7 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
             val url = startUrl(settings.startup)
             apply(model.open(url, false, null, true, true, now).effects)
         }
-        scope.launch(persist) {
-            runCatching {
-                core.store.kvSetMany(
-                    listOf(KvEntry(KV_CLEAN_EXIT, "0"), KvEntry(KV_UNCLEAN_STARTS, unclean.toString())),
-                )
-            }
-        }
+        sessionWriter.save(mapOf(KV_UNCLEAN_STARTS to unclean.toString()), cleanExit = false)
         refresh()
         startMemoryPolicy()
     }
@@ -348,24 +354,26 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
         // An open "Restore tabs?" offer owns the stored session: saving now would replace the
         // crashed session with the fresh one before the user has answered.
         if (pendingRestore != null) return
+        saveSession(cleanExit = null)
+    }
+
+    /**
+     * Hands the session to the writer: one transaction, so the session and its states (and, with
+     * [cleanExit], the flag) can never be stored out of step. The tab list comes from the core's
+     * in-memory model; only references are collected here, the (possibly large) states JSON is
+     * built on the writer.
+     */
+    private fun saveSession(cleanExit: Boolean?) {
         val session = model.sessionJson()
         val closed = model.closedTabsJson()
-        // Only references are collected here; the (possibly large) JSON is built on the writer.
         val states = model.tabs().filter { !it.private }.map { t ->
             SavedTabState(t.url, sessions[t.id]?.current?.sessionState ?: geckoStates[t.id] ?: "", desktop[t.id])
         }
-        scope.launch(persist) {
-            runCatching {
-                // One transaction: the session and its states can never be stored out of step.
-                core.store.kvSetMany(
-                    listOf(
-                        KvEntry(KV_SESSION, session),
-                        KvEntry(KV_CLOSED, closed),
-                        KvEntry(KV_GECKO_STATES, encodeStates(states)),
-                    ),
-                )
-            }.onFailure { Log.w(KrunkApp.TAG, "session save failed", it) }
-        }
+        sessionWriter.save(
+            mapOf(KV_SESSION to session, KV_CLOSED to closed),
+            mapOf(KV_GECKO_STATES to { encodeStates(states) }),
+            cleanExit = cleanExit,
+        )
     }
 
     private fun encodeStates(states: List<SavedTabState>): String {
@@ -386,8 +394,9 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
         if (pendingRestore != null) return
         saveJob?.cancel()
         pendingSaveDelay = Long.MAX_VALUE
-        saveNow()
-        scope.launch(persist) { runCatching { core.store.kvSet(KV_CLEAN_EXIT, "1") } }
+        // The session and "clean" in one write: a process killed in the background right after
+        // this never finds the flag next to an older session.
+        saveSession(cleanExit = true)
         // The page on screen may have navigated a moment ago: ask the engine for its state now
         // and save again as soon as it arrives (see onStateChanged), not seconds later.
         inBackground = true
@@ -396,7 +405,7 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
 
     fun markRunning() {
         inBackground = false
-        scope.launch(persist) { runCatching { core.store.kvSet(KV_CLEAN_EXIT, "0") } }
+        sessionWriter.setCleanExit(false)
     }
 
     /** Between onStop and the next onStart: the process may be killed at any time. */

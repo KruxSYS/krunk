@@ -18,8 +18,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
-import org.krunk.browser.downloads.DownloadIntents
 import org.krunk.browser.diag.LifeTrace
+import org.krunk.browser.downloads.DownloadIntents
 import org.krunk.browser.engine.ErrorPage
 import org.krunk.browser.engine.ErrorPageAction
 import org.krunk.browser.engine.LoadPolicy

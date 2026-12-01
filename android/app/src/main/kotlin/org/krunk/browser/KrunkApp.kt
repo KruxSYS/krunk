@@ -9,8 +9,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.krunk.browser.core.KrunkCore
 import org.krunk.browser.diag.LifeTrace
 import org.krunk.browser.downloads.DownloadController
@@ -229,6 +231,16 @@ class KrunkApp : Application() {
 
     private val vaultScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /**
+     * The vault's backend and key-store calls that app switches ask for, one at a time and in
+     * order (0.16.2: never on the main thread, see [VaultController]).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val vaultWorker = Dispatchers.IO.limitedParallelism(1)
+
+    /** Between ProcessLifecycleOwner's onStart and onStop (main thread). */
+    private var inForeground = false
+
     private val vaultLazy = lazy {
         val wrapKey = KeystoreKeyWrapper.onDevice()
         VaultController(
@@ -241,6 +253,7 @@ class KrunkApp : Application() {
             lockMinutes = { vaultLock.current },
             backgroundGraceSeconds = { vaultLock.currentGraceSeconds },
             timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            worker = vaultWorker,
         )
     }
     val vault: VaultController by vaultLazy
@@ -277,7 +290,7 @@ class KrunkApp : Application() {
                 }
                 if (changed.history) this@KrunkApp.core.historySynced()
                 if (changed.allowlist && tabsLazy.isInitialized()) engine.blocker.allowListChanged()
-                if ((changed.passwords || changed.neverSave) && vaultLazy.isInitialized()) vault.refresh()
+                if ((changed.passwords || changed.neverSave) && vaultLazy.isInitialized()) vault.refreshLater()
             }
         }.also { c ->
             vaultScope.launch {
@@ -307,27 +320,52 @@ class KrunkApp : Application() {
             // network here: the automatic check runs from onStart below, the manual one on a tap).
             UpdateChannel.onAppStart(this)
             // The vault locks once no activity of Krunk has been on screen for the grace period.
-            // A vault nobody has asked for yet is locked anyway and is not created for this.
+            // A vault nobody has asked for yet is locked anyway.
+            //
+            // App switches (0.16.2, the "Krunk isn't responding" on Xiaomi): nothing here may wait
+            // on the main thread. The vault decides from its clock and flags and leaves the key
+            // store and the core to its worker; sync, the vault and the store they rest on are
+            // made off the main thread (prewarm below), never in the middle of a switch.
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 object : DefaultLifecycleObserver {
                     override fun onStart(owner: LifecycleOwner) = LifeTrace.timed("process onStart") {
+                        inForeground = true
                         if (vaultLazy.isInitialized()) vault.onForeground()
                         // Sync's schedule runs only while Krunk is on screen (no request before
                         // sign-in: the schedule only reads local state until then).
-                        sync.onForeground()
+                        if (syncLazy.isInitialized()) {
+                            sync.onForeground()
+                        } else {
+                            vaultScope.launch {
+                                withContext(Dispatchers.IO) { sync }
+                                if (inForeground) sync.onForeground()
+                            }
+                        }
                         // A VPN that failed or is reconnecting tries again now (plan §6.1).
-                        if (vpnLazy.isInitialized()) vaultScope.launch { vpn.onForeground() }
+                        if (vpnLazy.isInitialized()) vaultScope.launch(Dispatchers.IO) { vpn.onForeground() }
                         // Website build: the once-a-day manifest check if "Check for updates
                         // automatically" is on (it waits a few seconds; nothing in the Play build).
                         UpdateChannel.onForeground(this@KrunkApp) { core.settings.current.checkUpdatesAutomatically }
                     }
 
                     override fun onStop(owner: LifecycleOwner) = LifeTrace.timed("process onStop") {
+                        inForeground = false
                         if (vaultLazy.isInitialized()) vault.onBackground()
                         if (syncLazy.isInitialized()) sync.onBackground()
                     }
                 },
             )
+            // Off the main thread: the store, the vault lock setting (kv rows), the vault (its
+            // files) and sync (local files). Whatever the main thread needs first waits only for
+            // what is left of the making.
+            vaultScope.launch(Dispatchers.IO) {
+                runCatching {
+                    core
+                    vaultLock
+                    vault
+                    sync
+                }.onFailure { Log.w(TAG, "start-up preparation failed", it) }
+            }
         }
     }
 

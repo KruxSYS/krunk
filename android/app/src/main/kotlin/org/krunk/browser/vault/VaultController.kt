@@ -3,6 +3,7 @@ package org.krunk.browser.vault
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,14 +43,24 @@ enum class LockReason { MANUAL, TIMER, BACKGROUND, PASSWORD_CHANGED, DESTROYED }
  * only by [create], and a vault file without its key shows as [VaultState.KEY_LOST] before any
  * password is asked.
  *
+ * **Threads (0.16.2).** [onForeground], [onBackground], [lock], [recheckKey] and [refreshLater]
+ * are called on the main thread during app switches and never wait there: they change [state]
+ * from the clock and flags kept here (a lock shows at once, before the next frame) and leave the
+ * backend and key-store calls to [worker], one at a time and in order. [state] never says
+ * [VaultState.UNLOCKED] while a lock is on its way to the backend, and [use]/[peek] refuse as
+ * soon as it says anything else, so the vault is closed to the app the moment it shows locked.
+ *
  * @param clock wall-clock milliseconds
  * @param dispatcher where the blocking backend calls of the suspend functions run
- * @param lockMinutes the lock timer setting, read at every [tick]
- * @param backgroundGraceSeconds the "lock after leaving Krunk" setting, read at [onBackground]
+ * @param lockMinutes the lock timer setting, read at every [tick] and [onForeground]; must not block
+ * @param backgroundGraceSeconds the "lock after leaving Krunk" setting, read at [onBackground]; must not block
  * @param timerScope when given, [tick] runs there every [TICK_MS] while the vault is unlocked,
  * and the lock after the background grace is scheduled there. Both are best effort (a process
  * in the background may be frozen): [onForeground] makes up for what they missed before
  * anything of the vault can be shown.
+ * @param worker a dispatcher that runs one task at a time in order (e.g.
+ * `Dispatchers.IO.limitedParallelism(1)`) for the backend calls of the main-thread entry points;
+ * null runs them on the calling thread (tests).
  */
 class VaultController(
     private val backend: VaultBackend,
@@ -61,6 +72,7 @@ class VaultController(
     private val lockMinutes: () -> Int,
     private val backgroundGraceSeconds: () -> Int,
     private val timerScope: CoroutineScope? = null,
+    private val worker: CoroutineDispatcher? = null,
 ) {
     private val _state = MutableStateFlow(VaultState.NONE)
     val state: StateFlow<VaultState> = _state.asStateFlow()
@@ -84,13 +96,18 @@ class VaultController(
     @Volatile
     var onBiometricReset: ((LockReason) -> Unit)? = null
 
-    /** Held over every state change together with the backend call it rests on. */
+    /**
+     * Guards the fields below and every change of [state]. Held only for a few field reads and
+     * writes: never over a backend or key-store call.
+     */
     private val gate = Any()
 
     /** One of create / unlock / change / destroy at a time. */
     private val ops = Mutex()
 
-    // The four below are guarded by [gate].
+    private val workScope = worker?.let { CoroutineScope(SupervisorJob() + it) }
+
+    // Guarded by [gate].
     private var background = false
 
     /** [clock] at [onBackground], and the grace that applied then. */
@@ -98,12 +115,37 @@ class VaultController(
     private var backgroundGraceMs = 0L
     private var graceJob: Job? = null
 
+    /** Counts lock requests: a state read before a lock must not be published after it. */
+    private var epoch = 0L
+
+    /** Locks asked for whose backend call has not finished: [state] stays off UNLOCKED meanwhile. */
+    private var pendingLocks = 0
+
+    /**
+     * The last use as this controller saw it (create, unlock, [use], a password change): what
+     * [onForeground] checks the lock timer against without asking the backend. The backend's own
+     * count ([tick], on [worker] right after) stays the authority.
+     */
+    private var lastUse = 0L
+
     /** An unlock found the key unusable; the alias may still exist, so [refresh] must not undo it. */
     @Volatile
     private var keyLost = false
 
     init {
-        refresh()
+        if (worker == null) {
+            refresh()
+            if (_state.value == VaultState.UNLOCKED) lastUse = clock()
+        } else {
+            // Without the key store here: a vault file is LOCKED until the key check on the
+            // worker says whether it is KEY_LOST (a process starts locked in any case).
+            _state.value = when (backend.state()) {
+                VaultFileState.NONE -> VaultState.NONE
+                VaultFileState.UNLOCKED -> VaultState.UNLOCKED.also { lastUse = clock() }
+                VaultFileState.LOCKED -> VaultState.LOCKED
+            }
+            refreshLater()
+        }
         timerScope?.launch {
             state.collectLatest { now ->
                 while (now == VaultState.UNLOCKED) {
@@ -114,12 +156,42 @@ class VaultController(
         }
     }
 
+    /** Runs [block] on [worker], or here without one. */
+    private fun onWorker(block: () -> Unit) {
+        val scope = workScope
+        if (scope == null) block() else scope.launch { block() }
+    }
+
+    /** Waits until what the main-thread entry points queued before now has run. */
+    private suspend fun drainWorker() {
+        worker?.let { withContext(it) {} }
+    }
+
+    /** The state the backend and the key store give now (blocking). */
+    private fun readState(): VaultState = when (backend.state()) {
+        VaultFileState.NONE -> VaultState.NONE
+        VaultFileState.UNLOCKED -> VaultState.UNLOCKED
+        VaultFileState.LOCKED -> if (keyLost || !keyPresent()) VaultState.KEY_LOST else VaultState.LOCKED
+    }
+
+    /**
+     * Publishes a state read since [epochAtRead]. An "unlocked" read loses against a lock asked
+     * for meanwhile, or one still on its way to the backend.
+     */
+    private fun publish(next: VaultState, epochAtRead: Long): Boolean = synchronized(gate) {
+        if (next == VaultState.UNLOCKED && (epoch != epochAtRead || pendingLocks > 0)) return false
+        _state.value = next
+        true
+    }
+
     /**
      * Makes the device key, then the vault; the vault is unlocked afterwards. If the vault
      * cannot be made the new key is removed again.
      */
     suspend fun create(password: String) = ops.withLock {
-        withContext(dispatcher) {
+        drainWorker()
+        val started = synchronized(gate) { epoch }
+        val next = withContext(dispatcher) {
             // Before the key is touched: a new key would orphan an existing vault.
             if (backend.state() != VaultFileState.NONE) throw VaultFailure.AlreadyExists()
             try {
@@ -135,9 +207,11 @@ class VaultController(
                 throw e
             }
             backend.touch(clock())
+            keyLost = false
+            readState()
         }
-        keyLost = false
-        opened()
+        // A lock that came in meanwhile: the vault was made all the same, and stays locked.
+        opened(next, started, failIfLockedMeanwhile = false)
     }
 
     /**
@@ -145,7 +219,8 @@ class VaultController(
      * meanwhile and the background grace is over (then the vault is locked again at once).
      *
      * @throws VaultFailure [VaultFailure.WrongPassword], [VaultFailure.RateLimited] (see
-     * [retryWaitMs]), [VaultFailure.KeyLost] (the state is [VaultState.KEY_LOST] then), ...
+     * [retryWaitMs]), [VaultFailure.KeyLost] (the state is [VaultState.KEY_LOST] then),
+     * [VaultFailure.Locked] (a lock came in while the password was being checked), ...
      */
     suspend fun unlock(password: String) = open { backend.unlock(password, clock()) }
 
@@ -157,7 +232,11 @@ class VaultController(
     }
 
     private suspend fun open(how: () -> Unit) = ops.withLock {
-        try {
+        // A lock queued just before must reach the backend first: else it would close the
+        // vault this call is about to open.
+        drainWorker()
+        val started = synchronized(gate) { epoch }
+        val next = try {
             withContext(dispatcher) {
                 when (backend.state()) {
                     VaultFileState.NONE -> throw VaultFailure.NoVault()
@@ -170,33 +249,60 @@ class VaultController(
                     }
                 }
                 backend.touch(clock())
+                keyLost = false
+                readState()
             }
         } catch (e: VaultFailure.KeyLost) {
             keyLost = true
             _state.value = VaultState.KEY_LOST
             throw e
         }
-        keyLost = false
-        opened()
+        opened(next, started, failIfLockedMeanwhile = true)
     }
 
     /**
-     * The backend opened the vault. The state is read back rather than assumed: a lock may
-     * have come in while the password was being checked.
+     * The backend opened the vault and [next] was read back afterwards (a lock may have come in
+     * while the password was being checked). A lock asked for since [started] wins: the backend
+     * is locked again, as the core does for a lock during its key derivation.
      */
-    private fun opened() = synchronized(gate) {
-        refresh()
+    private suspend fun opened(next: VaultState, started: Long, failIfLockedMeanwhile: Boolean) {
+        val lockedMeanwhile = synchronized(gate) {
+            lastUse = clock()
+            epoch != started
+        }
+        if (lockedMeanwhile) {
+            withContext(dispatcher) { backend.lock() }
+            // The vault file exists now (made or opened): locked.
+            synchronized(gate) { _state.value = VaultState.LOCKED }
+            if (failIfLockedMeanwhile) throw VaultFailure.Locked()
+            return
+        }
+        publish(next, started)
         // The app went to the background meanwhile, and for longer than the grace.
-        if (background && graceOver()) lock(LockReason.BACKGROUND)
+        val lockNow = synchronized(gate) { background && graceOver() }
+        if (lockNow) lock(LockReason.BACKGROUND)
     }
 
     /** Milliseconds until the next password attempt is allowed (0 = now). */
     fun retryWaitMs(): Long = backend.retryWaitMs(clock())
 
-    fun lock(reason: LockReason = LockReason.MANUAL) = synchronized(gate) {
-        backend.lock()
-        if (_state.compareAndSet(VaultState.UNLOCKED, VaultState.LOCKED)) _lockEvents.tryEmit(reason)
-        Unit
+    /**
+     * Locks: [state] says so at once (and the lock event goes out), the backend drops the open
+     * vault on [worker] right after. Safe on the main thread.
+     */
+    fun lock(reason: LockReason = LockReason.MANUAL) {
+        synchronized(gate) {
+            epoch++
+            pendingLocks++
+            if (_state.compareAndSet(VaultState.UNLOCKED, VaultState.LOCKED)) _lockEvents.tryEmit(reason)
+        }
+        onWorker {
+            try {
+                backend.lock()
+            } finally {
+                synchronized(gate) { pendingLocks-- }
+            }
+        }
     }
 
     /**
@@ -211,6 +317,7 @@ class VaultController(
             backend.touch(clock())
             backend.state() == VaultFileState.UNLOCKED
         }
+        synchronized(gate) { lastUse = clock() }
         onBiometricReset?.invoke(LockReason.PASSWORD_CHANGED)
         // A backend that ends the change locked: say so rather than show a stale state.
         if (!stillOpen) lock(LockReason.PASSWORD_CHANGED)
@@ -223,6 +330,7 @@ class VaultController(
      */
     suspend fun <T> use(block: (VaultBackend) -> T): T {
         if (_state.value != VaultState.UNLOCKED) throw VaultFailure.Locked()
+        synchronized(gate) { lastUse = clock() }
         return withContext(dispatcher) {
             backend.touch(clock())
             block(backend)
@@ -239,12 +347,12 @@ class VaultController(
     }
 
     /**
-     * "Try again" on the key-lost screen: asks the key store anew. A key that is really gone is
-     * found gone again; one that was only out of reach gives the locked vault back.
+     * "Try again" on the key-lost screen: asks the key store anew (on [worker]). A key that is
+     * really gone is found gone again; one that was only out of reach gives the locked vault back.
      */
     fun recheckKey() {
-        synchronized(gate) { keyLost = false }
-        refresh()
+        keyLost = false
+        refreshLater()
     }
 
     /** Works while locked: does this site have logins? */
@@ -253,32 +361,36 @@ class VaultController(
     /**
      * The app left the foreground. With a grace of 0 the vault locks at once; otherwise it
      * locks when the grace is over and the app is still away: by the scheduled job if the
-     * process gets to run it, else in [onForeground].
+     * process gets to run it, else in [onForeground]. Main thread; never waits.
      */
-    fun onBackground() = synchronized(gate) {
-        graceJob?.cancel()
-        graceJob = null
-        background = true
-        backgroundSince = clock()
-        backgroundGraceMs = backgroundGraceSeconds().coerceAtLeast(0) * 1000L
-        if (backgroundGraceMs == 0L) {
-            lock(LockReason.BACKGROUND)
-        } else {
-            // Also when locked: an unlock on its way may still open the vault while away.
-            val grace = backgroundGraceMs
-            graceJob = timerScope?.launch {
-                delay(grace)
-                graceElapsed(coroutineContext[Job])
+    fun onBackground() {
+        val lockNow = synchronized(gate) {
+            graceJob?.cancel()
+            graceJob = null
+            background = true
+            backgroundSince = clock()
+            backgroundGraceMs = backgroundGraceSeconds().coerceAtLeast(0) * 1000L
+            if (backgroundGraceMs == 0L) {
+                true
+            } else {
+                // Also when locked: an unlock on its way may still open the vault while away.
+                val grace = backgroundGraceMs
+                graceJob = timerScope?.launch {
+                    delay(grace)
+                    graceElapsed(coroutineContext[Job])
+                }
+                false
             }
         }
+        if (lockNow) lock(LockReason.BACKGROUND)
     }
 
     /** The scheduled end of the grace; [job] tells a stale run (the app has been back since) apart. */
-    private fun graceElapsed(job: Job?) = synchronized(gate) {
-        if (background && graceJob === job) {
-            graceJob = null
-            lock(LockReason.BACKGROUND)
+    private fun graceElapsed(job: Job?) {
+        val lockNow = synchronized(gate) {
+            (background && graceJob === job).also { if (it) graceJob = null }
         }
+        if (lockNow) lock(LockReason.BACKGROUND)
     }
 
     /** Away for the whole grace? A clock that went backwards counts as yes. */
@@ -287,21 +399,38 @@ class VaultController(
         return away < 0 || away >= backgroundGraceMs
     }
 
-    /**
-     * The app is in front again. Call before any screen draws: a vault that was away for the
-     * grace or longer is locked here, first thing and on the calling thread. Then the lock
-     * timer is checked; time in the background is time without use.
-     */
-    fun onForeground() = synchronized(gate) {
-        graceJob?.cancel()
-        graceJob = null
-        if (background && graceOver()) lock(LockReason.BACKGROUND)
-        background = false
-        refresh()
-        tick()
+    /** By [lastUse]: has the lock timer run out? (A clock that went backwards counts as yes.) */
+    private fun timerOver(): Boolean {
+        val idle = clock() - lastUse
+        return idle < 0 || idle >= lockMinutes().coerceAtLeast(1) * 60_000L
     }
 
-    /** Locks when the timer has run out. Called periodically and on return to the foreground. */
+    /**
+     * The app is in front again. Call before any screen draws: a vault that was away for the
+     * grace or longer, or whose lock timer ran out meanwhile (time in the background is time
+     * without use), shows locked when this returns, decided from the clock alone. The backend
+     * check ([refresh], [tick]) follows on [worker]. Main thread; never waits.
+     */
+    fun onForeground() {
+        val reason = synchronized(gate) {
+            graceJob?.cancel()
+            graceJob = null
+            val r = when {
+                background && graceOver() -> LockReason.BACKGROUND
+                _state.value == VaultState.UNLOCKED && timerOver() -> LockReason.TIMER
+                else -> null
+            }
+            background = false
+            r
+        }
+        if (reason != null) lock(reason)
+        onWorker {
+            refresh()
+            tick()
+        }
+    }
+
+    /** Locks when the timer has run out. Called periodically and on return to the foreground (blocking). */
     fun tick() {
         if (_state.value == VaultState.UNLOCKED && backend.autolockDue(clock(), lockMinutes())) {
             lock(LockReason.TIMER)
@@ -312,6 +441,7 @@ class VaultController(
     suspend fun destroy() = ops.withLock {
         // The way out of a lost key only: an open or merely locked vault is never deleted here.
         if (_state.value != VaultState.KEY_LOST) throw VaultFailure.NotAllowed()
+        drainWorker()
         withContext(dispatcher) {
             backend.lock()
             backend.destroy()
@@ -319,19 +449,20 @@ class VaultController(
         }
         onBiometricReset?.invoke(LockReason.DESTROYED)
         keyLost = false
-        refresh()
+        val started = synchronized(gate) { epoch }
+        publish(withContext(dispatcher) { readState() }, started)
         _lockEvents.tryEmit(LockReason.DESTROYED)
         Unit
     }
 
-    /** Works the state out again from the vault file and the device key. */
-    fun refresh() = synchronized(gate) {
-        _state.value = when (backend.state()) {
-            VaultFileState.NONE -> VaultState.NONE
-            VaultFileState.UNLOCKED -> VaultState.UNLOCKED
-            VaultFileState.LOCKED -> if (keyLost || !keyPresent()) VaultState.KEY_LOST else VaultState.LOCKED
-        }
+    /** Works the state out again from the vault file and the device key (blocking: off the main thread). */
+    fun refresh() {
+        val started = synchronized(gate) { epoch }
+        publish(readState(), started)
     }
+
+    /** [refresh] on [worker]: for the main thread (e.g. after sync brought passwords). */
+    fun refreshLater() = onWorker(::refresh)
 
     companion object {
         const val TICK_MS = 15_000L

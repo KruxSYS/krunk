@@ -143,10 +143,13 @@ object UpdateController {
     fun autoCheck(context: Context, enabled: () -> Boolean) {
         ensure(context)
         if (job?.isActive == true) return
-        val p = prefs()
-        if (!AutoCheckRules.isDue(enabled(), p.getLong(KEY_LAST_AUTO, 0L), System.currentTimeMillis())) return
         autoJob = true
         job = scope.launch {
+            // Read here, on the IO scope: the first read of the prefs file loads it from disk, and
+            // this runs at every return to the foreground (0.16.2).
+            val p = prefs()
+            val last = p.getLong(KEY_LAST_AUTO, 0L)
+            if (!AutoCheckRules.isDue(enabled(), last, System.currentTimeMillis())) return@launch
             delay(AutoCheckRules.START_DELAY_MS)
             if (!enabled()) return@launch
             try {
