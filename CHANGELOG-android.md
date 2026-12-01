@@ -11,8 +11,9 @@ What changed in each Krunk for Android release, newest first. The Windows browse
   every time it came back, and waited for the answer before it drew anything. It now never waits
   for that, or for other storage work, while you switch apps. The vault still locks exactly as you
   set it in Settings: after the chosen time away, or at once, and it shows locked before anything
-  else appears. Your tabs are now saved together with the "closed normally" mark, so Krunk never
-  offers to restore tabs after it was closed in the background.
+  else appears. Your tabs are saved in the background as before, now in one step with the "closed
+  normally" mark, so tabs still come back without a "Restore tabs?" question when Android closes
+  Krunk while you are away.
 
 ## 0.16.1 — 2026-11-30
 
