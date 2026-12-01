@@ -3,6 +3,17 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.16.2 — 2026-12-01
+
+- **No more "Krunk isn't responding" when you switch apps.** Coming back to Krunk from Recents or
+  the home screen could freeze it for a moment, and on some phones (seen on Xiaomi) long enough for
+  Android to offer to close it. Krunk asked the phone's secure key store about the password vault
+  every time it came back, and waited for the answer before it drew anything. It now never waits
+  for that, or for other storage work, while you switch apps. The vault still locks exactly as you
+  set it in Settings: after the chosen time away, or at once, and it shows locked before anything
+  else appears. Your tabs are now saved together with the "closed normally" mark, so Krunk never
+  offers to restore tabs after it was closed in the background.
+
 ## 0.16.1 — 2026-11-30
 
 - **Security fixes from an audit.** A specially made web address could make Krunk quit. When you
