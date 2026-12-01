@@ -69,6 +69,10 @@ object DebugHooks {
         }
     }
 
+    /** Main-thread diagnostics (StrictMode log, stall watch, lifecycle timings: 0.16.2). */
+    @Suppress("UNUSED_PARAMETER")
+    fun onAppCreate(context: Context) = org.krunk.browser.diag.Diagnostics.start()
+
     fun install(context: Context, engine: GeckoEngine, core: KrunkCore) {
         ContextCompat.registerReceiver(
             context,

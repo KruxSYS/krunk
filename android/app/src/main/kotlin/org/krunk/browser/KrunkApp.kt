@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.krunk.browser.core.KrunkCore
+import org.krunk.browser.diag.LifeTrace
 import org.krunk.browser.downloads.DownloadController
 import org.krunk.browser.engine.EngineConfig
 import org.krunk.browser.engine.ErrorPage
@@ -292,6 +293,8 @@ class KrunkApp : Application() {
         // to print a version.
         val mainProcess = Build.VERSION.SDK_INT < Build.VERSION_CODES.P || getProcessName() == packageName
         if (mainProcess) {
+            // Debug and QA builds: StrictMode log, main-thread stall watch, lifecycle timings.
+            DebugHooks.onAppCreate(this)
             Log.i(
                 TAG,
                 "Krunk ${BuildConfig.VERSION_NAME} starting (core ${coreVersion()}, " +
@@ -307,7 +310,7 @@ class KrunkApp : Application() {
             // A vault nobody has asked for yet is locked anyway and is not created for this.
             ProcessLifecycleOwner.get().lifecycle.addObserver(
                 object : DefaultLifecycleObserver {
-                    override fun onStart(owner: LifecycleOwner) {
+                    override fun onStart(owner: LifecycleOwner) = LifeTrace.timed("process onStart") {
                         if (vaultLazy.isInitialized()) vault.onForeground()
                         // Sync's schedule runs only while Krunk is on screen (no request before
                         // sign-in: the schedule only reads local state until then).
@@ -319,7 +322,7 @@ class KrunkApp : Application() {
                         UpdateChannel.onForeground(this@KrunkApp) { core.settings.current.checkUpdatesAutomatically }
                     }
 
-                    override fun onStop(owner: LifecycleOwner) {
+                    override fun onStop(owner: LifecycleOwner) = LifeTrace.timed("process onStop") {
                         if (vaultLazy.isInitialized()) vault.onBackground()
                         if (syncLazy.isInitialized()) sync.onBackground()
                     }
@@ -328,10 +331,10 @@ class KrunkApp : Application() {
         }
     }
 
-    override fun onTrimMemory(level: Int) {
+    override fun onTrimMemory(level: Int) = LifeTrace.timed("onTrimMemory $level") {
         super.onTrimMemory(level)
         // Gecko's child processes run this Application too: never create the runtime from here.
-        if (!tabsLazy.isInitialized()) return
+        if (!tabsLazy.isInitialized()) return@timed
         // Memory is short (foreground RUNNING_LOW/CRITICAL, or background MODERATE/COMPLETE):
         // free every background tab's session. UI_HIDDEN/BACKGROUND alone are not pressure.
         val pressure = level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL ||
@@ -340,7 +343,7 @@ class KrunkApp : Application() {
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onLowMemory() {
+    override fun onLowMemory() = LifeTrace.timed("onLowMemory") {
         super.onLowMemory()
         // Android 14 and later no longer deliver the trim levels above to a running app; this
         // callback is what is left to hear about memory pressure there.

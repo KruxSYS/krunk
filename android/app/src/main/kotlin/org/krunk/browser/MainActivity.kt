@@ -19,6 +19,7 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import org.krunk.browser.downloads.DownloadIntents
+import org.krunk.browser.diag.LifeTrace
 import org.krunk.browser.engine.ErrorPage
 import org.krunk.browser.engine.ErrorPageAction
 import org.krunk.browser.engine.LoadPolicy
@@ -48,7 +49,7 @@ class MainActivity : ComponentActivity() {
     /** Android TV / Google TV (0.12.0): landscape only, keys from a remote (TvKeys). */
     private val tv by lazy { isTv() }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) = LifeTrace.timed("activity onCreate") {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (tv) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -190,9 +191,13 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    override fun onResume() {
+    override fun onResume() = LifeTrace.timed("activity onResume") {
         super.onResume()
         app.sitePermissions.android.resumed(this)
+    }
+
+    override fun onPause() = LifeTrace.timed("activity onPause") {
+        super.onPause()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -204,12 +209,12 @@ class MainActivity : ComponentActivity() {
         app.engine.runtime.orientationChanged()
     }
 
-    override fun onStart() {
+    override fun onStart() = LifeTrace.timed("activity onStart") {
         super.onStart()
         app.tabs.markRunning()
     }
 
-    override fun onStop() {
+    override fun onStop() = LifeTrace.timed("activity onStop") {
         super.onStop()
         // Going to the background (or being finished) is a clean exit as far as crash
         // detection is concerned; the session is saved here too.

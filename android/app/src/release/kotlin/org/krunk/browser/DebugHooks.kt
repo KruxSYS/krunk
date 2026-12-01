@@ -8,4 +8,8 @@ import org.krunk.browser.engine.GeckoEngine
 object DebugHooks {
     @Suppress("UNUSED_PARAMETER")
     fun install(context: Context, engine: GeckoEngine, core: KrunkCore) = Unit
+
+    /** Release builds run no main-thread diagnostics. */
+    @Suppress("UNUSED_PARAMETER")
+    fun onAppCreate(context: Context) = Unit
 }
