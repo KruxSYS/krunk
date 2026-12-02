@@ -8,6 +8,7 @@ A single Caddy container (`caddy:2.11.8-alpine`, pinned by digest) that serves:
 |---|---|---|
 | `/` | the website (`site/`, baked into the image) | `no-cache` |
 | `/changelog` (0.13.0) | every release's notes, generated from the repository's `CHANGELOG.md` when the image is built | `no-cache` |
+| `/changelog/android` | every Krunk for Android release's notes, generated from `CHANGELOG-android.md` the same way | `no-cache` |
 | `/pair` (0.13.0) | the phone's page for "Add a device" (`site/account/pair.html`); the token stays in the URL fragment | `no-store` |
 | `/download` (2026-11-25) | the download page (`site/download.html`) with the Windows and Android download boxes; `/download/` redirects there, and the home page sends old `/#download` links on | `no-cache` |
 | `/download/release.json` | the website's download box | `no-cache` |

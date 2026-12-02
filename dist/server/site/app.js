@@ -45,8 +45,8 @@
   }
 
   // The version's entry on /changelog, only for a well-formed version.
-  function changelogPath(v) {
-    return typeof v === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v) ? '/changelog#' + v : null;
+  function changelogPath(v, base) {
+    return typeof v === 'string' && /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v) ? (base || '/changelog') + '#' + v : null;
   }
 
   function none() {
@@ -148,6 +148,8 @@
       r.released ? ' · ' + String(r.released) : '',
       safePath(r.notes) ? ' · ' : '',
       safePath(r.notes) ? el('a', { href: safePath(r.notes), text: 'What\u2019s new' }) : null,
+      changelogPath(r.version, '/changelog/android') ? ' · ' : '',
+      changelogPath(r.version, '/changelog/android') ? el('a', { href: changelogPath(r.version, '/changelog/android'), text: 'Full changelog' }) : null,
     ]);
     others.forEach(function (f) {
       meta.appendChild(document.createTextNode(' · '));

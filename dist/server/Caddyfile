@@ -165,11 +165,20 @@
 		file_server
 	}
 
-	# Generated from CHANGELOG.md when the image is built (changelog.py render, Dockerfile).
+	# Generated from CHANGELOG.md and CHANGELOG-android.md when the image is built
+	# (changelog.py render, Dockerfile): Krunk for Windows, and Krunk for Android.
 	handle /changelog {
 		root * /srv/site
 		header Cache-Control "no-cache, no-transform"
 		rewrite * /changelog.html
+		file_server
+	}
+	redir /changelog/ /changelog 308
+	redir /changelog/android/ /changelog/android 308
+	handle /changelog/android {
+		root * /srv/site
+		header Cache-Control "no-cache, no-transform"
+		rewrite * /changelog-android.html
 		file_server
 	}
 

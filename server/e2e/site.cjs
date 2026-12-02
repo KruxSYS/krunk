@@ -176,6 +176,7 @@ const PAGES = [
   // 0.13.0: the changelog, the phone's pairing page (without a token: its explanation) and the
   // deletion page (Turnstile).
   { name: 'changelog', url: '/changelog', ready: 'main section[id]' },
+  { name: 'changelog-android', url: '/changelog/android', ready: 'main section[id]' },
   { name: 'pair', url: '/pair', ready: '#status:not(:empty)' },
   { name: 'delete', url: '/account/delete', ready: '#form:not([hidden])', signed: true },
 ];

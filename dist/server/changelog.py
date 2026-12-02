@@ -2,7 +2,7 @@
 """Krunk's CHANGELOG.md: check it, render the website's /changelog page, or print one version.
 
   python3 -I dist/server/changelog.py check    CHANGELOG.md
-  python3 -I dist/server/changelog.py render   CHANGELOG.md OUT.html [CHANGELOG-android.md]
+  python3 -I dist/server/changelog.py render   CHANGELOG.md OUT.html [CHANGELOG-android.md OUT-android.html]
   python3 -I dist/server/changelog.py section  CHANGELOG.md VERSION   (Markdown body, for NOTES.md)
   python3 -I dist/server/changelog.py date     CHANGELOG.md VERSION   (its YYYY-MM-DD)
   python3 -I dist/server/changelog.py selftest
@@ -13,6 +13,9 @@ CHANGELOG.md is a strict Markdown subset:
   (continuation lines indented), **bold**, *em*, `code`, and [text](url) links where the URL is
   https:// or site-relative ("/..." or "#..."); any other link stays plain text. All text is
   HTML-escaped. The page has no inline script or style (the site's CSP allows neither).
+
+render writes /changelog (Windows) and, given the Android file, /changelog/android: two pages
+with a Windows | Android switch at the top, each listing every release of its platform.
 
 Standard library only. The web image's build runs check and render (dist/server/Dockerfile);
 publish-release.sh uses section and date. Exit codes: 0 ok, 1 invalid or missing, 2 usage.
@@ -318,8 +321,8 @@ PAGE_HEAD = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Changelog · Krunk</title>
-<meta name="description" content="What changed in each Krunk release, newest first.">
+<title>{title} · Krunk</title>
+<meta name="description" content="{description}">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#07090c">
 <meta property="og:site_name" content="Krunk · KruxSYS">
@@ -381,52 +384,61 @@ PAGE_FOOT = """</div>
 """
 
 
-def render_page(doc, android=None):
-    out = [PAGE_HEAD.rstrip("\n")]
+# The two pages: Krunk for Windows (CHANGELOG.md) and Krunk for Android (CHANGELOG-android.md).
+# Each file's own intro points at files in the repository, so the pages have their own.
+PLATFORMS = {
+    "windows": {"path": "/changelog", "label": "Windows", "title": "Changelog",
+                "name": "Krunk", "lead": "What changed in each Krunk for Windows release, newest first."},
+    "android": {"path": "/changelog/android", "label": "Android", "title": "Android changelog",
+                "name": "Krunk for Android", "lead": "What changed in each Krunk for Android release, newest first."},
+}
+
+
+def platform_switch(platform, pad):
+    out = [f'{pad}<nav class="platforms" aria-label="Platform">']
+    for key, p in PLATFORMS.items():
+        cur = ' aria-current="page"' if key == platform else ""
+        out.append(f'{pad}  <a href="{p["path"]}"{cur}>{p["label"]}</a>')
+    out.append(f"{pad}</nav>")
+    return out
+
+
+def render_page(doc, platform="windows"):
+    """One platform's page: every version of doc, anchored by its version number."""
+    p = PLATFORMS[platform]
+    head = PAGE_HEAD.replace("{title}", p["title"]).replace("{description}", esc(p["lead"]))
+    out = [head.rstrip("\n")]
     out.append('<nav class="toc versions" aria-label="Versions">')
-    out.append("  <h2>Versions</h2>")
+    out.extend(platform_switch(platform, "  "))
+    out.append(f"  <h2>{p['label']} versions</h2>")
     out.append("  <ol>")
     for s in doc.sections:
         v = esc(s.version)
         out.append(f'    <li><a href="#{v}">{v}</a></li>')
     out.append("  </ol>")
-    if android is not None:
-        # Krunk for Android has its own version numbers: its anchors are android-<version>.
-        out.append('  <h2><a href="#android">Android</a></h2>')
-        out.append("  <ol>")
-        for s in android.sections:
-            v = esc(s.version)
-            out.append(f'    <li><a href="#android-{v}">{v}</a></li>')
-        out.append("  </ol>")
     out.append("</nav>")
     out.append('<main id="main" class="prose">')
-    out.append(f"  <h1>{inline(doc.title or 'Changelog')}</h1>")
-    out.extend(render_blocks(blocks(doc.intro), 1, lead=True))
+    out.append(f"  <h1>{text(p['title'])}</h1>")
+    out.append(f'  <p class="lead">{text(p["lead"])}</p>')
     for s in doc.sections:
         v = esc(s.version)
         out.append("")
         out.append(f'  <section id="{v}">')
-        out.append(f'    <h2><a href="#{v}">Krunk {v}</a></h2>')
+        out.append(f'    <h2><a href="#{v}">{text(p["name"])} {v}</a></h2>')
         out.append(f'    <p class="updated">Released <time datetime="{esc(s.date)}">{text(long_date(s.date))}</time></p>')
         out.extend(render_blocks(blocks(s.lines), 2))
         out.append("  </section>")
-    if android is not None:
-        out.append("")
-        out.append('  <section id="android">')
-        # The file's own intro points at files in the repository: not for the website.
-        out.append("    <h2>Krunk for Android</h2>")
-        out.append("    <p>What changed in each Krunk for Android release, newest first.</p>")
-        out.append("  </section>")
-        for s in android.sections:
-            v = esc(s.version)
-            out.append("")
-            out.append(f'  <section id="android-{v}">')
-            out.append(f'    <h2><a href="#android-{v}">Krunk for Android {v}</a></h2>')
-            out.append(f'    <p class="updated">Released <time datetime="{esc(s.date)}">{text(long_date(s.date))}</time></p>')
-            out.extend(render_blocks(blocks(s.lines), 2))
-            out.append("  </section>")
     out.append("</main>")
     return "\n".join(out) + "\n" + PAGE_FOOT
+
+
+def write_page(path, page):
+    out_dir = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".changelog.")
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(page)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
 
 
 # ---- Commands ---------------------------------------------------------------------------------
@@ -473,15 +485,13 @@ def main(argv):
     if cmd == "check" and len(args) == 1:
         doc = load(args[0])
         print(f"{args[0]}: ok, {len(doc.sections)} versions, newest {doc.sections[0].version}")
-    elif cmd == "render" and len(args) in (2, 3):
-        # An optional third file: Krunk for Android's changelog, shown after the Windows one.
-        page = render_page(load(args[0]), load(args[2]) if len(args) == 3 else None)
-        out_dir = os.path.dirname(os.path.abspath(args[1]))
-        fd, tmp = tempfile.mkstemp(dir=out_dir, prefix=".changelog.")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(page)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, args[1])
+    elif cmd == "render" and len(args) in (2, 4):
+        # Both files are checked before either page is written.
+        windows = load(args[0])
+        android = load(args[2]) if len(args) == 4 else None
+        write_page(args[1], render_page(windows, "windows"))
+        if android is not None:
+            write_page(args[3], render_page(android, "android"))
     elif cmd == "section" and len(args) == 2:
         write_out(find(load(args[0]), args[0], args[1]).body() + "\n")
     elif cmd == "date" and len(args) == 2:
@@ -548,7 +558,14 @@ def selftest():
     page = render_page(doc)
     expect('<section id="0.10.0">' in page and '<a href="#0.10.0">Krunk 0.10.0</a>' in page
            and '<time datetime="2026-11-09">9 November 2026</time>' in page and "<script" not in page
-           and "style=" not in page and '<p class="lead">Intro.</p>' in page, "page markup")
+           and "style=" not in page and "Intro." not in page and "<title>Changelog · Krunk</title>" in page
+           and '<a href="/changelog" aria-current="page">Windows</a>' in page
+           and '<a href="/changelog/android">Android</a>' in page, "page markup")
+    page = render_page(doc, "android")
+    expect('<a href="#0.10.0">Krunk for Android 0.10.0</a>' in page and '<section id="0.9.0-rc.1">' in page
+           and "<title>Android changelog · Krunk</title>" in page
+           and '<a href="/changelog/android" aria-current="page">Android</a>' in page
+           and '<a href="/changelog">Windows</a>' in page and "Krunk 0.10.0<" not in page, "android page markup")
     # Unreleased: checked, kept out of the sections, the page and section/date lookups.
     doc = parse("# T\n\n## Unreleased\n\n- next\n\n" + good.split("\n\n", 2)[2])
     expect(not check(doc), f"unreleased file: {doc.errors}")
