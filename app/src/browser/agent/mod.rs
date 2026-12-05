@@ -35,6 +35,7 @@ use crate::ffi::cef::fetch::JobId;
 use crate::log::{info, warning};
 use lb_core::agent::context::{self, ContextInput, TabFacts};
 use lb_core::agent::provider::limits;
+use lb_core::agent::quick::{self, ModelsState};
 use lb_core::agent::session::{Action, Config, Input, Session};
 use lb_core::agent::tools::{self as agent_tools, Offer};
 use lb_core::agent::{gate, pages as agent_pages, redact, AskAnswer, ModelChoice, ModelInfo, RunState, ScriptKind};
@@ -50,8 +51,6 @@ use zeroize::Zeroizing;
 
 /// Step screenshots kept per window.
 const MAX_SHOTS: usize = 40;
-/// Models in the panel's quick switch.
-const QUICK_MODELS: usize = 50;
 /// Where the panel loads step screenshots: `/agent-shot/<token>/<n>.jpg`.
 const SHOT_PREFIX: &str = "/agent-shot/";
 /// How long the automatic context waits for the page before it goes without it.
@@ -114,6 +113,8 @@ pub(super) struct AgentHost {
     /// already asked since the settings last changed.
     models: RefCell<HashMap<String, Vec<ModelInfo>>>,
     models_asked: RefCell<HashSet<String>>,
+    /// 0.31.1: where each provider's list is (loading, failed and why), for the panel.
+    models_state: RefCell<HashMap<String, ModelsState>>,
     /// Windows whose panel has loaded once (a second load is a reload after a crash).
     loaded: RefCell<HashSet<WindowId>>,
     /// The probe's isolated world per tab (its execution context id; tools.rs).
@@ -128,6 +129,10 @@ struct Setup {
     provider: String,
     provider_name: String,
     models: Vec<ModelChoice>,
+    /// 0.31.1: the agent's provider's model list ("idle", "loading", "ready", "error") and why
+    /// it failed.
+    models_state: &'static str,
+    models_error: Option<String>,
     /// Why the agent can't run, for the panel.
     problem: Option<String>,
 }
@@ -145,13 +150,15 @@ type PageFacts = (Option<serde_json::Value>, Option<String>);
 impl Browser {
     // ------------------------------------------------------------ configuration
 
+    /// 0.31.1: the agent's provider is `Ai::agent_provider` (the first one set up when none is
+    /// active), and the quick switch comes from `quick::build`: its models, then the other
+    /// providers', and whether the list is loading or failed.
     fn agent_setup(&self) -> Setup {
         let s = self.settings.borrow();
         let ai = &s.ai;
-        let provider = ai.provider(&ai.active_provider);
-        let provider_name = provider
-            .map(|p| if p.name.trim().is_empty() { p.kind.label().to_string() } else { p.name.clone() })
-            .unwrap_or_default();
+        let provider = ai.agent_provider();
+        let quick = quick::build(ai, &self.agent.models.borrow(), &self.agent.models_state.borrow());
+        let provider_name = quick.provider_name.clone();
         let model = ai.active_model.trim().to_string();
         let cached = provider.and_then(|p| self.agent.models.borrow().get(&p.id).cloned());
         let info = cached.as_ref().and_then(|list| list.iter().find(|m| m.id == model));
@@ -162,29 +169,15 @@ impl Browser {
             provider.map_or(0, |p| limits::request_max_tokens(p.kind, p.max_output_tokens, known_max_output));
         let problem = if !ai.enabled {
             Some("Turn on AI features in Settings → AI.".to_string())
-        } else if provider.is_none() || model.is_empty() {
+        } else if provider.is_none() {
             Some("Choose a provider and a model in Settings → AI.".to_string())
+        } else if model.is_empty() {
+            Some("Choose a model: click the model name above, or in Settings → AI.".to_string())
         } else if provider.is_some_and(|p| p.kind.needs_key() && !self.ai_key_has(&p.id)) {
             Some(format!("Add an API key for {provider_name} in Settings → AI."))
         } else {
             None
         };
-        let mut models = Vec::new();
-        if let Some(p) = provider {
-            let choice =
-                |m: &str| ModelChoice { provider: p.id.clone(), provider_name: provider_name.clone(), model: m.into() };
-            if !model.is_empty() {
-                models.push(choice(&model));
-            }
-            for m in cached.iter().flatten() {
-                if models.len() >= QUICK_MODELS {
-                    break;
-                }
-                if m.id != model {
-                    models.push(choice(&m.id));
-                }
-            }
-        }
         let cfg = Config {
             model: model.clone(),
             provider_name: provider_name.clone(),
@@ -196,7 +189,15 @@ impl Browser {
             max_tokens,
             known_max_output,
         };
-        Setup { cfg, provider: ai.active_provider.clone(), provider_name, models, problem }
+        Setup {
+            cfg,
+            provider: quick.provider,
+            provider_name,
+            models: quick.models,
+            models_state: quick.models_state,
+            models_error: quick.models_error,
+            problem,
+        }
     }
 
     fn agent_config_event(setup: &Setup) -> Event {
@@ -207,6 +208,8 @@ impl Browser {
             models: setup.models.clone(),
             vision: setup.cfg.vision,
             problem: setup.problem.clone(),
+            models_state: setup.models_state.to_string(),
+            models_error: setup.models_error.clone(),
         }
     }
 
@@ -231,34 +234,52 @@ impl Browser {
         }
     }
 
-    /// Asks the active provider for its model list (vision flags and the quick switch) once
-    /// per settings change.
+    /// Asks the providers for their model lists (vision flags and the quick switch) once per
+    /// settings change: the agent's provider first, then (0.31.1) every other one that can be
+    /// asked (a key, or none needed), for the quick switch's other groups. Lists are cached for
+    /// 10 minutes (`provider_models`), so this is cheap. While the agent's provider's list loads
+    /// the panel says so; a failure keeps its message for the panel (the log gets no address).
     fn agent_fetch_models(&self) {
-        let id = {
+        let ids: Vec<String> = {
             let s = self.settings.borrow();
             if !s.ai.enabled {
                 return;
             }
-            match s.ai.provider(&s.ai.active_provider) {
-                Some(p) if !p.kind.needs_key() || self.ai_key_has(&p.id) => p.id.clone(),
-                _ => return,
-            }
+            let first = s.ai.agent_provider().map(|p| p.id.clone());
+            let mut ids: Vec<String> = first.iter().cloned().collect();
+            ids.extend(s.ai.providers.iter().filter(|p| Some(&p.id) != first.as_ref()).map(|p| p.id.clone()));
+            ids.retain(|id| s.ai.provider(id).is_some_and(|p| !p.kind.needs_key() || self.ai_key_has(&p.id)));
+            ids
         };
-        if !self.agent.models_asked.borrow_mut().insert(id.clone()) {
-            return;
-        }
-        let weak = self.me.clone();
-        let id2 = id.clone();
-        self.provider_models(&id, false, move |r| {
-            let Some(b) = weak.upgrade() else { return };
-            match r {
-                Ok(list) => {
-                    b.agent.models.borrow_mut().insert(id2, list);
-                    b.agent_push_config();
-                }
-                Err(_) => warning!("agent: the model list is not available"),
+        let mut loading = false;
+        for id in ids {
+            if !self.agent.models_asked.borrow_mut().insert(id.clone()) {
+                continue;
             }
-        });
+            self.agent.models_state.borrow_mut().insert(id.clone(), ModelsState::Loading);
+            let weak = self.me.clone();
+            let id2 = id.clone();
+            // (A cached list answers at once, before this returns.)
+            self.provider_models(&id, false, move |r| {
+                let Some(b) = weak.upgrade() else { return };
+                let state = match r {
+                    Ok(list) => {
+                        b.agent.models.borrow_mut().insert(id2.clone(), list);
+                        ModelsState::Ready
+                    }
+                    Err(e) => {
+                        warning!("agent: a model list is not available");
+                        ModelsState::Failed(e)
+                    }
+                };
+                b.agent.models_state.borrow_mut().insert(id2, state);
+                b.agent_push_config();
+            });
+            loading |= matches!(self.agent.models_state.borrow().get(&id), Some(ModelsState::Loading));
+        }
+        if loading {
+            self.agent_push_config();
+        }
     }
 
     /// Window `win`'s panel has loaded: its configuration. The conversation is in the panel
@@ -312,6 +333,7 @@ impl Browser {
         if all {
             self.agent.models.borrow_mut().clear();
             self.agent.models_asked.borrow_mut().clear();
+            self.agent.models_state.borrow_mut().clear();
         }
     }
 
@@ -385,8 +407,9 @@ impl Browser {
                 Ok(())
             }
             Request::AgentSelectModel { provider, model } => self.agent_select_model(provider, model),
+            // The panel's dropdown opened, or (0.31.1) its Retry after a failed list.
             Request::AgentModels => {
-                let active = self.settings.borrow().ai.active_provider.clone();
+                let active = self.settings.borrow().ai.agent_provider().map(|p| p.id.clone()).unwrap_or_default();
                 self.agent.models_asked.borrow_mut().remove(&active);
                 self.post_panel(win, &Self::agent_config_event(&self.agent_setup()));
                 self.agent_fetch_models();
@@ -707,7 +730,7 @@ impl Browser {
     /// Streams `request` to the active provider; its events and end go to the session unless
     /// the request was cancelled meanwhile.
     fn agent_send_request(&self, win: WindowId, request: lb_core::agent::ChatRequest) {
-        let provider = self.settings.borrow().ai.active_provider.clone();
+        let provider = self.settings.borrow().ai.agent_provider().map(|p| p.id.clone()).unwrap_or_default();
         let gen = {
             let mut wins = self.agent.wins.borrow_mut();
             let Some(w) = wins.get_mut(&win) else { return };

@@ -28,6 +28,8 @@ impl Browser {
                     self.reply(tab, Event::err(req_id, "This provider does not exist"));
                     return;
                 }
+                // 0.31.1: removing the agent's provider hands the agent to the first one left
+                // (`fix_active` in `try_change_settings`), without the removed one's model.
                 let r = self.try_change_settings(|s| {
                     s.ai.providers.retain(|p| p.id != id);
                     if s.ai.active_provider == id {

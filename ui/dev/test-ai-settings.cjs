@@ -11,13 +11,20 @@ function aiSettingsMock(defaults) {
   const h = window.__host.handlers;
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const st = { settings: clone(defaults), keys: {}, nextId: 0xa1b2c300 };
+  // 0.31.1, like the host's Ai::fix_active: the agent always has a valid provider when one is
+  // set up (the first), and never a model without one.
+  const fixActive = (ai) => {
+    if (ai.providers.some((p) => p.id === ai.activeProvider)) return;
+    if (ai.providers.length) ai.activeProvider = ai.providers[0].id;
+    else { ai.activeProvider = ''; ai.activeModel = ''; }
+  };
   window.__aiSt = st;
   h.getSettings = () => ({ settings: st.settings, restartRequired: false, dnsPresets: [], wallpapers: [], userAgents: [], defaultUserAgent: 'Mozilla/5.0',
     about: { version: '0.12.0', cef: '156.0.15', chromium: '156.0.8078.80', dataDir: 'C:\\Users\\me\\AppData\\Local\\Krunk' } });
   h.saveSettings = (m) => {
     const s = m.settings;
     s.ai.providers = clone(st.settings.ai.providers);
-    if (!s.ai.providers.some((p) => p.id === s.ai.activeProvider)) s.ai.activeProvider = '';
+    fixActive(s.ai);
     const errs = [];
     if (!Number.isInteger(s.ai.maxSteps) || s.ai.maxSteps < 1 || s.ai.maxSteps > 200) errs.push({ field: 'ai.maxSteps', message: 'Must be between 1 and 200' });
     if (s.ai.activeModel.length > 200) errs.push({ field: 'ai.activeModel', message: 'A model id is at most 200 printable characters' });
@@ -45,7 +52,8 @@ function aiSettingsMock(defaults) {
   };
   h.aiProviderRemove = (m) => {
     st.settings.ai.providers = st.settings.ai.providers.filter((p) => p.id !== m.id);
-    if (st.settings.ai.activeProvider === m.id) st.settings.ai.activeProvider = '';
+    if (st.settings.ai.activeProvider === m.id) { st.settings.ai.activeProvider = ''; st.settings.ai.activeModel = ''; }
+    fixActive(st.settings.ai);
     delete st.keys[m.id];
     return { providers: clone(st.settings.ai.providers) };
   };
@@ -229,9 +237,13 @@ module.exports = (h) => {
     check(await page.locator('#ai-models .ai-model').count() === 0 && (await page.textContent('#ai-models')).includes('No model matches'), 'no match: a note');
     await page.fill('#ai-model-filter', 'llama');
     await page.waitForTimeout(20);
+    // 0.31.1: the provider choice says something else (not saved): the model is still saved
+    // with the provider that listed it.
+    await page.evaluate(() => { document.getElementById('ai.activeProvider').value = 'a1b2c301'; });
     await page.click('#ai-models .ai-model[data-id="meta-llama/llama-4-scout"]');
     await page.waitForTimeout(60);
     check((await saved()).ai.activeModel === 'meta-llama/llama-4-scout' && await page.inputValue('[data-key="ai.activeModel"]') === 'meta-llama/llama-4-scout', 'clicking a model saves it and fills the model id');
+    check((await saved()).ai.activeProvider === 'a1b2c300' && await page.inputValue('[data-key="ai.activeProvider"]') === 'a1b2c300', 'a model is saved with the provider that listed it');
     check(await page.locator('#ai-models .ai-model.on[data-id="meta-llama/llama-4-scout"]').count() === 1, 'the chosen model is marked');
     await page.fill('#ai-model-filter', '');
     await page.waitForTimeout(20);
@@ -300,7 +312,7 @@ module.exports = (h) => {
     await page.click('#lb-dialog-ok');
     await page.waitForTimeout(60);
     check((await lastSent(page, 'aiProviderRemove')).id === 'a1b2c301' && await row('Ollama').count() === 0, 'Remove → aiProviderRemove, the row is gone');
-    check(await page.locator('[data-key="ai.activeProvider"] option').count() === 2, 'the provider choice lists the rest');
+    check(await page.locator('[data-key="ai.activeProvider"] option').count() === 1, 'the provider choice lists the rest (0.31.1: no empty choice)');
 
     // Userscripts and macros.
     await page.click('[data-key="userscripts.privateTabs"]');
@@ -337,6 +349,34 @@ module.exports = (h) => {
       check(await page.locator('#ai-off-hint').isVisible() && await page.evaluate(() => document.getElementById('ai-body').disabled), 'and the rest of the card is disabled again');
     }
     check(!(await keyInPage(KEY)) && !(await keyInPage(KEY2)), 'no key in the page at the end');
+
+    // 0.31.1: removing the agent's provider while another stays hands the agent to that one,
+    // without the old model (0.31.0 left activeProvider empty and the panel without models).
+    await page.click('[data-key="ai.enabled"]');
+    await page.waitForTimeout(60);
+    await page.selectOption('#ai-kind', 'custom');
+    await page.fill('#ai-name', 'LM Studio');
+    await page.fill('#ai-base-url', 'http://localhost:1234/v1');
+    await page.click('#ai-add-save');
+    await row('LM Studio').waitFor();
+    await page.waitForTimeout(60);
+    const host = () => page.evaluate(() => window.__aiSt.settings.ai);
+    check((await host()).activeProvider === 'a1b2c300', 'a second provider leaves the agent\'s as it is');
+    await row('OpenRouter').locator('.ai-remove').click();
+    await page.waitForSelector('#lb-dialog-ok');
+    await page.click('#lb-dialog-ok');
+    await page.waitForTimeout(80);
+    {
+      const ai = await host();
+      const lm = ai.providers[0].id;
+      check(ai.providers.length === 1 && ai.activeProvider === lm && ai.activeModel === '', 'the one left is the agent\'s, without the old model');
+      check(await page.inputValue('[data-key="ai.activeProvider"]') === lm && await page.inputValue('[data-key="ai.activeModel"]') === '', 'the page shows it');
+      await page.fill('[data-key="ai.activeModel"]', 'local-llama');
+      await page.press('[data-key="ai.activeModel"]', 'Tab');
+      await page.waitForTimeout(60);
+      const after = await host();
+      check(after.activeProvider === lm && after.activeModel === 'local-llama', 'a typed model is saved with that provider');
+    }
 
     check(errors.length === 0, 'no console errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
     check(external.length === 0, 'no external requests' + (external.length ? ': ' + external.join(' ') : ''));

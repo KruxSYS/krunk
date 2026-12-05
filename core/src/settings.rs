@@ -809,6 +809,28 @@ impl Ai {
     pub fn provider(&self, id: &str) -> Option<&AiProvider> {
         self.providers.iter().find(|p| p.id == id)
     }
+
+    /// The provider the agent uses: the active one, or (0.31.1) the first one set up when none
+    /// is active or the active one is gone (settings from before 0.31.1 could be left that way).
+    pub fn agent_provider(&self) -> Option<&AiProvider> {
+        self.provider(&self.active_provider).or_else(|| self.providers.first())
+    }
+
+    /// 0.31.1: keeps the agent's provider valid on every settings change. A missing or unknown
+    /// active provider becomes the first one set up; with no provider left, the model goes too
+    /// (a model without a provider is never saved).
+    pub fn fix_active(&mut self) {
+        if self.provider(&self.active_provider).is_some() {
+            return;
+        }
+        match self.providers.first() {
+            Some(p) => self.active_provider = p.id.clone(),
+            None => {
+                self.active_provider.clear();
+                self.active_model.clear();
+            }
+        }
+    }
 }
 
 impl Ai {
@@ -1607,6 +1629,7 @@ impl Settings {
                     "ai.providers" => {
                         s.ai.providers.clear();
                         s.ai.active_provider.clear();
+                        s.ai.active_model.clear();
                     }
                     "ai.systemPromptExtra" => s.ai.system_prompt_extra.clear(),
                     "ai.maxSteps" => s.ai.max_steps = d.ai.max_steps,
@@ -2613,9 +2636,49 @@ mod tests {
         let mut j: serde_json::Value = serde_json::to_value(Settings::default()).unwrap();
         j["ai"]["providers"] = serde_json::json!([{"id":"x","kind":"openai","name":"n"}]);
         j["ai"]["maxSteps"] = serde_json::json!(5000);
+        j["ai"]["activeModel"] = serde_json::json!("some-model");
         j["homepage"] = serde_json::json!("https://keep.example/");
         let l = Settings::from_json_lenient(&j.to_string());
         assert!(l.ai.providers.is_empty() && l.ai.max_steps == 30 && l.homepage == "https://keep.example/");
+        assert!(l.ai.active_model.is_empty(), "no model without a provider");
+    }
+
+    /// 0.31.1: the agent's provider when none is active, and how a settings change repairs it.
+    #[test]
+    fn ai_agent_provider_and_fix_active() {
+        use crate::agent::ProviderKind;
+        let p = |id: &str, kind: ProviderKind| AiProvider {
+            id: id.into(),
+            kind,
+            name: "P".into(),
+            base_url: if kind == ProviderKind::Custom { "http://localhost:1234/v1".into() } else { String::new() },
+            vision: None,
+            max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        };
+        let mut ai = Ai::default();
+        assert!(ai.agent_provider().is_none());
+        ai.active_model = "stale".into();
+        ai.fix_active();
+        assert!(ai.active_provider.is_empty() && ai.active_model.is_empty(), "no provider: no model either");
+
+        // The 0.31.0 state: a model, no active provider, one custom provider (keyless).
+        ai.providers.push(p("0c0bf6e5", ProviderKind::Custom));
+        ai.active_model = "local-llama".into();
+        assert_eq!(ai.agent_provider().map(|p| p.id.as_str()), Some("0c0bf6e5"));
+        assert!(!ai.agent_provider().unwrap().kind.needs_key(), "a custom server needs no key");
+        ai.fix_active();
+        assert_eq!((ai.active_provider.as_str(), ai.active_model.as_str()), ("0c0bf6e5", "local-llama"));
+
+        // A stale id falls back to the first provider; a valid one is kept.
+        ai.providers.push(p("1a2b3c4d", ProviderKind::OpenRouter));
+        ai.active_provider = "99999999".into();
+        assert_eq!(ai.agent_provider().map(|p| p.id.as_str()), Some("0c0bf6e5"));
+        ai.fix_active();
+        assert_eq!(ai.active_provider, "0c0bf6e5");
+        ai.active_provider = "1a2b3c4d".into();
+        ai.fix_active();
+        assert_eq!(ai.active_provider, "1a2b3c4d");
+        assert_eq!(ai.agent_provider().map(|p| p.id.as_str()), Some("1a2b3c4d"));
     }
 
     #[test]

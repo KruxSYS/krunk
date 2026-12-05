@@ -3241,6 +3241,13 @@ pub enum Event {
         models: Vec<ModelChoice>,
         vision: bool,
         problem: Option<String>,
+        /// 0.31.1: the agent's provider's model list: "idle", "loading", "ready" or "error"
+        /// (then `models_error` says why), so a list that is loading or failed doesn't read as
+        /// "no models".
+        #[serde(default)]
+        models_state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        models_error: Option<String>,
     },
     AgentState {
         state: RunState,
@@ -3841,6 +3848,27 @@ mod tests {
         assert_eq!(Event::ScriptsChanged.to_json(), r#"{"event":"scriptsChanged"}"#);
         let j = Event::AgentButton { visible: true, open: false, has_conversation: false }.to_json();
         assert_eq!(j, r#"{"event":"agentButton","visible":true,"open":false,"hasConversation":false}"#);
+        // 0.31.1: the model list's state and error.
+        let j = Event::AgentConfig {
+            provider: "0c0bf6e5".into(),
+            provider_name: "Local".into(),
+            model: String::new(),
+            models: Vec::new(),
+            vision: false,
+            problem: None,
+            models_state: "error".into(),
+            models_error: Some("Could not reach http://localhost:1234/v1".into()),
+        }
+        .to_json();
+        assert!(
+            j.ends_with(r#""modelsState":"error","modelsError":"Could not reach http://localhost:1234/v1"}"#),
+            "{j}"
+        );
+        let old: Event = serde_json::from_str(
+            r#"{"event":"agentConfig","provider":"","providerName":"","model":"","models":[],"vision":false,"problem":null}"#,
+        )
+        .unwrap();
+        assert!(matches!(old, Event::AgentConfig { models_state, models_error: None, .. } if models_state.is_empty()));
         // 0.16.0: the scratchpad view.
         let mut scratch = crate::agent::scratch::Scratch::default();
         scratch.note_write("found", "a<b>", false).unwrap();

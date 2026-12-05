@@ -59,9 +59,7 @@ impl Browser {
                     s.ai.panel_width = cur.ai.panel_width;
                     // 0.14.0: the VPN's profile used last is set by connecting.
                     s.vpn.active_profile = cur.vpn.active_profile.clone();
-                    if s.ai.provider(&s.ai.active_provider).is_none() {
-                        s.ai.active_provider.clear();
-                    }
+                    // (0.31.1: an unknown active provider is repaired by `save_settings`.)
                 }
                 self.save_settings(tab, req_id, s)
             }
@@ -170,6 +168,8 @@ impl Browser {
     /// never stored; the field errors go back to the page.
     fn save_settings(&self, tab: Option<TabId>, req_id: Option<u32>, mut new: Settings) {
         new.sync_protection();
+        // 0.31.1: never a model without a valid provider for the agent.
+        new.ai.fix_active();
         if let Err(errors) = new.validate() {
             self.reply(tab, Event::invalid(req_id, &errors));
             return;
@@ -203,6 +203,7 @@ impl Browser {
         mut new: Settings,
     ) -> Result<(), Vec<String>> {
         new.sync_protection();
+        new.ai.fix_active();
         if let Err(errors) = new.validate() {
             return Err(errors.into_iter().map(|e| format!("{}: {}", e.field, e.message)).collect());
         }
@@ -225,6 +226,7 @@ impl Browser {
     pub(super) fn try_change_settings(&self, f: impl FnOnce(&mut Settings)) -> Result<(), String> {
         let mut new = self.settings.borrow().clone();
         f(&mut new);
+        new.ai.fix_active();
         if let Err(errors) = new.validate() {
             return Err(errors.into_iter().map(|e| e.message).collect::<Vec<_>>().join("; "));
         }

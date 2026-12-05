@@ -299,6 +299,21 @@ part of the user's message. A PDF becomes a document part (Anthropic `document`,
 pictures and PDFs stay in the conversation, counted apart from the two screenshots. Nothing is
 stored: attachments live only in memory, with the conversation.
 
+**The agent's provider and the quick switch (0.31.1).** The agent uses `ai.activeProvider`. If
+that is empty or names a removed provider, it uses the first provider set up
+(`Ai::agent_provider`). Every settings change repairs the field (`Ai::fix_active`), so a model is
+never saved without a valid provider: removing the agent's provider hands the agent to the first
+one left, without the old model, and a model picked in Settings → AI is saved together with the
+provider that listed it. The panel's `agentConfig` comes from `core::agent::quick::build`: the
+agent's provider with its chosen model first, then its listed models, then the other providers'
+models in their own groups (at most 50 per provider). The host asks every provider that can be
+asked (keyless Custom servers, or a stored key) for its list once per settings change, cached
+for 10 minutes. `modelsState` (`idle`, `loading`, `ready`, `error`) and `modelsError` tell the
+panel whether the agent's provider's list is still loading or failed. A failed fetch names the
+address and the engine's reason ("Could not reach http://localhost:1234/v1 (connection refused:
+is the server running?)"), and the panel offers Retry, which posts `agentModels` again. The log
+keeps only the error kind, never the address.
+
 **Output limit (0.15.0).** Each provider has **Max output tokens** in Settings → AI (default
 32,000; 0 = auto: OpenAI-style providers then send no limit, Anthropic gets the model's maximum
 or 32,000). A model's known maximum (from its model list, else a small built-in table) caps it.
@@ -465,7 +480,7 @@ macro runner; `Menu::Page` for tabs; `Menu::Panel` for the panel), and `TabMenu`
 - **`krunk://scripts`:** `scriptsList`, `scriptGet`, `scriptSave`, `scriptToggle`, `scriptDelete`,
   `scriptExport`, `scriptRunNow`, `scriptCheck`, `macroSave`, `macroDelete`, `macroToggle`,
   `macroRun`, `macroStop`, `hotkeyCheck`, `hotkeyRecord`.
-- **Events to the panel:** `agentConfig`, `agentState`, `agentDelta`, `agentMessage`, `agentStep`,
+- **Events to the panel:** `agentConfig` (0.31.1: with `modelsState` and `modelsError`), `agentState`, `agentDelta`, `agentMessage`, `agentStep`,
   `agentAsk`, `agentConsentAsk` (0.16.0: with the `site` for a password), `agentContinueAsk`,
   `agentScript`, `agentError`, `agentClear`, `agentScratch` and `agentPassword` (0.16.0).
 - **Events to the shell:** `agentButton`, `macroRunning`, `toast`.

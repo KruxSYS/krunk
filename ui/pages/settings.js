@@ -498,7 +498,9 @@
     const sel = $('ai.activeProvider');
     if (sel !== document.activeElement) {
       sel.textContent = '';
-      sel.appendChild(el('option', { value: '', text: aiProviders().length ? '(choose one)' : '(add a provider first)' }));
+      // 0.31.1: with providers there is always one for the agent (the host makes the first one
+      // active when none is), so there is no empty choice to save.
+      if (!aiProviders().length) sel.appendChild(el('option', { value: '', text: '(add a provider first)' }));
       aiProviders().forEach((p) => sel.appendChild(el('option', { value: p.id, text: p.name })));
     }
     if (aiModels && aiModels.provider !== settings.ai.activeProvider) aiModels = null;
@@ -620,10 +622,10 @@
         settings.ai.providers = (r && r.providers) || [];
         delete aiKeys[p.id]; delete aiTests[p.id];
         if (aiKeyOpen === p.id) aiKeyOpen = '';
+        // 0.31.1: removing the agent's provider hands the agent to the first one left (the host
+        // does it): show the host's settings rather than saving an empty provider.
         if (settings.ai.activeProvider === p.id) {
-          const s = collect();
-          s.ai.activeProvider = '';
-          return save(s);
+          return LB.request('getSettings').then(function (g) { settings = g.settings; aiModels = null; render(); });
         }
         render();
       }, function (e) { Page.toast(aiError(e)); });
@@ -684,11 +686,14 @@
     const q = $('ai-model-filter').value.trim().toLowerCase();
     const all = aiModels.models;
     const hits = all.filter((m) => !q || (m.id + ' ' + (m.name || '')).toLowerCase().includes(q));
-    const cur = settings.ai.activeModel;
+    const provider = aiModels.provider;
+    const cur = settings.ai.activeProvider === provider ? settings.ai.activeModel : '';
     hits.slice(0, AI_MODELS_SHOWN).forEach(function (m) {
       const on = m.id === cur;
       box.appendChild(el('button', { type: 'button', class: 'ai-model' + (on ? ' on' : ''), 'data-id': m.id, 'aria-pressed': on ? 'true' : 'false', onclick: function () {
+        // 0.31.1: a model is picked with the provider it was listed by: both are saved together.
         const s = collect();
+        s.ai.activeProvider = provider;
         s.ai.activeModel = m.id;
         save(s);
       } }, [
@@ -746,6 +751,10 @@
         if (best) input.value = best.value;
       } else input.value = v == null ? '' : v;
     });
+    // 0.31.1: settings from before 0.31.1 may have no provider for the agent; it uses the first
+    // one (the host does the same), so the list shows it rather than nothing.
+    const aiSel = $('ai.activeProvider');
+    if (aiSel.selectedIndex < 0 && aiSel.options.length) aiSel.selectedIndex = 0;
     document.querySelectorAll('input[name=startup]').forEach((r) => { r.checked = r.value === settings.startup; });
     document.querySelectorAll('input[name=theme]').forEach((r) => { r.checked = r.value === settings.theme; });
     stateHidden('custom-row', settings.searchEngine !== 'custom');

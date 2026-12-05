@@ -25,6 +25,8 @@ pub enum FetchError {
     Failed,
     /// [`cancel`] was called (0.12.0).
     Cancelled,
+    /// 0.31.1: the network stack's error (a `net::Error` code, e.g. -102 connection refused).
+    Net(i32),
 }
 
 type Done = Box<dyn FnOnce(Result<Fetched, FetchError>)>;
@@ -262,7 +264,11 @@ fn finish(id: u64, request: Option<&Urlrequest>) {
             }),
             None => Err(FetchError::Failed),
         },
-        _ => Err(FetchError::Failed),
+        (None, Some(r)) => match sys::cef_errorcode_t::from(r.request_error()) as i32 {
+            0 => Err(FetchError::Failed),
+            code => Err(FetchError::Net(code)),
+        },
+        (None, None) => Err(FetchError::Failed),
     };
     done(result);
 }

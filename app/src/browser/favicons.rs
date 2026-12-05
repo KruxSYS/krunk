@@ -199,7 +199,7 @@ fn fetch_error(e: &FetchError) -> &'static str {
     match e {
         FetchError::TooBig => "too big",
         FetchError::Timeout => "timeout",
-        FetchError::Failed => "failed",
+        FetchError::Failed | FetchError::Net(_) => "failed",
         FetchError::Cancelled => "cancelled",
     }
 }

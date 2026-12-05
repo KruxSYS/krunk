@@ -29,6 +29,7 @@ pub mod gate;
 pub mod ntp_image;
 pub mod pages;
 pub mod provider;
+pub mod quick;
 pub mod redact;
 pub mod scratch;
 pub mod session;

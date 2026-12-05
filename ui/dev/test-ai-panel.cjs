@@ -299,6 +299,35 @@ module.exports = (h) => {
     await page.keyboard.press('Escape');
     check(await page.isHidden('#models') && await count(page, 'agentStop') === stops1, 'Esc closes the list');
 
+    // 0.31.1: the list's state. A provider set up never reads "No models yet".
+    const cfg = (extra) => page.evaluate((x) => window.__ai.config(x), extra);
+    const listText = () => page.textContent('#models');
+    const local = { provider: 'p2', providerName: 'Local', model: '', problem: 'Choose a model: click the model name above, or in Settings → AI.' };
+    await cfg(Object.assign({}, local, { models: [], modelsState: 'loading' }));
+    await page.click('#model');
+    check((await listText()).includes('Loading models…') && !(await listText()).includes('No models yet'), 'loading: "Loading models…", not "No models yet"');
+    check((await page.textContent('#model-name')) === 'Local · choose a model', 'no model yet: the header names the provider');
+    const err = 'Could not reach http://localhost:1234/v1 (connection refused: is the server running?)';
+    await cfg(Object.assign({}, local, { models: [], modelsState: 'error', modelsError: err }));
+    await settle(page);
+    check(await page.locator('#models .mnote.merror').count() === 1 && (await page.textContent('#models .mnote-text')) === err && !(await listText()).includes('No models yet'), 'a failed list shows the host\'s error');
+    await shot(page, 'ai-panel-models-error.png');
+    const asks = await count(page, 'agentModels');
+    await page.click('#models .mretry');
+    check(await count(page, 'agentModels') === asks + 1 && (await listText()).includes('Loading models…') && await page.isVisible('#models'), 'Retry posts agentModels and shows Loading');
+    await cfg(Object.assign({}, local, { models: [{ provider: 'p2', providerName: 'Local', model: 'llama3.1:8b' }], modelsState: 'error', modelsError: err }));
+    await settle(page);
+    check(await page.locator('#models .mopt').count() === 1 && await page.locator('#models .mnote.merror').count() === 1, 'a list and an error: both shown');
+    await cfg(Object.assign({}, local, { models: [], modelsState: 'ready' }));
+    await settle(page);
+    check((await listText()).includes('The provider listed no models') && !(await listText()).includes('No models yet'), 'an empty list from a provider: its own note');
+    await cfg({ provider: '', providerName: '', model: '', models: [], modelsState: 'idle', problem: 'Choose a provider and a model in Settings → AI.' });
+    await settle(page);
+    check((await listText()).includes('No models yet. Set up a provider in Settings → AI.'), 'no provider at all: "No models yet"');
+    await page.keyboard.press('Escape');
+    await cfg();
+    await settle(page);
+
     // Narrow and wide panels.
     for (const w of [280, 900]) {
       await page.setViewportSize({ width: w, height: 700 });

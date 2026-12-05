@@ -17,7 +17,7 @@ function mockAi() {
     config: function (extra) {
       h().emit(Object.assign({
         event: 'agentConfig', provider: 'p1', providerName: 'OpenRouter', model: 'openai/gpt-4.1-mini',
-        models: window.__ai.models, vision: true, problem: null,
+        models: window.__ai.models, vision: true, problem: null, modelsState: 'ready',
       }, extra || {}));
     },
     stream: function (text, size) {

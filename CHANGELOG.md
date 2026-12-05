@@ -3,6 +3,14 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## Unreleased
+
+- **Fixed:** the AI agent's model list said "No models yet" with a local server (Custom,
+  OpenAI-compatible, for example LM Studio or Ollama) set up, if the provider used before had been
+  removed. The agent now uses the provider that is left and lists its models. Picking a model in
+  Settings → AI also makes its provider the agent's. While the list loads, the panel says so, and if
+  the server can't be reached it shows the address and the reason, with Retry.
+
 ## 0.31.0 — 2026-11-30
 
 - **The downloads button is back.** It is now on the toolbar from the start, not only after

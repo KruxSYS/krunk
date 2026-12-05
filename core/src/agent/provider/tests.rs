@@ -527,3 +527,29 @@ fn attached_pdfs() {
         json!({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "UERG"}, "title": "a.pdf"})
     );
 }
+
+/// 0.31.1: an unreachable server is named with the reason the engine gave.
+#[test]
+fn unreachable_message_names_the_address_and_why() {
+    let base = "http://localhost:1234/v1";
+    assert_eq!(
+        unreachable_message(base, Some(-102)),
+        "Could not reach http://localhost:1234/v1 (connection refused: is the server running?)"
+    );
+    assert_eq!(unreachable_message(base, None), "Could not reach http://localhost:1234/v1");
+    assert_eq!(unreachable_message(base, Some(0)), "Could not reach http://localhost:1234/v1");
+    assert!(unreachable_message(base, Some(-105)).ends_with("(the server's name was not found)"));
+    assert!(unreachable_message(base, Some(-202)).ends_with("(the server's certificate is not valid)"));
+    assert!(unreachable_message(base, Some(-999)).ends_with("(network error -999)"));
+}
+
+/// 0.31.1: the list shapes local servers answer with (LM Studio / Ollama's /v1, Ollama's own).
+#[test]
+fn local_server_model_lists() {
+    let openai = r#"{"object":"list","data":[{"id":"local-qwen","object":"model","owned_by":"organization_owner"},{"id":"local-llama","object":"model"}]}"#;
+    let ids: Vec<String> = parse_models(ProviderKind::Custom, openai).unwrap().into_iter().map(|m| m.id).collect();
+    assert_eq!(ids, ["local-llama", "local-qwen"]);
+    let ollama = r#"{"models":[{"name":"local-llama","model":"local-llama"}]}"#;
+    assert_eq!(parse_models(ProviderKind::Custom, ollama).unwrap()[0].id, "local-llama");
+    assert!(!ProviderKind::Custom.needs_key(), "a local server runs without a key");
+}

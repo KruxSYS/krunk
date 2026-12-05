@@ -73,7 +73,9 @@
 
   function renderConfig() {
     const c = st.config || {};
-    const name = c.model ? (c.providerName ? c.providerName + ' · ' : '') + c.model : 'No model';
+    // 0.31.1: a provider without a chosen model is named, with the hint to pick one.
+    const name = c.model ? (c.providerName ? c.providerName + ' · ' : '') + c.model
+      : c.providerName ? c.providerName + ' · choose a model' : 'No model';
     $('model-name').textContent = name;
     $('model').title = 'Model: ' + name + ' (click to switch)';
     $('model').classList.toggle('problem', !!c.problem);
@@ -82,13 +84,41 @@
     if (!$('models').hidden) renderModels();
   }
 
+  // 0.31.1: the state of the agent's provider's model list (`modelsState`, `modelsError`): a
+  // list that is loading or could not be fetched says so, with a Retry; "No models yet" only
+  // when no provider is set up. The error is the host's text (the provider's message or the
+  // address it could not reach): text only.
+  function retryModels() {
+    LB.post('agentModels');
+    st.config = Object.assign({}, st.config, { modelsState: 'loading', modelsError: null });
+    renderModels();
+    $('models').focus();
+  }
+  function modelsNote(c, hasList) {
+    if (c.modelsState === 'loading') return hasList ? null : el('div', 'mempty mloading', 'Loading models…');
+    if (c.modelsState !== 'error' && (hasList || c.modelsState === 'ready')) return null;
+    const note = el('div', 'mnote' + (c.modelsState === 'error' ? ' merror' : ''));
+    note.setAttribute('role', 'status');
+    note.appendChild(el('div', 'mnote-text', c.modelsState === 'error'
+      ? (c.modelsError || 'The model list could not be loaded.')
+      : 'The model list is not loaded.'));
+    note.appendChild(button('mretry', 'Retry', retryModels));
+    return note;
+  }
+
   function renderModels() {
     const box = $('models');
     const c = st.config || {};
     const models = Array.isArray(c.models) ? c.models : [];
     box.textContent = '';
-    if (!models.length) {
+    if (!c.provider) {
       box.appendChild(el('div', 'mempty', 'No models yet. Set up a provider in Settings → AI.'));
+      return;
+    }
+    const note = modelsNote(c, models.length > 0);
+    if (note) box.appendChild(note);
+    if (!models.length) {
+      if (!note) box.appendChild(el('div', 'mempty', 'The provider listed no models. Type a model id in Settings → AI.'));
       return;
     }
     const providers = new Set(models.map(function (m) { return m.provider; }));

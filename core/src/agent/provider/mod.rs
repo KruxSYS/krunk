@@ -115,6 +115,30 @@ pub fn parse_models(kind: ProviderKind, body: &str) -> Result<Vec<ModelInfo>, St
     models::parse(kind, body)
 }
 
+/// 0.31.1: the panel's message for a request that never got an answer: the address it went to
+/// (the user's own server, or the provider's fixed one; no key is in it) and, when the engine
+/// said, why. `net` is the engine's `net::Error` code (0 or `None`: not known).
+pub fn unreachable_message(base: &str, net: Option<i32>) -> String {
+    let why = match net.unwrap_or(0) {
+        0 => None,
+        -102 => Some("connection refused: is the server running?".to_string()),
+        -105 | -137 => Some("the server's name was not found".into()),
+        -106 => Some("no network connection".into()),
+        -109 => Some("the address is unreachable".into()),
+        -7 | -118 => Some("the connection timed out".into()),
+        -100 | -101 | -324 => Some("the server closed the connection".into()),
+        -104 => Some("the connection failed".into()),
+        -130 => Some("the proxy refused the connection".into()),
+        -20 => Some("blocked".into()),
+        -299..=-200 => Some("the server's certificate is not valid".into()),
+        code => Some(format!("network error {code}")),
+    };
+    match why {
+        Some(w) => format!("Could not reach {base} ({w})"),
+        None => format!("Could not reach {base}"),
+    }
+}
+
 /// A short message for the panel from an error response (status plus the provider's own
 /// message, at most 300 characters). Never logged.
 pub fn error_message(status: u16, body: &str) -> String {

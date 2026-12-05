@@ -54,6 +54,8 @@ struct Stream {
     on_event: Option<OnEvent>,
     done: Option<StreamDone>,
     started: Instant,
+    /// The address, for an error message (0.31.1).
+    base: String,
 }
 
 /// Hands `events` to the stream's listener (no borrow is held while it runs: it may cancel).
@@ -71,12 +73,14 @@ fn deliver(st: &Rc<RefCell<Stream>>, events: Vec<StreamEvent>) {
     }
 }
 
-/// A message for the panel or the settings page for a request that did not complete.
-fn fetch_error(e: &FetchError, idle_ms: i64) -> String {
+/// A message for the panel or the settings page for a request that did not complete. 0.31.1:
+/// an unreachable server is named by its address (`base`) with the engine's reason.
+fn fetch_error(e: &FetchError, idle_ms: i64, base: &str) -> String {
     match e {
         FetchError::Cancelled => "Stopped".into(),
-        FetchError::Timeout => format!("The provider did not answer for {} seconds", idle_ms / 1000),
-        FetchError::Failed => "Could not reach the provider".into(),
+        FetchError::Timeout => format!("{base} did not answer for {} seconds", idle_ms / 1000),
+        FetchError::Failed => prov::unreachable_message(base, None),
+        FetchError::Net(code) => prov::unreachable_message(base, Some(*code)),
         FetchError::TooBig => "The provider's answer was too big".into(),
     }
 }
@@ -149,6 +153,7 @@ impl Browser {
             on_event: Some(Box::new(on_event)),
             done: Some(Box::new(done)),
             started: Instant::now(),
+            base: base.clone(),
         }));
         let chunks = st.clone();
         let on_chunk = move |status: i32, bytes: &[u8]| {
@@ -182,7 +187,7 @@ impl Browser {
                     }
                     Err(e) => {
                         info!("ai provider: chat ended: {e:?}, {ms} ms");
-                        (Vec::new(), Err(fetch_error(&e, STREAM_IDLE_MS)))
+                        (Vec::new(), Err(fetch_error(&e, STREAM_IDLE_MS, &s.base)))
                     }
                 }
             };
@@ -233,6 +238,7 @@ impl Browser {
             }
         }
         let http = prov::models_request(kind, &base);
+        let base_shown = base.clone();
         let body = Rc::new(RefCell::new(Vec::new()));
         let done: Rc<RefCell<Option<ModelsDone>>> = Rc::new(RefCell::new(Some(Box::new(done))));
         let sink = body.clone();
@@ -265,7 +271,7 @@ impl Browser {
                 }
                 Err(e) => {
                     info!("ai provider: models ended: {e:?}, {ms} ms");
-                    Err(fetch_error(&e, MODELS_IDLE_MS))
+                    Err(fetch_error(&e, MODELS_IDLE_MS, &base_shown))
                 }
             };
             let d = finish.borrow_mut().take();
@@ -281,8 +287,10 @@ impl Browser {
         }
     }
 
-    /// Drops provider `id`'s cached model list (its key, address or the provider changed).
+    /// Drops provider `id`'s cached model list (its key, address or the provider changed), and
+    /// (0.31.1) the agent's copy for the quick switch.
     pub(in crate::browser) fn provider_models_forget(&self, id: &str) {
         MODELS.with(|m| m.borrow_mut().remove(id));
+        self.agent.models.borrow_mut().remove(id);
     }
 }
