@@ -9,8 +9,16 @@ if (-not (Get-NetTCPConnection -LocalPort 18113 -State Listen -ErrorAction Silen
   Start-Process -FilePath $Py -ArgumentList '-m', 'http.server', '18113', '--bind', '127.0.0.1', '--directory', $V -WindowStyle Hidden
   Start-Sleep 2
 }
+# 0.31.1: wait until every Krunk process is gone (one left holding the profile makes the next
+# start fail with "The browser engine failed to start (code 21)").
+function StopAll {
+  for ($i = 0; $i -lt 20 -and (Get-Process Krunk -ErrorAction SilentlyContinue); $i++) {
+    Get-Process Krunk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1
+  }
+  Start-Sleep 1
+}
 Get-Process Krunk -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-Start-Sleep 3; Get-Process Krunk -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+Start-Sleep 3; StopAll
 $P = "$K\p0311-$Prof"
 function StartKrunk {
   $env:LOCALAPPDATA = $P
@@ -24,9 +32,10 @@ function StartKrunk {
 if (-not $KeepProfile) {
   Remove-Item -Recurse -Force $P -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force $P | Out-Null
   StartKrunk
+  for ($i = 0; $i -lt 60 -and -not (Test-Path "$P\Krunk\browser.db"); $i++) { Start-Sleep 1 }
   Start-Sleep 6
   Get-Process Krunk -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-  Start-Sleep 4; Get-Process Krunk -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+  Start-Sleep 4; StopAll
 }
 if ($Set) {
   $out = & $Py "$V\setprof.py" "$P\Krunk\browser.db" @($Set.Split(' ')) 2>&1

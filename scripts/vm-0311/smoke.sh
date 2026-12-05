@@ -20,6 +20,13 @@ S() { D ev settings "$1"; }
 P() { D ev panel "$1"; }
 shot() { R shot.ps1 -Name "$1" >/dev/null 2>&1; }
 log() { echo "== $*"; }
+# Opens krunk://settings through the shell's own navigate (the typed address can get lost while a
+# fresh test build starts), then waits for its target.
+goSettings() {
+  D ev shell "(LB.post('navigate', { input: 'krunk://settings' }), 'go settings')"
+  for _ in $(seq 20); do D targets | grep -q 'krunk.invalid/settings' && return 0; sleep 1; done
+  echo "!! no settings page"
+}
 addCustom() {
   S "(() => { const k = document.getElementById('ai-kind'); k.value = 'custom'; k.dispatchEvent(new Event('change')); document.getElementById('ai-base-url').value = 'http://localhost:1234/v1'; document.getElementById('ai-add-save').click(); return 'added'; })()"
   sleep 2
@@ -44,6 +51,7 @@ run)
   R mock.ps1 -Port 1234 >/dev/null 2>&1
   R start.ps1 -App "$APP" -Prof s1 -Dev -Set '"ai.enabled=true"' -Url krunk://settings >/dev/null 2>&1
   "$here/tunnel.sh" || exit 1
+  goSettings; sleep 2
   addCustom
   S "(() => { document.getElementById('ai-load-models').click(); return 'loading'; })()"; sleep 3
   S "document.getElementById('ai-models-status').textContent + ' | ' + [...document.querySelectorAll('#ai-models .ai-model')].map(b => b.dataset.id).join(',')"
@@ -77,6 +85,7 @@ run)
   R start.ps1 -App "$APP" -Prof s1 -Dev -KeepProfile -Set '"ai.activeProvider= ai.activeModel=local-qwen2.5-7b"' -Url krunk://settings >/dev/null 2>&1
   ssh windows "& 'C:\\Program Files\\Python312\\python.exe' C:/pipeline/krunk/v0311/setprof.py C:/pipeline/krunk/p0311-s1/Krunk/browser.db show ai" 2>/dev/null | tr -d '\r' | sed 's/^/stored before start (after the run): /' | cut -c1-400
   "$here/tunnel.sh" || exit 1
+  goSettings; sleep 2
   D ev shell "(document.getElementById('agent').click(), 'open')"; sleep 5
   D cfg
   D models

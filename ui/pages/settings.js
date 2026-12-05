@@ -503,7 +503,7 @@
       if (!aiProviders().length) sel.appendChild(el('option', { value: '', text: '(add a provider first)' }));
       aiProviders().forEach((p) => sel.appendChild(el('option', { value: p.id, text: p.name })));
     }
-    if (aiModels && aiModels.provider !== settings.ai.activeProvider) aiModels = null;
+    if (aiModels && aiModels.provider !== settings.ai.activeProvider && aiProviders().some((p) => p.id === settings.ai.activeProvider)) aiModels = null;
     aiCount();
     renderAiProviders();
     renderAiModels();
@@ -687,7 +687,10 @@
     const all = aiModels.models;
     const hits = all.filter((m) => !q || (m.id + ' ' + (m.name || '')).toLowerCase().includes(q));
     const provider = aiModels.provider;
-    const cur = settings.ai.activeProvider === provider ? settings.ai.activeModel : '';
+    // The agent's provider: the saved one, else (as the host does) the first one set up.
+    const list = aiProviders();
+    const agentProvider = list.some((p) => p.id === settings.ai.activeProvider) ? settings.ai.activeProvider : (list[0] && list[0].id);
+    const cur = agentProvider === provider ? settings.ai.activeModel : '';
     hits.slice(0, AI_MODELS_SHOWN).forEach(function (m) {
       const on = m.id === cur;
       box.appendChild(el('button', { type: 'button', class: 'ai-model' + (on ? ' on' : ''), 'data-id': m.id, 'aria-pressed': on ? 'true' : 'false', onclick: function () {
