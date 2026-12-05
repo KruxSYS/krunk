@@ -3,7 +3,7 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
-## Unreleased
+## 0.31.1 — 2026-12-05
 
 - **Fixed:** the AI agent's model list said "No models yet" with a local server (Custom,
   OpenAI-compatible, for example LM Studio or Ollama) set up, if the provider used before had been
