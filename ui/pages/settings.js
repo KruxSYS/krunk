@@ -1085,18 +1085,21 @@
     show();
   });
 
-  // Colour pickers (0.7.0; 0.32.0: a swatch that opens the colour dialog, the hex field, Auto).
-  // The accent keeps its row of swatches; the new tab page colour (below) too.
+  // Colour pickers (0.7.0; 0.32.0: a chip whose swatch opens a popover with swatches for the
+  // theme, Custom… and Auto). The accent keeps its row of quick swatches next to it.
   const PRESETS = {
     accent: ['', '#2563eb', '#7c3aed', '#db2777', '#dc2626', '#ea580c', '#16a34a', '#0d9488'],
-    surface: ['', '#ffffff', '#f3f4f6', '#e0e7ff', '#1f2023', '#111827', '#0f172a', '#1e1b4b'],
+    surface: { light: ['#ffffff', '#f3f4f6', '#e5e7eb', '#e0e7ff', '#fce7f3', '#dcfce7', '#fef3c7', '#cffafe'],
+      dark: ['#1f2023', '#111827', '#0f172a', '#1e1b4b', '#3b0764', '#14532d', '#422006', '#000000'] },
+    gradient: ['#f97316', '#ec4899', '#8b5cf6', '#6366f1', '#0ea5e9', '#14b8a6', '#22c55e', '#eab308'],
+    text: { light: ['#111827', '#374151', '#6b7280', '#1e3a8a', '#6d28d9', '#9d174d', '#ffffff', '#000000'],
+      dark: ['#ffffff', '#e5e7eb', '#9ca3af', '#bfdbfe', '#ddd6fe', '#fbcfe8', '#111827', '#000000'] },
   };
   const pickers = Array.from(document.querySelectorAll('input[data-picker]')).map(function (input) {
     const kind = input.dataset.picker;
-    const compact = input.closest('#appearance-panel, [data-tab="appearance"]') && kind !== 'accent' && input.id !== 'ntp.backgroundColor';
     const row = input.closest('.row');
     const label = input.getAttribute('aria-label') || (row && row.querySelector('label, .label') ? row.querySelector('label, .label').textContent : 'Colour');
-    return ColorPicker.attach(input, { presets: compact ? [] : (PRESETS[kind] || []), compact: !!compact, label: label,
+    return ColorPicker.attach(input, { presets: PRESETS[kind] || PRESETS.surface, inline: kind === 'accent', label: label,
       resetLabel: kind === 'accent' ? 'Auto' : undefined });
   });
 
@@ -1257,23 +1260,29 @@
       resetKeys(GROUPS[g], g !== 'buttons' && g !== 'layout' ? true : false);
     });
   });
+  // Reset all: the first press arms it ("Click again to reset all", ~4 s or until the focus
+  // leaves), the second resets; a live note says when it is done.
   let resetArmed = 0;
-  $('reset-appearance').addEventListener('click', function () {
-    const btn = this;
-    if (!resetArmed) {
-      btn.textContent = 'Click again to reset';
-      btn.classList.add('danger');
-      resetArmed = setTimeout(function () { resetArmed = 0; btn.textContent = 'Reset all appearance'; btn.classList.remove('danger'); }, 4000);
-      return;
-    }
+  const resetBtn = $('reset-appearance');
+  function disarm() {
     clearTimeout(resetArmed);
     resetArmed = 0;
-    btn.textContent = 'Reset all appearance';
-    btn.classList.remove('danger');
+    resetBtn.textContent = 'Reset all appearance';
+    resetBtn.classList.remove('danger');
+  }
+  resetBtn.addEventListener('blur', disarm);
+  resetBtn.addEventListener('click', function () {
+    if (!resetArmed) {
+      resetBtn.textContent = 'Click again to reset all';
+      resetBtn.classList.add('danger');
+      $('reset-appearance-note').textContent = '';
+      resetArmed = setTimeout(disarm, 4000);
+      return;
+    }
+    disarm();
     const next = collect();
     Object.keys(APPEARANCE_DEFAULTS).forEach(function (k) { next.appearance[k] = APPEARANCE_DEFAULTS[k]; });
-    save(next);
-    Page.toast('Appearance reset');
+    save(next).then(function () { $('reset-appearance-note').textContent = 'Appearance reset to Krunk\'s defaults.'; });
   });
   // Rows that make sense only for some choices; the gradient editor sits in the first group
   // that uses it.

@@ -124,7 +124,8 @@ module.exports = (h) => {
         for (const focused of [true, false]) {
           const win = focused ? '' : ' (window in the background)';
           await focus(page, focused);
-          await settle(page);
+          // 0.32.0: past the 120 ms fade of the surface of the tab active a moment ago.
+          await settle(page, 200);
           // Inactive: both private tabs (two places on a gradient strip).
           seen['inactive' + win] = state('inactive' + win, await measure(o, tabSel(2)), want.fg, model.inactive);
           state('inactive, second tab' + win, await measure(o, tabSel(4)), want.fg, model.inactive);
@@ -277,16 +278,21 @@ module.exports = (h) => {
           await settle(page);
           check(JSON.stringify(await normal()) === JSON.stringify(withPrivate), tag + 'normal tabs are the same with and without the private colours');
           const n = withPrivate;
-          // What 0.15.3 drew (shell.css before 0.16.0).
+          // 0.32.0 (ui/shared/chrome.css; was 0.15.3's shell.css): plain strip: the strip's text
+          // at 76 % (56 % in a background window), the active tab's surface is its ::after, a
+          // tint of the text under the mouse; gradient strips: the gradient's text at full
+          // strength in both window states; ombre: the host's veil and text.
+          const alpha = (c) => { const m = /\/ ([\d.]+)\)$/.exec(c) || /rgba\([^)]*, ([\d.]+)\)$/.exec(c); return m ? Number(m[1]) : 1; };
           if (c === classic) {
-            check(n.ina.title === (dark ? 'rgb(156, 163, 175)' : 'rgb(107, 114, 128)') && n.ina.bg === 'rgba(0, 0, 0, 0)' && n.act.title === (dark ? 'rgb(229, 231, 235)' : 'rgb(31, 41, 55)') &&
-              n.act.bg === (dark ? 'rgb(43, 45, 49)' : 'rgb(255, 255, 255)') && n.hov.bg === (dark ? 'rgb(58, 60, 66)' : 'rgb(229, 231, 235)'), tag + 'normal tabs: muted titles, the raised active tab, the theme\'s hover colour');
+            check(Math.abs(alpha(n.ina.title) - (focused ? 0.76 : 0.56)) < 0.01 && n.ina.bg === 'rgba(0, 0, 0, 0)' && n.act.title === (dark ? 'rgb(229, 231, 235)' : 'rgb(31, 41, 55)') &&
+              Math.abs(alpha(n.hov.bg) - 0.09) < 0.01, tag + 'normal tabs: quieter titles, the active tab in the text colour, a tint under the mouse (' + n.ina.title + ', ' + n.hov.bg + ')');
           } else if (c === ocean || c.name === 'Midnight') {
-            check(n.ina.title === cssOf(c.colors.gradient.fg) && n.ina.opacity === (focused ? '1' : '0.75') && /^color\(srgb [\d. ]+ \/ 0\.15\)$/.test(n.hov.bg),
-              tag + 'normal tabs: the gradient\'s text colour, dimmed in a background window, a tint under the mouse (' + n.hov.bg + ')');
+            check(n.ina.title === cssOf(c.colors.gradient.fg) && n.ina.opacity === '1' && Math.abs(alpha(n.hov.bg) - 0.09) < 0.01,
+              tag + 'normal tabs: the gradient\'s text colour at full strength, a tint under the mouse (' + n.hov.bg + ')');
           } else if (c === sunset) {
-            check(n.ina.title === cssOf(c.colors.gradient.ombreFg) && /rgba\(0, 0, 0, 0\.22\)/.test(n.ina.img) && /rgba\(0, 0, 0, 0\.11\)/.test(n.hov.img) && n.act.title === cssOf(c.colors.gradient.fg),
-              tag + 'normal tabs: veiled ombre slices with their text colour');
+            const v = (c.colors.gradient.ombreVeil || 22) / 100;
+            check(n.ina.title === cssOf(c.colors.gradient.ombreFg) && n.ina.img.includes('rgba(0, 0, 0, ' + v + ')') && n.hov.img.includes('rgba(0, 0, 0, ' + v / 2 + ')') && n.act.title === cssOf(c.colors.gradient.fg),
+              tag + 'normal tabs: veiled ombre slices (the host\'s veil, ' + v + ') with their text colour');
             const p = await look(tabSel(2));
             check(p.img === 'none' && p.bg === 'rgba(0, 0, 0, 0)', tag + 'a private tab lies flat on the strip (no ombre slice)');
           }

@@ -650,7 +650,7 @@
       </fieldset>
       <fieldset class="look-group" id="group-strip" data-group="strip">
         <legend><span>Tab strip</span><button type="button" class="link reset-group" data-group="strip">Reset</button></legend>
-        <div class="row setting" data-keywords="tab strip style fill solid gradient ombre glass translucent blur">
+        <div class="row setting" data-keywords="tab strip style fill solid gradient ombre glass translucent blur strip colour color">
           <div class="text"><span class="label">Fill</span><p class="desc">Ombre spreads the gradient across the tabs.</p></div>
           <div class="control"><div class="seg" role="radiogroup" id="appearance.tabStyle" data-key="appearance.tabStyle" aria-label="Tab strip fill"><button type="button" role="radio" data-value="solid">Solid</button><button type="button" role="radio" data-value="gradient">Gradient</button><button type="button" role="radio" data-value="ombre">Ombre</button><button type="button" role="radio" data-value="glass">Glass</button></div></div>
         </div>
@@ -668,7 +668,7 @@
       </fieldset>
       <fieldset class="look-group" id="group-toolbar" data-group="toolbar">
         <legend><span>Toolbar &amp; address bar</span><button type="button" class="link reset-group" data-group="toolbar">Reset</button></legend>
-        <div class="row setting" data-keywords="toolbar style fill solid gradient glass translucent address bar">
+        <div class="row setting" data-keywords="toolbar style fill solid gradient glass translucent address bar toolbar colour color bookmarks bar">
           <div class="text"><span class="label">Fill</span><p class="desc">The bookmarks bar takes the same fill.</p>
             <p class="field-error" data-error-for="appearance.toolbarStyle"></p></div>
           <div class="control"><div class="seg" role="radiogroup" id="appearance.toolbarStyle" data-key="appearance.toolbarStyle" aria-label="Toolbar fill"><button type="button" role="radio" data-value="solid">Solid</button><button type="button" role="radio" data-value="gradient">Gradient</button><button type="button" role="radio" data-value="glass">Glass</button></div></div>
@@ -701,7 +701,7 @@
       </div>
       <fieldset class="look-group" id="group-active" data-group="active">
         <legend><span>Active tab</span><button type="button" class="link reset-group" data-group="active">Reset</button></legend>
-        <div class="row setting" data-keywords="active tab highlight fill filled underline outline none">
+        <div class="row setting" data-keywords="active tab highlight fill filled underline outline none outline colour thickness">
           <div class="text"><span class="label">Highlight</span><p class="desc">None leaves only the title (and the glow) to mark it.</p></div>
           <div class="control"><div class="seg" role="radiogroup" id="appearance.activeHighlight" data-key="appearance.activeHighlight" aria-label="Active tab highlight"><button type="button" role="radio" data-value="fill">Filled</button><button type="button" role="radio" data-value="underline">Underline</button><button type="button" role="radio" data-value="outline">Outline</button><button type="button" role="radio" data-value="none">None</button></div></div>
         </div>
@@ -720,12 +720,12 @@
       </fieldset>
       <fieldset class="look-group" id="group-text" data-group="text">
         <legend><span>Tab text</span><button type="button" class="link reset-group" data-group="text">Reset</button></legend>
-        <div class="row setting" data-keywords="tab title text colour color inactive other tabs readable">
+        <div class="row setting" data-keywords="tab title colour color text inactive other tabs readable">
           <div class="text"><label for="appearance.tabTextColor">Other tabs</label><p class="desc">Auto: readable on the strip.</p>
             <p class="field-error" data-error-for="appearance.tabTextColor"></p></div>
           <div class="control" id="tab-text-colors"><input type="text" id="appearance.tabTextColor" data-key="appearance.tabTextColor" data-picker="text" placeholder="Auto" size="8" spellcheck="false" aria-label="Other tabs"></div>
         </div>
-        <div class="row setting" data-keywords="tab title text colour color active tab readable">
+        <div class="row setting" data-keywords="tab title colour color text active tab readable">
           <div class="text"><label for="appearance.activeTabTextColor">Active tab</label>
             <p class="field-error" data-error-for="appearance.activeTabTextColor"></p></div>
           <div class="control"><input type="text" id="appearance.activeTabTextColor" data-key="appearance.activeTabTextColor" data-picker="text" placeholder="Auto" size="8" spellcheck="false" aria-label="Active tab"></div>
@@ -744,7 +744,7 @@
           <p class="field-error" data-error-for="appearance.uiFontPx"></p></div>
         <div class="control"><select id="appearance.uiFontPx" data-key="appearance.uiFontPx" data-type="number"><option value="12">12 px</option><option value="13">13 px (default)</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option></select></div>
       </div>
-      <div class="row setting look-shape" data-keywords="tab shape rounded square pill tabs">
+      <div class="row setting look-shape" data-keywords="tab shape rounded square pill tabs roundness corner radius">
         <div class="text"><span class="label">Tab shape</span></div>
         <div class="control"><div class="seg" role="radiogroup" id="appearance.tabShape" data-key="appearance.tabShape" aria-label="Tab shape"><button type="button" role="radio" data-value="rounded">Rounded</button><button type="button" role="radio" data-value="square">Square</button><button type="button" role="radio" data-value="pill">Pill</button></div></div>
       </div>
@@ -787,7 +787,7 @@
         <div class="text"><label for="appearance.showVpnButton">VPN</label><p class="desc">Once a VPN is added in Privacy &amp; security → VPN.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showVpnButton" data-key="appearance.showVpnButton"></div>
       </div>
-      <div class="row setting" data-keywords="toolbar items show hide ai agent assistant button">
+      <div class="row setting" data-keywords="toolbar items show hide ai agent button assistant">
         <div class="text"><label for="appearance.showAgentButton">AI agent</label><p class="desc">While AI is on.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showAgentButton" data-key="appearance.showAgentButton"></div>
       </div>
@@ -799,6 +799,7 @@
     <div class="look-reset-all">
       <button type="button" class="btn" id="reset-appearance">Reset all appearance</button>
       <span class="muted" id="reset-appearance-hint">Colours, styles, layout and toolbar buttons back to Krunk's defaults. The theme stays.</span>
+      <span class="look-reset-note" id="reset-appearance-note" role="status" aria-live="polite"></span>
     </div>
     <div class="card group" id="ntp-card" data-keywords="new tab page background wallpaper image colour color picture">
       <h3>New tab page background</h3>

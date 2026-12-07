@@ -96,7 +96,8 @@ module.exports = (h) => {
       await shot(p, 'address-search-suggestions-' + theme + '.png');
       const sugg = p.locator('.suggest.addr.search-suggestion');
       check(await sugg.count() === 3 && await p.locator('.suggest.addr').count() === 6, theme + ': three suggestion rows under the local ones');
-      check(await sugg.nth(0).locator('.glyph').textContent() === '🔍' && await sugg.nth(0).locator('.url').textContent() === '', theme + ': search glyph, no address');
+      // 0.32.0: the glyphs are line icons (data-kind), not emoji.
+      check(await sugg.nth(0).locator('.glyph').getAttribute('data-kind') === 'searchSuggestion' && await sugg.nth(0).locator('.glyph use').getAttribute('href') === '#m-search' && await sugg.nth(0).locator('.url').textContent() === '', theme + ': search glyph, no address');
       check(await sugg.nth(0).locator('.title').textContent() === SUGG[0] && await sugg.nth(0).locator('.title b').textContent() === ' we yawn', theme + ': the typed words plain, the rest bold');
       check(await sugg.nth(2).locator('.title b').textContent() === "n't we", theme + ': a suggestion continuing the last word');
       check((await p.getAttribute('.suggest.addr.selected', 'data-index')) === '3', theme + ': the shell\'s selection is highlighted on a suggestion');

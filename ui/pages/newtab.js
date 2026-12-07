@@ -104,7 +104,7 @@
     }
     saveOptions({ background: r.value });
   }));
-  const colorPicker = ColorPicker.attach($('bg-color'), { presets: ['#ffffff', '#f3f4f6', '#1f2023', '#111827', '#1e1b4b', '#14532d'], label: 'Background colour', resetLabel: 'Reset' });
+  const colorPicker = ColorPicker.attach($('bg-color'), { presets: ['#ffffff', '#f3f4f6', '#1f2023', '#111827', '#1e1b4b', '#14532d'], label: 'Background colour', resetLabel: 'Reset', inline: true });
   $('bg-color').addEventListener('change', function () {
     const v = $('bg-color').value.trim();
     saveOptions(v ? { background: 'color', backgroundColor: v } : { background: 'none', backgroundColor: '' });

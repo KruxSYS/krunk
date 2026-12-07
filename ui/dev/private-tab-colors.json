@@ -64,13 +64,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -117,6 +117,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#ffffff",
+        "ombreVeil": 48,
         "stops": [
           "#f97316",
           "#ec4899",
@@ -148,13 +149,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -201,6 +202,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#0ea5e9",
           "#14b8a6"
@@ -309,14 +311,14 @@
       "dark": {
         "active": 4.61,
         "ghost": 5.06,
-        "hover": 5.89,
-        "inactive": 4.97
+        "hover": 6.25,
+        "inactive": 5.36
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
-        "hover": 5.81,
-        "inactive": 5.35
+        "hover": 5.42,
+        "inactive": 4.93
       }
     }
   },
@@ -385,13 +387,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -438,6 +440,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#22d3ee",
           "#a78bfa",
@@ -469,13 +472,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -522,6 +525,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#0f172a",
           "#1e3a8a",
@@ -608,6 +612,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#14532d",
           "#166534",
@@ -694,6 +699,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#7f1d1d",
           "#c2410c",
@@ -780,6 +786,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#f9a8d4",
           "#c4b5fd",
@@ -811,13 +818,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -864,6 +871,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#dbeafe",
           "#f0f9ff",
@@ -950,6 +958,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#0a0a14",
           "#170a2e",
@@ -1036,6 +1045,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#2e1065",
           "#a21caf",
@@ -1067,13 +1077,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 5.98
+        "inactive": 6.45
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 5.73,
-        "inactive": 6.45
+        "inactive": 5.79
       }
     }
   },
@@ -1120,6 +1130,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#020a04",
           "#06200e",
@@ -1206,6 +1217,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#111827",
           "#374151",
@@ -1292,6 +1304,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#fde047",
           "#fb923c"
@@ -1377,6 +1390,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#d1fae5",
           "#a7f3d0",
@@ -1463,6 +1477,7 @@
       "gradient": {
         "fg": "#111827",
         "ombreFg": "#111827",
+        "ombreVeil": 22,
         "stops": [
           "#fce7f3",
           "#fff1f2",
@@ -1549,6 +1564,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#3f2a1d",
           "#6b4423",
@@ -1635,6 +1651,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#3b0764",
           "#6b21a8",
@@ -1946,10 +1963,10 @@
       "private": {
         "dark": {
           "activeFg": "#a78bfa",
-          "fg": "#c4b5fd",
+          "fg": "#a78bfa",
           "ghostFg": "#a78bfa",
           "hoverBg": "rgba(0, 0, 0, 0.15)",
-          "hoverFg": "#c4b5fd"
+          "hoverFg": "#a78bfa"
         },
         "light": {
           "activeFg": "#6d28d9",
@@ -1969,14 +1986,14 @@
       "dark": {
         "active": 4.61,
         "ghost": 5.06,
-        "hover": 7.09,
-        "inactive": 6.21
+        "hover": 5.11,
+        "inactive": 4.55
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
-        "hover": 5.7,
-        "inactive": 5.21
+        "hover": 5.28,
+        "inactive": 4.76
       }
     }
   },
@@ -2045,13 +2062,13 @@
         "active": 4.61,
         "ghost": 5.06,
         "hover": 5.97,
-        "inactive": 4.79
+        "inactive": 5.09
       },
       "light": {
         "active": 5.98,
         "ghost": 7.1,
         "hover": 12.3,
-        "inactive": 5.82
+        "inactive": 5.44
       }
     }
   },
@@ -2098,6 +2115,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 22,
         "stops": [
           "#0f172a",
           "#1e3a8a",
@@ -2184,6 +2202,7 @@
       "gradient": {
         "fg": "#ffffff",
         "ombreFg": "#ffffff",
+        "ombreVeil": 32,
         "stops": [
           "#7c3aed",
           "#ed3ae7"

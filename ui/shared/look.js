@@ -39,8 +39,13 @@
     set('--grad', stops.length > 1 ? 'linear-gradient(' + angle + 'deg, ' + stops.join(', ') + ')' : '');
     set('--grad-fg', g.fg);
     set('--ombre-fg', g.ombreFg);
+    // 0.32.0: the veil under that text (darker where light text needs it; half while hovered).
+    const veil = Number.isFinite(g.ombreVeil) ? g.ombreVeil / 100 : 0;
+    set('--ombre-veil', veil ? 'rgba(0, 0, 0, ' + veil + ')' : '');
+    set('--ombre-veil-hover', veil ? 'rgba(0, 0, 0, ' + veil / 2 + ')' : '');
     const shape = a.tabShape || (a.roundedTabs === false ? 'square' : 'rounded');
     SHAPES.forEach(function (s) { root.classList.toggle('shape-' + s, shape === s); });
+    root.classList.toggle('square-tabs', shape === 'square');
     set('--tab-radius', shape === 'rounded' && Number.isFinite(a.tabRadius) ? a.tabRadius + 'px' : '');
     const hl = a.activeHighlight || 'fill';
     HIGHLIGHTS.forEach(function (s) { root.classList.toggle('hl-' + s, hl === s); });

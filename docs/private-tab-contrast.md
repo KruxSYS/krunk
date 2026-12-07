@@ -36,7 +36,7 @@ dragged tab are the theme's own, the same on every style).
 | Classic | 1.55 | 5.73 | 1.55 | 4.61 |
 | Sunset | 1.55 | 5.73 | 1.55 | 4.61 |
 | Ocean | 1.00 | 5.49 | 1.00 | 4.61 |
-| Glass | 1.29 | 4.97 | 1.29 | 4.61 |
+| Glass | 1.37 | 4.93 | 1.37 | 4.61 |
 | Mono | 1.55 | 5.73 | 1.55 | 4.61 |
 | Aurora | 1.55 | 5.73 | 1.55 | 4.61 |
 | Midnight | 1.41 | 5.61 | 1.41 | 4.61 |
@@ -65,8 +65,8 @@ lightness, so the title gets the best there is.
 | Purple tab strip (#6d28d9) | 1.00 | 5.11 | 1.00 | 4.61 |
 | Dark tab strip (#0b1220) | 1.55 | 5.73 | 1.55 | 4.61 |
 | Lavender window (#ede9fe) | 1.55 | 5.73 | 1.55 | 4.61 |
-| Glass, purple accent (#7c3aed) | 1.52 | 5.21 | 1.52 | 4.61 |
-| Solid tabs, glass toolbar, purple accent (#7c3aed) | 1.24 | 4.79 | 1.24 | 4.61 |
+| Glass, purple accent (#7c3aed) | 1.63 | 4.55 | 1.63 | 4.55 |
+| Solid tabs, glass toolbar, purple accent (#7c3aed) | 1.32 | 5.09 | 1.32 | 4.61 |
 | Midnight, purple accent (#7c3aed) | 1.41 | 5.61 | 1.41 | 4.61 |
 | Gradient from a purple accent (#7c3aed) | 1.01 | 3.68 | 1.01 | 3.68 |
 
@@ -74,31 +74,31 @@ lightness, so the title gets the best there is.
 
 | Style | Theme | State | Behind the title | 0.15.3 title | Ratio | 0.16.0 title | Ratio |
 |---|---|---|---|---|---:|---|---:|
-| Classic | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Classic | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Classic | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Classic | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Classic | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Classic | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Classic | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Classic | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Classic | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Classic | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Classic | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Classic | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Classic | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Classic | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Classic | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Classic | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Classic | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Classic | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Sunset | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Sunset | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Sunset | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Sunset | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Sunset | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Sunset | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Sunset | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Sunset | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Sunset | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Sunset | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Sunset | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Sunset | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Sunset | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Sunset | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Sunset | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Sunset | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Sunset | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Sunset | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
@@ -116,45 +116,45 @@ lightness, so the title gets the best there is.
 | Ocean | dark | hovered, window in the background | `#32b3ec` | `#9ca3af` | 1.00 | `#2e1065` | 6.38 |
 | Ocean | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Ocean | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Glass | light | inactive | `#adc9fb` | `#6d28d9` | 4.23 | `#5b21b6` | 5.35 |
-| Glass | light | hovered | `#b9d1fc` | `#6d28d9` | 3.44 | `#5b21b6` | 5.81 |
+| Glass | light | inactive | `#a4c1f6` | `#6d28d9` | 3.90 | `#5b21b6` | 4.93 |
+| Glass | light | hovered | `#b2caf7` | `#6d28d9` | 3.19 | `#5b21b6` | 5.42 |
 | Glass | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Glass | light | inactive, window in the background | `#adc9fb` | `#6b7280` | 2.88 | `#5b21b6` | 5.35 |
-| Glass | light | hovered, window in the background | `#b9d1fc` | `#6b7280` | 2.51 | `#5b21b6` | 5.81 |
+| Glass | light | inactive, window in the background | `#a4c1f6` | `#6b7280` | 2.65 | `#5b21b6` | 4.93 |
+| Glass | light | hovered, window in the background | `#b2caf7` | `#6b7280` | 2.33 | `#5b21b6` | 5.42 |
 | Glass | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Glass | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Glass | dark | inactive | `#294971` | `#6d28d9` | 1.29 | `#c4b5fd` | 4.97 |
-| Glass | dark | hovered | `#233e60` | `#6d28d9` | 1.29 | `#c4b5fd` | 5.89 |
+| Glass | dark | inactive | `#24446c` | `#6d28d9` | 1.39 | `#c4b5fd` | 5.36 |
+| Glass | dark | hovered | `#1f3a5c` | `#6d28d9` | 1.37 | `#c4b5fd` | 6.25 |
 | Glass | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Glass | dark | inactive, window in the background | `#294971` | `#9ca3af` | 3.61 | `#c4b5fd` | 4.97 |
-| Glass | dark | hovered, window in the background | `#233e60` | `#9ca3af` | 2.92 | `#c4b5fd` | 5.89 |
+| Glass | dark | inactive, window in the background | `#24446c` | `#9ca3af` | 3.90 | `#c4b5fd` | 5.36 |
+| Glass | dark | hovered, window in the background | `#1f3a5c` | `#9ca3af` | 3.15 | `#c4b5fd` | 6.25 |
 | Glass | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Glass | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Mono | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Mono | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Mono | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Mono | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Mono | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Mono | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Mono | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Mono | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Mono | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Mono | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Mono | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Mono | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Mono | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Mono | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Mono | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Mono | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Mono | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Mono | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Aurora | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Aurora | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Aurora | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Aurora | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Aurora | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Aurora | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Aurora | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Aurora | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Aurora | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Aurora | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Aurora | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Aurora | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Aurora | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Aurora | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Aurora | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Aurora | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Aurora | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Aurora | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
@@ -200,17 +200,17 @@ lightness, so the title gets the best there is.
 | Ember | dark | hovered, window in the background | `#a5370a` | `#9ca3af` | 1.91 | `#ffffff` | 6.66 |
 | Ember | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Ember | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Candy | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Candy | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Candy | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Candy | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Candy | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Candy | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Candy | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Candy | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Candy | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Candy | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Candy | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Candy | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Candy | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Candy | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Candy | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Candy | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Candy | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Candy | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
@@ -242,17 +242,17 @@ lightness, so the title gets the best there is.
 | Neon | dark | hovered, window in the background | `#140927` | `#9ca3af` | 5.92 | `#a78bfa` | 7.02 |
 | Neon | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Neon | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Synthwave | light | inactive | `#f3f4f6` | `#6d28d9` | 6.45 | `#6d28d9` | 6.45 |
+| Synthwave | light | inactive | `#e6e8ec` | `#6d28d9` | 5.79 | `#6d28d9` | 5.79 |
 | Synthwave | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#6d28d9` | 5.73 |
 | Synthwave | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Synthwave | light | inactive, window in the background | `#f3f4f6` | `#6b7280` | 4.39 | `#6d28d9` | 6.45 |
+| Synthwave | light | inactive, window in the background | `#e6e8ec` | `#6b7280` | 3.94 | `#6d28d9` | 5.79 |
 | Synthwave | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#6d28d9` | 5.73 |
 | Synthwave | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Synthwave | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Synthwave | dark | inactive | `#1f2023` | `#6d28d9` | 2.29 | `#a78bfa` | 5.98 |
+| Synthwave | dark | inactive | `#18191c` | `#6d28d9` | 2.47 | `#a78bfa` | 6.45 |
 | Synthwave | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Synthwave | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Synthwave | dark | inactive, window in the background | `#1f2023` | `#9ca3af` | 6.41 | `#a78bfa` | 5.98 |
+| Synthwave | dark | inactive, window in the background | `#18191c` | `#9ca3af` | 6.92 | `#a78bfa` | 6.45 |
 | Synthwave | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Synthwave | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Synthwave | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
@@ -401,31 +401,31 @@ lightness, so the title gets the best there is.
 | Lavender window (#ede9fe) | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Lavender window (#ede9fe) | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Lavender window (#ede9fe) | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Glass, purple accent (#7c3aed) | light | inactive | `#d6b9fb` | `#6d28d9` | 4.12 | `#5b21b6` | 5.21 |
-| Glass, purple accent (#7c3aed) | light | hovered | `#dcc4fc` | `#6d28d9` | 3.37 | `#5b21b6` | 5.70 |
+| Glass, purple accent (#7c3aed) | light | inactive | `#cdb0f6` | `#6d28d9` | 3.76 | `#5b21b6` | 4.76 |
+| Glass, purple accent (#7c3aed) | light | hovered | `#d5bcf7` | `#6d28d9` | 3.13 | `#5b21b6` | 5.28 |
 | Glass, purple accent (#7c3aed) | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Glass, purple accent (#7c3aed) | light | inactive, window in the background | `#d6b9fb` | `#6b7280` | 2.80 | `#5b21b6` | 5.21 |
-| Glass, purple accent (#7c3aed) | light | hovered, window in the background | `#dcc4fc` | `#6b7280` | 2.44 | `#5b21b6` | 5.70 |
+| Glass, purple accent (#7c3aed) | light | inactive, window in the background | `#cdb0f6` | `#6b7280` | 2.56 | `#5b21b6` | 4.76 |
+| Glass, purple accent (#7c3aed) | light | hovered, window in the background | `#d5bcf7` | `#6b7280` | 2.26 | `#5b21b6` | 5.28 |
 | Glass, purple accent (#7c3aed) | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Glass, purple accent (#7c3aed) | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Glass, purple accent (#7c3aed) | dark | inactive | `#5d205d` | `#6d28d9` | 1.61 | `#c4b5fd` | 6.21 |
-| Glass, purple accent (#7c3aed) | dark | hovered | `#4f1b4f` | `#6d28d9` | 1.52 | `#c4b5fd` | 7.09 |
+| Glass, purple accent (#7c3aed) | dark | inactive | `#561b58` | `#6d28d9` | 1.74 | `#a78bfa` | 4.55 |
+| Glass, purple accent (#7c3aed) | dark | hovered | `#49174b` | `#6d28d9` | 1.63 | `#a78bfa` | 5.11 |
 | Glass, purple accent (#7c3aed) | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Glass, purple accent (#7c3aed) | dark | inactive, window in the background | `#5d205d` | `#9ca3af` | 4.51 | `#c4b5fd` | 6.21 |
-| Glass, purple accent (#7c3aed) | dark | hovered, window in the background | `#4f1b4f` | `#9ca3af` | 3.65 | `#c4b5fd` | 7.09 |
+| Glass, purple accent (#7c3aed) | dark | inactive, window in the background | `#561b58` | `#9ca3af` | 4.88 | `#a78bfa` | 4.55 |
+| Glass, purple accent (#7c3aed) | dark | hovered, window in the background | `#49174b` | `#9ca3af` | 3.93 | `#a78bfa` | 5.11 |
 | Glass, purple accent (#7c3aed) | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Glass, purple accent (#7c3aed) | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |
-| Solid tabs, glass toolbar, purple accent (#7c3aed) | light | inactive | `#b28ef1` | `#6d28d9` | 2.71 | `#2e1065` | 5.82 |
+| Solid tabs, glass toolbar, purple accent (#7c3aed) | light | inactive | `#ac88ed` | `#6d28d9` | 2.53 | `#2e1065` | 5.44 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | light | hovered | `#e5e7eb` | `#6d28d9` | 5.73 | `#2e1065` | 12.30 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | light | active | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
-| Solid tabs, glass toolbar, purple accent (#7c3aed) | light | inactive, window in the background | `#b28ef1` | `#6b7280` | 1.84 | `#2e1065` | 5.82 |
+| Solid tabs, glass toolbar, purple accent (#7c3aed) | light | inactive, window in the background | `#ac88ed` | `#6b7280` | 1.72 | `#2e1065` | 5.44 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | light | hovered, window in the background | `#e5e7eb` | `#6b7280` | 3.90 | `#2e1065` | 12.30 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | light | active, window in the background | `#ede9fe` | `#6d28d9` | 5.98 | `#6d28d9` | 5.98 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | light | dragged in from another window | `#ffffff` | `#6d28d9` | 7.10 | `#6d28d9` | 7.10 |
-| Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | inactive | `#762b75` | `#6d28d9` | 1.24 | `#c4b5fd` | 4.79 |
+| Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | inactive | `#712771` | `#6d28d9` | 1.32 | `#c4b5fd` | 5.09 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | hovered | `#3a3c42` | `#6d28d9` | 1.55 | `#c4b5fd` | 5.97 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | active | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
-| Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | inactive, window in the background | `#762b75` | `#9ca3af` | 3.48 | `#c4b5fd` | 4.79 |
+| Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | inactive, window in the background | `#712771` | `#9ca3af` | 3.70 | `#c4b5fd` | 5.09 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | hovered, window in the background | `#3a3c42` | `#9ca3af` | 4.34 | `#c4b5fd` | 5.97 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | active, window in the background | `#3b2a5c` | `#6d28d9` | 1.76 | `#a78bfa` | 4.61 |
 | Solid tabs, glass toolbar, purple accent (#7c3aed) | dark | dragged in from another window | `#2b2d31` | `#6d28d9` | 1.94 | `#a78bfa` | 5.06 |

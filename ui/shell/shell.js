@@ -332,9 +332,19 @@
   // Past the minimum width the row scrolls: smoothly with the wheel and the ‹ › buttons, with
   // fading edges where more tabs are; "▾" lists every tab. All of it only while overflowing.
   const FADE = 28;
+  // 0.32.0: the row's width from the tabs' layout (offsets), not scrollWidth: a tab sliding
+  // into place (a transform) counts as overflow there and showed the arrows mid-slide.
+  function rowWidth(box) {
+    let right = 0;
+    for (let n = box.firstElementChild; n; n = n.nextElementSibling) {
+      if (!n.classList.contains('closing')) right = Math.max(right, n.offsetLeft + n.offsetWidth);
+    }
+    return right + TABS_PAD;
+  }
   function updateOverflow() {
     const box = $('tabs');
-    const over = box.scrollWidth > box.clientWidth + 1;
+    const width = rowWidth(box);
+    const over = width > box.clientWidth + 1;
     if (over !== document.documentElement.classList.contains('tabs-overflow')) {
       document.documentElement.classList.toggle('tabs-overflow', over);
       $('tabs-left').hidden = !over;
@@ -342,7 +352,7 @@
       $('tablist').hidden = !over;
       if (!over && state.popup === 'tabList') { LB.post('hidePopup'); setPopup(null); }
     }
-    const max = box.scrollWidth - box.clientWidth;
+    const max = width - box.clientWidth;
     const left = over && box.scrollLeft > 1, right = over && box.scrollLeft < max - 1;
     box.classList.toggle('fade-left', left);
     box.classList.toggle('fade-right', right);
@@ -352,7 +362,7 @@
   let scrollGoal = null, scrollRaf = 0;
   function scrollTabsTo(x) {
     const box = $('tabs');
-    const max = Math.max(0, box.scrollWidth - box.clientWidth);
+    const max = Math.max(0, rowWidth(box) - box.clientWidth);
     scrollGoal = Math.max(0, Math.min(max, x));
     if (reduceMotion.matches) { box.scrollLeft = scrollGoal; scrollGoal = null; return; }
     if (!scrollRaf) scrollRaf = requestAnimationFrame(stepScroll);
@@ -375,7 +385,7 @@
   function revealActiveTab() {
     const box = $('tabs');
     const active = box.querySelector('.tab.active');
-    if (!active || box.scrollWidth <= box.clientWidth + 1) return;
+    if (!active || rowWidth(box) <= box.clientWidth + 1) return;
     const row = box.getBoundingClientRect(), r = active.getBoundingClientRect();
     // Measured at the current position (not where a running scroll is going).
     if (r.left < row.left + FADE) scrollTabsTo(box.scrollLeft + r.left - row.left - FADE);
@@ -424,17 +434,20 @@
     const tabs = liveTabs();
     const interactive = [rectOf($('newtab'))];
     ['tabs-left', 'tabs-right', 'tablist'].forEach(function (id) { if (!$(id).hidden) interactive.push(rectOf($(id))); });
+    // 0.32.0: from the layout (offsets): tabs sliding into place (transforms) are where they
+    // will be, not where they are drawn this frame.
+    const row = box.getBoundingClientRect();
+    const ox = row.left + box.clientLeft - box.scrollLeft;
     if (tabs.length) {
       // The tabs as one band: the visible part of the scrolling row.
-      const row = box.getBoundingClientRect();
-      const last = tabs[tabs.length - 1].getBoundingClientRect();
-      const right = Math.min(row.right, last.right);
-      interactive.push({ x: Math.max(0, row.left), y: Math.max(0, last.top), width: Math.max(0, right - row.left), height: last.height });
+      const last = tabs[tabs.length - 1];
+      const right = Math.min(row.right, ox + last.offsetLeft + last.offsetWidth);
+      const top = row.top + box.clientTop + last.offsetTop;
+      interactive.push({ x: Math.max(0, row.left), y: Math.max(0, top), width: Math.max(0, right - row.left), height: last.offsetHeight });
     }
     // Tab centres: where a tab dragged from another window lands (frame::drop_index).
     const centers = Array.prototype.map.call(tabs, function (n) {
-      const r = n.getBoundingClientRect();
-      return Math.round((r.left + r.width / 2) * 10) / 10;
+      return Math.round((ox + n.offsetLeft + n.offsetWidth / 2) * 10) / 10;
     }).slice(0, 512);
     const map = {
       stripHeight: $('tabstrip').getBoundingClientRect().height,
@@ -558,7 +571,7 @@
   $('tabs').addEventListener('scroll', function () { updateOverflow(); reportHitMap(); });
   $('tabs').addEventListener('wheel', function (e) {
     const box = $('tabs');
-    if (box.scrollWidth <= box.clientWidth) return;
+    if (rowWidth(box) <= box.clientWidth) return;
     e.preventDefault();
     const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
     scrollTabsBy(e.deltaMode === 1 ? d * 40 : e.deltaMode === 2 ? d * box.clientWidth : d);

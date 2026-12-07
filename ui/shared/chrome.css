@@ -38,7 +38,7 @@
   --glass-bar: color-mix(in srgb, var(--k-surface) 64%, transparent);
   /* The active tab: its surface, text, glow. */
   --on-fg: var(--k-bar-text);
-  --on-glow: color-mix(in srgb, var(--accent) 65%, transparent);
+  --on-glow: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 :root.dark:is(.kc), :root.dark .kc {
   --k-frame: #18191c;
@@ -63,19 +63,20 @@
 .kc .k-tabs { display: flex; align-items: flex-end; height: 100%; gap: 2px; }
 .kc .tab {
   position: relative; isolation: isolate; display: flex; align-items: center; gap: 8px;
-  height: var(--k-tab-h); min-width: 0; padding: 0 6px 0 12px; border-radius: var(--k-r) var(--k-r) 0 0;
-  color: color-mix(in srgb, var(--strip-text) 76%, transparent); cursor: default;
+  height: var(--k-tab-h); padding: 0 6px 0 12px; border-radius: var(--k-r) var(--k-r) 0 0;
+  color: var(--k-tab-fg); cursor: default;
   transition: opacity var(--k-dur) var(--k-ease), transform var(--k-dur) var(--k-ease);
 }
 .kc.compact .tab { padding: 0 4px 0 10px; gap: 6px; }
 .kc .tab:not(.active):hover { background: var(--k-hover); color: var(--strip-text); }
+.kc.tab-text .tab:not(.active):hover, .kc.tabs-ombre .tab:not(.active):hover { color: var(--k-tab-fg); }
 .kc .tab:not(.active):active { background: var(--k-press); }
 /* Separators between quiet tabs; none next to a hovered or active tab. */
 .kc .tab::before { content: ""; position: absolute; left: -1.5px; top: 50%; width: 1px; height: 16px; margin-top: -8px;
   background: var(--k-sep); pointer-events: none; transition: opacity var(--k-fast) var(--k-ease); }
 .kc .tab:first-child::before, .kc .tab.active::before, .kc .tab:hover::before, .kc .tab.dragging::before,
 .kc .tab.active + .tab::before, .kc .tab:hover + .tab::before, .kc .tab.dragging + .tab::before,
-.kc .tab.closing::before, .kc .tab.closing + .tab::before,
+.kc .tab.closing::before, .kc .tab.closing + .tab::before, .kc .tab.private::before, .kc .tab.private + .tab::before,
 .kc:is(.shape-pill, .tabs-ombre) .tab::before { opacity: 0; }
 /* The active tab's surface: the toolbar's fill, rounded on top, with concave feet that join it
    to the toolbar. One masked layer, so any fill works (colour, gradient, glass, private). */
@@ -118,12 +119,17 @@
   box-shadow: inset 0 0 0 var(--outline-w, 2px) var(--outline-c, var(--accent)); }
 .kc.hl-none .tab::after { display: none; }
 /* The glow follows the surface's shape (a ring or bar: the tab's own). */
-.kc.accent-glow.hl-fill .tab.active::after { filter: drop-shadow(0 0 6px var(--on-glow)); }
+.kc.accent-glow.hl-fill .tab.active::after { filter: drop-shadow(0 0 5px var(--on-glow)); }
 .kc.accent-glow:not(.hl-fill) .tab.active { box-shadow: 0 0 10px 1px var(--on-glow); }
-/* Window in the background: the other tabs quieter (never the active one). */
-.kc.inactive .tab:not(.active):not(.private) { color: color-mix(in srgb, var(--strip-text) 56%, transparent); }
-/* The user's colour for the other tabs' titles wins over every strip (0.15.2). */
-.kc.tab-text .tab:not(.active) { color: var(--tab-text); }
+/* The other tabs' text (--k-tab-fg): quieter than the active tab's on a plain strip, and more so
+   while the window is in the background (never the active tab). On a gradient, glass or ombre
+   strip it is the host's readable colour at full strength (AA on every stop, core::color), in
+   both window states. The user's colour for the titles wins over every strip (0.15.2). */
+.kc { --k-tab-fg: color-mix(in srgb, var(--strip-text) 76%, transparent); }
+.kc.inactive { --k-tab-fg: color-mix(in srgb, var(--strip-text) 56%, transparent); }
+.kc:is(.tabs-gradient, .tabs-glass), .kc.inactive:is(.tabs-gradient, .tabs-glass) { --k-tab-fg: var(--strip-text); }
+.kc.tabs-ombre, .kc.inactive.tabs-ombre { --k-tab-fg: var(--ombre-fg); }
+.kc.tab-text, .kc.tab-text.inactive { --k-tab-fg: var(--tab-text); }
 /* Contents. */
 .kc .tab .favicon { width: var(--k-icon); height: var(--k-icon); flex: none; }
 .kc .tab .spinner { width: 14px; height: 14px; flex: none; border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
@@ -156,8 +162,7 @@
 .kc.tabs-glass .k-strip { background: var(--glass-strip); -webkit-backdrop-filter: blur(18px) saturate(1.5);
   backdrop-filter: blur(18px) saturate(1.5); }
 .kc.tabs-ombre .tab:not(.active):not(.private) {
-  background: linear-gradient(var(--ombre-veil), var(--ombre-veil)), var(--grad-fill) var(--k-gpos, 0 0) / var(--k-gsize, auto) var(--k-gatt, fixed);
-  color: var(--ombre-fg); }
+  background: linear-gradient(var(--ombre-veil), var(--ombre-veil)), var(--grad-fill) var(--k-gpos, 0 0) / var(--k-gsize, auto) var(--k-gatt, fixed); }
 .kc.tabs-ombre .tab:not(.active):not(.private):hover {
   background: linear-gradient(var(--ombre-veil-hover), var(--ombre-veil-hover)), var(--grad-fill) var(--k-gpos, 0 0) / var(--k-gsize, auto) var(--k-gatt, fixed); }
 .kc:is(.tabs-gradient, .tabs-glass, .tabs-ombre) .k-strip,
@@ -175,21 +180,26 @@
 /* ---- private tabs (0.16.0): the title colours come from the host per state and theme
    (core::color, WCAG AA on what is behind it); the fallbacks are the default look's. ---- */
 .kc { --private-fg: var(--private-l-fg, var(--private)); --private-hover-fg: var(--private-l-hover-fg, var(--private));
-  --private-hover-bg: var(--private-l-hover-bg, var(--k-hover)); --private-active-fg: var(--private-l-active-fg, var(--private));
+  --private-hover-bg: var(--private-l-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-l-active-fg, var(--private));
   --private-ghost-fg: var(--private-l-ghost-fg, var(--private)); }
 :root.dark:is(.kc), :root.dark .kc { --private-fg: var(--private-d-fg, #a78bfa); --private-hover-fg: var(--private-d-hover-fg, #c4b5fd);
-  --private-hover-bg: var(--private-d-hover-bg, var(--k-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
+  --private-hover-bg: var(--private-d-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
   --private-ghost-fg: var(--private-d-ghost-fg, #a78bfa); }
 @media (prefers-color-scheme: dark) {
   :root:not(.light):is(.kc), :root:not(.light) .kc { --private-fg: var(--private-d-fg, #a78bfa); --private-hover-fg: var(--private-d-hover-fg, #c4b5fd);
-    --private-hover-bg: var(--private-d-hover-bg, var(--k-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
+    --private-hover-bg: var(--private-d-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
     --private-ghost-fg: var(--private-d-ghost-fg, #a78bfa); }
 }
-.kc .tab.private, .kc.inactive .tab.private:not(.active), .kc.tab-text .tab.private:not(.active) { color: var(--private-fg); }
+.kc .tab.private { color: var(--private-fg); }
+.kc.tab-text .tab.private:not(.active), .kc.tab-text .tab.private:not(.active):hover { color: var(--tab-text); }
 .kc .tab.private:not(.active):hover { background: var(--private-hover-bg); color: var(--private-hover-fg); }
 .kc .tab.private.active { color: var(--active-tab-text, var(--private-active-fg)); }
-.kc .tab.private.active::after { background: var(--private-bg); }
-.kc.hl-fill .tab.private.active::after { opacity: 1; }
+/* An active private tab is always filled with its purple (0.16.0), whatever the strip, style or
+   highlight (core::color picks its title colour for that fill): the tab and its feet. */
+.kc .k-tabs .tab.private.active { background: var(--private-bg); }
+.kc .k-tabs .tab.private.active::after { background: var(--private-bg); }
+.kc.hl-underline .k-tabs .tab.private.active::after { background: var(--accent); }
+.kc.hl-outline .k-tabs .tab.private.active::after { background: none; }
 
 /* ---------------------------------------------------------------- toolbar */
 .kc .k-bar { display: flex; align-items: center; height: var(--k-bar-h); padding: 0 8px; gap: 2px; background: var(--k-surface);
@@ -204,7 +214,7 @@
 .kc:is(.tabs-glass, .bar-glass) {
   background: radial-gradient(34% 190% at 10% 0%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 72%),
     radial-gradient(26% 150% at 46% 100%, hsl(from var(--accent) calc(h + 40) s l / .42), transparent 72%),
-    radial-gradient(30% 200% at 88% 10%, hsl(from var(--accent) calc(h - 50) s l / .36), transparent 72%), var(--k-window, var(--bg)); }
+    radial-gradient(30% 200% at 88% 10%, hsl(from var(--accent) calc(h - 50) s l / .36), transparent 72%), var(--k-window, var(--k-frame)); }
 /* Icon buttons: one size, one hit area, one set of states for every toolbar button. */
 .kc .tb { display: inline-flex; align-items: center; justify-content: center; gap: 3px; position: relative; flex: none;
   min-width: var(--k-btn); height: var(--k-btn); padding: 0 calc((var(--k-btn) - var(--k-icon)) / 2); border: 0;

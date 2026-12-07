@@ -64,6 +64,8 @@ pub const GRADIENT_HUE_STEP: f64 = 40.0;
 /// The inactive tabs of an ombre strip are veiled with black at this opacity (shell.css
 /// `--ombre-veil` uses the same value), so the active tab shows the gradient at full strength.
 pub const OMBRE_VEIL: f64 = 0.22;
+/// 0.32.0: the darkest the veil may get for light text to read on it ([`ombre_text`]).
+pub const OMBRE_VEIL_MAX: f64 = 0.5;
 
 /// `#rrggbb` for the channels.
 pub fn to_hex((r, g, b): (u8, u8, u8)) -> String {
@@ -173,14 +175,20 @@ pub struct GradientColors {
     pub fg: String,
     /// The text on the veiled (inactive) tabs of an ombre strip.
     pub ombre_fg: String,
+    /// 0.32.0: that veil's strength in percent ([`OMBRE_VEIL`], darker where light text needs it
+    /// to reach AA on every colour of the gradient; [`ombre_text`]).
+    pub ombre_veil: u8,
 }
 
 /// A theme's own colours that can lie behind a private tab's title (`ui/shared/common.css`; a
 /// test keeps the two in step).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeBase {
-    /// `--bg`: the window and the tab strip.
+    /// `--bg`: Krunk's pages (and the window until 0.31).
     pub bg: &'static str,
+    /// 0.32.0: `--k-frame` (ui/shared/chrome.css): the tab strip and the glass style's backdrop
+    /// when no colour of the user's is set.
+    pub frame: &'static str,
     /// `--bg-raised`: the ghost of a tab dragged in from another window.
     pub raised: &'static str,
     /// `--bg-hover`: a hovered tab on a solid or ombre strip.
@@ -191,10 +199,22 @@ pub struct ThemeBase {
     pub private_bg: &'static str,
 }
 
-pub const LIGHT_THEME: ThemeBase =
-    ThemeBase { bg: "#f3f4f6", raised: "#ffffff", hover: "#e5e7eb", accent: "#2563eb", private_bg: "#ede9fe" };
-pub const DARK_THEME: ThemeBase =
-    ThemeBase { bg: "#1f2023", raised: "#2b2d31", hover: "#3a3c42", accent: "#60a5fa", private_bg: "#3b2a5c" };
+pub const LIGHT_THEME: ThemeBase = ThemeBase {
+    bg: "#f3f4f6",
+    frame: "#e6e8ec",
+    raised: "#ffffff",
+    hover: "#e5e7eb",
+    accent: "#2563eb",
+    private_bg: "#ede9fe",
+};
+pub const DARK_THEME: ThemeBase = ThemeBase {
+    bg: "#1f2023",
+    frame: "#18191c",
+    raised: "#2b2d31",
+    hover: "#3a3c42",
+    accent: "#60a5fa",
+    private_bg: "#3b2a5c",
+};
 
 /// A private tab's title (0.16.0): the first of these that reaches [`AA`] on everything drawn
 /// behind it. Krunk's private purple (`--private`) first, so it stays wherever it reads; then
@@ -247,6 +267,29 @@ fn saturate((r, g, b): Rgb, s: f64) -> Rgb {
     )
 }
 
+/// 0.32.0: the text on the inactive tabs of an ombre strip and the veil under it (percent): the
+/// text that reads better on the veiled gradient, every colour between the stops included (0.15
+/// to 0.31 looked at the stops only) and hovered tabs too (half the veil). When that is the
+/// light text and it misses AA somewhere, the veil darkens in steps of 2 % until it reaches AA
+/// everywhere (at most [`OMBRE_VEIL_MAX`]).
+pub(crate) fn ombre_text(stops: &[Rgb]) -> (&'static str, u8) {
+    let colours: Vec<Rgb> =
+        if stops.len() > 1 { stops.windows(2).flat_map(|w| blend(w[0], w[1])).collect() } else { stops.to_vec() };
+    let veiled = |v: f64| -> Vec<Rgb> {
+        colours.iter().flat_map(|c| [mix(*c, (0, 0, 0), v), mix(*c, (0, 0, 0), v / 2.0)]).collect()
+    };
+    let text = foreground_on_all(&veiled(OMBRE_VEIL)).unwrap_or(DARK_TEXT);
+    let mut pct = (OMBRE_VEIL * 100.0).round() as u8;
+    if text == LIGHT_TEXT {
+        let light = parse_hex(LIGHT_TEXT).unwrap_or_default();
+        let max = (OMBRE_VEIL_MAX * 100.0).round() as u8;
+        while pct < max && veiled(f64::from(pct) / 100.0).iter().any(|c| contrast(*c, light) < AA) {
+            pct += 2;
+        }
+    }
+    (text, pct)
+}
+
 /// `from`, `to` and the colours between them (as a CSS gradient blends, per sRGB channel).
 fn blend(from: Rgb, to: Rgb) -> impl Iterator<Item = Rgb> {
     (0..=BLEND_STEPS).map(move |k| mix(from, to, f64::from(k) / f64::from(BLEND_STEPS)))
@@ -257,7 +300,7 @@ fn blend(from: Rgb, to: Rgb) -> impl Iterator<Item = Rgb> {
 /// no part in an ombre: it lies flat on the strip.
 fn private_strip(a: &crate::settings::Appearance, theme: &ThemeBase) -> Vec<Rgb> {
     use crate::settings::BarStyle::{Glass, Gradient};
-    let window = parse_hex(&a.background_color).or_else(|| parse_hex(theme.bg)).unwrap_or_default();
+    let window = parse_hex(&a.background_color).or_else(|| parse_hex(theme.frame)).unwrap_or_default();
     // The backdrop of glass bars shows wherever nothing opaque covers it.
     let backdrop = || -> Vec<Rgb> {
         let accent = parse_hex(&a.accent).or_else(|| parse_hex(theme.accent)).unwrap_or_default();
@@ -383,14 +426,12 @@ impl ThemeColors {
             (matches!(a.tab_style, Gradient | Ombre) || matches!(a.toolbar_style, Gradient | Ombre)).then(|| {
                 let stops: Vec<(u8, u8, u8)> = gradient_stops(a).iter().filter_map(|s| parse_hex(s)).collect();
                 // An inactive ombre tab: the veil, lighter while hovered (half the veil).
-                let veiled: Vec<(u8, u8, u8)> = stops
-                    .iter()
-                    .flat_map(|s| [mix(*s, (0, 0, 0), OMBRE_VEIL), mix(*s, (0, 0, 0), OMBRE_VEIL / 2.0)])
-                    .collect();
+                let (ombre_fg, ombre_veil) = ombre_text(&stops);
                 Box::new(GradientColors {
                     stops: stops.iter().map(|s| to_hex(*s)).collect(),
                     fg: foreground_on_all(&stops).unwrap_or(DARK_TEXT).to_string(),
-                    ombre_fg: foreground_on_all(&veiled).unwrap_or(DARK_TEXT).to_string(),
+                    ombre_fg: ombre_fg.to_string(),
+                    ombre_veil,
                 })
             });
         ThemeColors {
@@ -439,6 +480,31 @@ pub fn page_background_argb(dark: bool) -> u32 {
 mod tests {
     use super::*;
     use crate::settings::{Appearance, BarStyle};
+
+    /// 0.32.0: light text on an ombre strip reaches AA on every veiled colour of every preset's
+    /// gradient (the veil darkens where it must); dark text is chosen only where it reads better.
+    #[test]
+    fn ombre_text_reaches_aa_between_the_stops() {
+        for p in crate::style::PRESETS {
+            let mut a = Appearance::default();
+            p.apply(&mut a);
+            let stops: Vec<Rgb> = gradient_stops(&a).iter().filter_map(|s| parse_hex(s)).collect();
+            let (text, pct) = ombre_text(&stops);
+            assert!((22..=50).contains(&pct), "{}: {pct}", p.id);
+            if text == LIGHT_TEXT && pct < 50 {
+                let v = f64::from(pct) / 100.0;
+                let worst = stops
+                    .windows(2)
+                    .flat_map(|w| blend(w[0], w[1]))
+                    .flat_map(|c| [mix(c, (0, 0, 0), v), mix(c, (0, 0, 0), v / 2.0)])
+                    .map(|c| contrast(c, (255, 255, 255)))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(worst >= AA, "{}: {worst}", p.id);
+            }
+        }
+        let sunset: Vec<Rgb> = ["#f97316", "#ec4899", "#8b5cf6"].iter().filter_map(|s| parse_hex(s)).collect();
+        assert!(ombre_text(&sunset).1 > 22, "Sunset's light text needs a darker veil than 0.31's");
+    }
 
     /// 0.32.0: Krunk's pages keep the theme's background whatever the chrome looks like: custom
     /// background/strip/toolbar colours, every preset, gradients. Only the accent reaches them.
@@ -767,6 +833,11 @@ mod tests {
         }
         assert_eq!(var(light, "private"), PRIVATE_CANDIDATES[0]);
         assert_eq!(LIGHT_THEME.accent, DEFAULT_ACCENT);
+        // 0.32.0: the tab strip's own colour (the chrome's frame).
+        let chrome = include_str!("../../ui/shared/chrome.css");
+        let frames: Vec<&str> = chrome.match_indices("--k-frame: #").map(|(i, _)| &chrome[i + 11..i + 18]).collect();
+        assert_eq!(frames.first().copied(), Some(LIGHT_THEME.frame), "the first --k-frame is the light theme's");
+        assert!(frames[1..].iter().all(|f| *f == DARK_THEME.frame), "the others are the dark theme's: {frames:?}");
     }
 
     #[test]

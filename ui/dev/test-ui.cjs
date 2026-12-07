@@ -348,7 +348,8 @@ async function testShell(browser) {
   await page.waitForTimeout(30);
   {
     const st = await page.evaluate(() => { const r = document.documentElement; const cs = getComputedStyle(r); return { accent: cs.getPropertyValue('--accent').trim(), toolbar: getComputedStyle(document.getElementById('toolbar')).backgroundColor, font: r.style.fontSize, compact: r.classList.contains('compact'), square: r.classList.contains('square-tabs'), strip: document.getElementById('tabstrip').getBoundingClientRect().height, zoom: getComputedStyle(document.getElementById('zoom')).display }; });
-    check(st.accent === '#16a34a' && st.toolbar === 'rgb(255, 247, 237)' && st.font === '15px' && st.compact && st.square && st.strip === 30 && st.zoom === 'none', 'appearance applies live: accent, toolbar colour, font size, compact strip (30px), square tabs, zoom chip hidden (' + JSON.stringify(st) + ')');
+    // 0.32.0: Compact is 32 + 36 DIP (core/src/layout.rs SHELL_HEIGHT_COMPACT_DIP; was 30 + 34 in a 76 DIP shell).
+    check(st.accent === '#16a34a' && st.toolbar === 'rgb(255, 247, 237)' && st.font === '15px' && st.compact && st.square && st.strip === 32 && st.zoom === 'none', 'appearance applies live: accent, toolbar colour, font size, compact strip (32px), square tabs, zoom chip hidden (' + JSON.stringify(st) + ')');
   }
   await emit(page, { event: 'shellConfig', theme: 'system', searchName: 'DuckDuckGo', appearance: { accent: '', toolbarColor: '', stripColor: '', backgroundColor: '', density: 'normal', uiFontPx: 13, roundedTabs: true, showDownloadsButton: true, showZoomChip: true, showExtensionsButton: true } });
   await page.waitForTimeout(30);
@@ -3511,7 +3512,9 @@ async function testSettings(browser) {
   await page.waitForTimeout(30);
   {
     const v = await page.evaluate(() => { const cs = getComputedStyle(document.documentElement); return [cs.getPropertyValue('--accent-fg').trim(), cs.getPropertyValue('--on-bg').trim(), getComputedStyle(document.querySelector('.panel.active .panel-title')).color]; });
-    check(v[0] === '#111827' && v[1] === '#ffffff' && v[2] === 'rgb(255, 255, 255)', 'the page uses the readable text colours (' + v.join(', ') + ')');
+    // 0.32.0: a page's background is the theme's alone; the custom background colour (and the
+    // text drawn on it) is the browser chrome's (test-0320-pages-bg.cjs).
+    check(v[0] === '#111827' && v[1] === '' && v[2] === 'rgb(31, 41, 55)', 'the page uses the accent\'s readable text, and the theme\'s background and title colours (' + v.join(', ') + ')');
   }
   await emit(page, { event: 'theme', theme: 'light' });
   // 0.7.0 (R2): the new tab page background: built-in wallpapers, a colour, your own image.

@@ -164,37 +164,41 @@ module.exports = (h) => {
         const a = Object.assign({}, APPEARANCE, l.a);
         const colors = l.stops.length ? gradientColors(l.stops) : {};
         await emit(page, { event: 'shellConfig', theme: theme, searchName: 'DuckDuckGo', appearance: a, colors: colors });
-        await settle(page, 120);
+        // 0.32.0: past the address field's 150 ms colour transition (mid-way its colour reads as oklab()).
+        await settle(page, 220);
         const st = await page.evaluate(() => {
           const cs = (sel) => getComputedStyle(document.querySelector(sel));
           const strip = cs('#tabstrip'), bar = cs('#toolbar'), act = cs('.tab.active'), ina = cs('.tab:not(.active)');
           return { root: document.documentElement.className, stripImg: strip.backgroundImage, stripBg: strip.backgroundColor, stripFilter: strip.backdropFilter,
             barImg: bar.backgroundImage, barBg: bar.backgroundColor, barFg: bar.color, barFilter: bar.backdropFilter, barAttach: bar.backgroundAttachment,
             actImg: act.backgroundImage, actAttach: act.backgroundAttachment, actFg: act.color, actShadow: act.boxShadow, actRadius: act.borderRadius, actH: document.querySelector('.tab.active').getBoundingClientRect().height,
-            inaImg: ina.backgroundImage, inaFg: ina.color, bodyImg: cs('body').backgroundImage };
+            inaImg: ina.backgroundImage, inaFg: ina.color, bodyImg: cs('body').backgroundImage,
+            // 0.32.0: the active tab's surface, ring, bar and glow are its ::after; the glass backdrop is on html.
+            after: (() => { const x = getComputedStyle(document.querySelector('.tab.active'), '::after'); return { shadow: x.boxShadow, filter: x.filter, bg: x.backgroundColor, h: x.height, display: x.display }; })(),
+            htmlImg: cs('html').backgroundImage };
         });
         const rgbOf = (h) => 'rgb(' + hex(h).join(', ') + ')';
         if (l.name === 'gradient') {
           check(st.stripImg.startsWith('linear-gradient(135deg') && st.barImg.startsWith('linear-gradient(135deg') && st.barAttach === 'fixed',
             theme + ': gradient: the strip and the toolbar show one window-fixed gradient');
           check(st.inaFg === rgbOf(colors.gradient.fg) && st.barFg === rgbOf(colors.gradient.fg), theme + ': gradient: inactive tabs and toolbar use the readable text (' + colors.gradient.fg + ')');
-          check(st.actRadius === '13px' && st.actH === 26, theme + ': pill tabs (' + st.actRadius + ', ' + st.actH + ' px)');
-          check(/inset/.test(st.actShadow) && !st.actImg.startsWith('linear-gradient(135deg'), theme + ': outline highlight: an inset accent ring on a tint (' + st.actShadow + ')');
+          check(st.actRadius === '999px' && st.actH === 26, theme + ': pill tabs (' + st.actRadius + ', ' + st.actH + ' px)');
+          check(/inset/.test(st.after.shadow) && !st.actImg.startsWith('linear-gradient(135deg'), theme + ': outline highlight: an inset accent ring on a tint (' + st.after.shadow + ')');
         } else if (l.name === 'ombre') {
           check(/linear-gradient\(rgba\(0, 0, 0, 0\.22\).*linear-gradient\(90deg/.test(st.inaImg), theme + ': ombre: an inactive tab shows its veiled slice of the strip gradient');
           check(st.actImg.includes('linear-gradient(90deg') && !st.actImg.includes('rgba(0, 0, 0, 0.22)') && st.actAttach.includes('fixed') && st.actFg === rgbOf(colors.gradient.fg), theme + ': ombre: the active tab shows it at full strength, joined to the gradient toolbar');
           check(st.inaFg === rgbOf(colors.gradient.ombreFg), theme + ': ombre: inactive tab text ' + colors.gradient.ombreFg);
-          check((st.actShadow.match(/rgb/g) || []).length >= 2, theme + ': accent glow adds a second shadow (' + st.actShadow + ')');
+          check(/drop-shadow/.test(st.after.filter), theme + ': accent glow: a glow around the active tab\'s surface (' + st.after.filter + ')');
           check(st.actRadius === '8px 8px 0px 0px', theme + ': rounded tabs with the default radius');
         } else if (l.name === 'ombre-solidbar') {
           check(st.barImg === 'none' && st.actImg.includes('linear-gradient(90deg'), theme + ': ombre with a solid toolbar: the tabs keep the gradient, the toolbar is plain');
-          check(/linear-gradient\(rgb\(\d+, \d+, \d+\), rgb/.test(st.actImg), theme + ': underline highlight: an accent bar layer over the active tab');
+          check(st.after.h === '3px' && st.after.bg === 'rgb(' + hex(theme === 'dark' ? '#60a5fa' : '#2563eb').join(', ') + ')', theme + ': underline highlight: a 3 px accent bar on the active tab (' + JSON.stringify(st.after) + ')');
           check(st.actRadius === '4px 4px 0px 0px', theme + ': the roundness setting applies (' + st.actRadius + ')');
         } else if (l.name === 'glass') {
           const alpha = (c) => { const m = /(?:rgba\([^)]*,\s*|\/ )([\d.]+)\)/.exec(c); return m ? +m[1] : 1; };
           check(/blur/.test(st.stripFilter) && /blur/.test(st.barFilter) && alpha(st.stripBg) < 0.8 && alpha(st.barBg) < 0.8,
             theme + ': glass: translucent strip and toolbar with a backdrop blur (' + st.stripBg + ', ' + st.barBg + ')');
-          check(/radial-gradient/.test(st.bodyImg), theme + ': glass: a soft accent backdrop behind the bars');
+          check(/radial-gradient/.test(st.htmlImg), theme + ': glass: a soft accent backdrop behind the bars');
         }
         // Everything stays readable: tab titles, the toolbar buttons and the address field.
         const cr = await contrasts(page, ['.tab.active .title', '#toolbar > #back', '#address-display']);
@@ -269,9 +273,12 @@ module.exports = (h) => {
       await page.waitForSelector('#style-card');
       await settle(page, 150);
       const vis = () => page.evaluate(() => ['gradient-colors-row', 'gradient-angle-row', 'tab-radius-row'].map((id) => !document.getElementById(id).hidden));
+      // 0.32.0: the styles are a gallery of cards, the style choices segmented controls.
+      const pickStyle = (id) => page.click('.preset-card[data-preset="' + (id || 'default') + '"]');
+      const seg = (key, v) => page.click('[data-key="appearance.' + key + '"] button[data-value="' + v + '"]');
       check(JSON.stringify(await vis()) === '[false,false,true]', theme + ': solid styles hide the gradient rows; rounded tabs show the roundness');
       for (const [id, p] of Object.entries(presets)) {
-        await page.selectOption('[data-key="appearance.preset"]', id);
+        await pickStyle(id);
         await page.waitForFunction((x) => window.__st.settings.appearance.preset === x, id);
         const a = await page.evaluate(() => window.__st.settings.appearance);
         const same = Object.entries(p).every(([k, v]) => a[k] === v) && a.roundedTabs === (p.tabShape !== 'square');
@@ -283,20 +290,22 @@ module.exports = (h) => {
         if (id === 'sunset') await shot(page.locator('#style-card'), 'theme-settings-style-sunset-' + theme + '.png');
       }
       // Changing one value after a preset makes it the user's own; the shape keeps roundedTabs.
-      await page.selectOption('[data-key="appearance.preset"]', 'ocean');
+      await pickStyle('ocean');
       await page.waitForFunction(() => window.__st.settings.appearance.preset === 'ocean');
-      await page.selectOption('[data-key="appearance.tabShape"]', 'square');
+      await seg('tabShape', 'square');
       await page.waitForFunction(() => window.__st.settings.appearance.tabShape === 'square');
+      await page.waitForFunction(() => document.getElementById('look-status').textContent !== 'Style: Ocean', null, { timeout: 2000 }).catch(() => {});
       let a = await page.evaluate(() => window.__st.settings.appearance);
-      check(a.preset === '' && a.roundedTabs === false && await page.inputValue('[data-key="appearance.preset"]') === '', theme + ': a change after a preset shows "Your own"; square tabs mirror roundedTabs=false');
+      // 0.32.0: "Your own" became "Custom (based on Ocean)" (appearance.presetBase).
+      check(a.preset === '' && a.presetBase === 'ocean' && a.roundedTabs === false && await page.textContent('#look-status') === 'Custom (based on Ocean)', theme + ': a change after a preset shows "Custom (based on Ocean)"; square tabs mirror roundedTabs=false');
       // The gradient colours carry colour pickers; the rows show at once on a style change.
-      await page.selectOption('[data-key="appearance.preset"]', '');
-      await page.selectOption('[data-key="appearance.tabStyle"]', 'solid');
-      await page.selectOption('[data-key="appearance.toolbarStyle"]', 'solid');
+      await seg('tabStyle', 'solid');
+      await page.waitForFunction(() => window.__st.settings.appearance.tabStyle === 'solid');
+      await seg('toolbarStyle', 'solid');
       await page.waitForFunction(() => window.__st.settings.appearance.toolbarStyle === 'solid' && window.__st.settings.appearance.tabStyle === 'solid');
       await settle(page);
       check(JSON.stringify(await vis()) === '[false,false,false]', theme + ': solid and square: no gradient or roundness rows');
-      await page.selectOption('[data-key="appearance.tabStyle"]', 'gradient');
+      await seg('tabStyle', 'gradient');
       check((await vis())[0] === true, theme + ': choosing a gradient shows its rows at once');
       check(await page.locator('#gradient-colors-row .color-picker').count() === 3 && await page.locator('#gradient-colors-row input[type=color]').count() === 3,
         theme + ': each gradient colour has a colour picker');

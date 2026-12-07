@@ -63,6 +63,31 @@ async function shellShot(browser, name, o) {
     await shellShot(browser, 'chrome-inactive-dark', { theme: 'dark', windowActive: false });
     await shellShot(browser, 'chrome-narrow-light', { theme: 'light', width: 520 });
   }
+  if (want('glass')) {
+    const l = look('glass');
+    for (const theme of ['light', 'dark']) await shellShot(browser, 'chrome-glass-' + theme, { theme, appearance: l.appearance, colors: l.colors });
+  }
+  if (want('shapes')) {
+    // Tab shape x active highlight (and the glow), light theme.
+    const files = [];
+    for (const shape of ['rounded', 'square', 'pill']) {
+      for (const hl of ['fill', 'underline', 'outline', 'none']) {
+        for (const glow of [false, true]) {
+          files.push(await shellShot(browser, 's-' + shape + '-' + hl + (glow ? '-glow' : ''), { theme: 'light', width: 620, bar: false,
+            appearance: { tabShape: shape, activeHighlight: hl, accentGlow: glow } }));
+        }
+      }
+    }
+    const rows = [];
+    for (let i = 0; i < files.length; i += 2) {
+      const f = path.join(OUT, 'row-' + i + '.png');
+      execFileSync('convert', [files[i], files[i + 1], '+append', f]);
+      rows.push(f);
+    }
+    execFileSync('convert', rows.concat(['-append', path.join(OUT, 'chrome-shapes-highlights-sheet.png')]));
+    files.concat(rows).forEach((f) => fs.unlinkSync(f));
+    console.log('shot ' + path.join(OUT, 'chrome-shapes-highlights-sheet.png') + ' (rows: rounded, square, pill x fill, underline, outline, none; right column with glow)');
+  }
   if (want('presets')) {
     const files = [];
     for (const theme of ['light', 'dark']) {

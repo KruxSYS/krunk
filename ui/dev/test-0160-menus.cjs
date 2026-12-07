@@ -207,7 +207,8 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
       const rows = Array.from(document.querySelectorAll('.panel[data-tab=appearance] .row.setting'));
       const i = rows.findIndex((r) => r.querySelector('[data-key="appearance.showHomeButton"]'));
       const near = (r) => !!r && !!r.querySelector('[data-key="appearance.showDownloadsButton"], [data-key="appearance.showZoomChip"], [data-key="appearance.showExtensionsButton"]');
-      return i > 0 && near(rows[i - 1]) && !!rows[i + 1].querySelector('#home-address[data-key="homepage"]') && near(rows[i + 2]);
+      // 0.32.0: the first row of Appearance → Toolbar buttons.
+      return i >= 0 && !!rows[i].closest('#look-buttons') && !!rows[i + 1].querySelector('#home-address[data-key="homepage"]') && near(rows[i + 2]);
     }), 'it sits with the other toolbar items, its home page field right under it');
     check(await page.inputValue('#home-address') === 'https://www.google.com/', 'the field shows the homepage setting (' + (await page.inputValue('#home-address')) + ')');
     await shot(page.locator('.panel[data-tab=appearance] .card.group', { has: toggle }), '0160-settings-home.png');

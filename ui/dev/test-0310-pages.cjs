@@ -50,9 +50,10 @@ module.exports = function ({ openPage, check, sent, lastSent, emit, shot }) {
     check(states.showVpnButton && !states.showAgentButton && states.showShieldButton, 'the three switches show the stored values (' + JSON.stringify(states) + ')');
     const label = (k) => page.textContent('.panel[data-tab=appearance] .row.setting:has([data-key="appearance.' + k + '"]) label');
     const desc = (k) => page.textContent('.panel[data-tab=appearance] .row.setting:has([data-key="appearance.' + k + '"]) .desc');
-    check(await label('showVpnButton') === 'Show the VPN button' && await desc('showVpnButton') === 'Once a VPN is added in Privacy & security → VPN.', 'VPN row: label and description');
-    check(await label('showAgentButton') === 'Show the AI agent button' && await desc('showAgentButton') === 'While AI is on.', 'AI agent row: label and description');
-    check(await label('showShieldButton') === 'Show the shield button' && await desc('showShieldButton') === 'Ad and tracker blocking for the page.', 'shield row: label and description');
+    // 0.32.0: the rows sit in Appearance → Toolbar buttons, named by their button.
+    check(await label('showVpnButton') === 'VPN' && await desc('showVpnButton') === 'Once a VPN is added in Privacy & security → VPN.', 'VPN row: label and description');
+    check(await label('showAgentButton') === 'AI agent' && await desc('showAgentButton') === 'While AI is on.', 'AI agent row: label and description');
+    check(await label('showShieldButton') === 'Shield' && await desc('showShieldButton') === 'Ad and tracker blocking for the page.', 'shield row: label and description');
     check(await desc('showDownloadsButton') === 'Off: the button shows only while something downloads. Ctrl+J opens the downloads either way.', 'downloads row: the new description');
     check(await desc('showExtensionsButton') === 'The puzzle button lists hidden extensions and anything that doesn\'t fit.', 'extensions row: the new description');
     check(await page.evaluate(() => {

@@ -3,6 +3,43 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.32.0 — 2026-12-07
+
+- **A new look for the tab strip, toolbar and bookmarks bar.**
+  - The active tab now rises out of the tab strip and joins the toolbar. The other tabs are
+    quieter, with thin separators that step aside next to the tab you point at.
+  - A tab's close button shows on the active tab and under the pointer.
+  - Tabs open, close and slide into place smoothly. If Windows is set to show fewer animations,
+    they don't animate.
+  - The address bar is a rounded field that lights up in your accent colour while you type. The
+    site, zoom and bookmark buttons sit inside it, and plain http pages say "Not secure".
+  - Every toolbar button has the same size and the same hover and press feedback.
+  - The address bar's suggestions have a cleaner list with icons.
+  - Bookmarks and folders are rounded chips. Folders have a small arrow, and the » button
+    matches.
+  - Every style, Light, Dark and private tabs get the new look.
+- **Compact is really compact.** The tab strip, toolbar and bookmarks bar are all lower, and the
+  empty strip that used to show under the toolbar is gone.
+- **Settings → Appearance is one page now, instead of a colours card and a separate style card.**
+  - At the top: Default, Light or Dark, and a live preview of your bars.
+  - Below that, the styles as a gallery. Pick one, then change anything: the page shows
+    "Custom (based on Sunset)", for example.
+  - Customize is grouped by where things show: Accent, Tab strip, Toolbar & address bar, Active
+    tab and Tab text. Each group has its own Reset, and gradient colours appear only when you
+    choose a gradient.
+  - Layout and Toolbar buttons have their own cards. "Reset all appearance" puts everything back
+    and keeps your theme.
+  - Colours are now swatches. Pick one from the list, choose your own, or go back to Auto.
+- **Krunk's own pages keep your theme's background.** Settings, history, downloads, the new tab
+  page and the other krunk:// pages now follow only Default, Light or Dark. Custom colours, such
+  as the window colour or a style, apply to the browser's bars only, so pages stay easy to read.
+  Your accent colour still shows on links and switches.
+- **Fixed: the active tab sometimes looked faded.** This happened after the window had been
+  minimized for a while: Krunk put that tab to sleep and didn't wake it when the window came back.
+  It wakes now, and the active tab is never shown dimmed.
+- Styles with an ombre tab strip (such as Sunset) darken the other tabs a little more where their
+  titles would otherwise be hard to read.
+
 ## 0.31.2 — 2026-12-07
 
 - **Drag text out of the address bar.** Select part of the address (or all of it), then drag the
