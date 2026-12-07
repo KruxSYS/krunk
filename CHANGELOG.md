@@ -3,6 +3,14 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.31.2 — 2026-12-07
+
+- **Drag text out of the address bar.** Select part of the address (or all of it), then drag the
+  selection onto the bookmarks bar to bookmark it, into a page or into another text field. Before,
+  pressing inside the selection only started a new selection. Clicking without dragging still
+  places the cursor. A dragged address without `https://` (for example `example.com/page`) becomes
+  an https bookmark on the bookmarks bar.
+
 ## 0.31.1 — 2026-12-05
 
 - **Fixed:** the AI agent's model list said "No models yet" with a local server (Custom,
