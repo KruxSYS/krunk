@@ -1,17 +1,20 @@
+/* The shell: the window's tab strip, toolbar and bookmarks bar. 0.32.0: their look is
+   ui/shared/chrome.css (shared with the Settings preview); this file is the shell's own layout
+   and behaviour (overflow, drag, caption, find bar, indicators). */
 html, body { height: 100%; overflow: hidden; user-select: none; }
 .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-body { display: flex; flex-direction: column; background: var(--bg); }
+html.kc { background: var(--k-strip-bg); }
+body { display: flex; flex-direction: column; background: transparent; }
 
 /* ---- tab strip ---- */
 /* The tab row is the window's title bar: empty space in it drags the window
    (hit-tested by the host from the rects shell.js reports). */
-#tabstrip { display: flex; align-items: flex-end; height: 36px; padding: 0 0 0 6px; gap: 2px; background: var(--strip-bg, transparent);
-            color: var(--strip-fg, var(--bg-fg, var(--fg))); }
-#tabs { display: flex; flex: 0 1 0; min-width: 0; height: 100%; align-items: flex-end; gap: 2px;
-        overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#tabstrip { padding: 0 0 0 8px; gap: 2px; flex: none; }
+#tabs { flex: 0 1 0; min-width: 0; position: relative; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #tabs::-webkit-scrollbar { display: none; }
-/* 0.15.2: room for the active tab's glow at both ends of the row (it clips what overflows); the
-   negative margin keeps the tabs where they were (shell.js adds the padding to the row's width). */
+/* 0.15.2: room for the active tab's glow (and 0.32.0 its feet) at both ends of the row (it clips
+   what overflows); the negative margin keeps the tabs where they were (shell.js adds the padding
+   to the row's width). */
 #tabs { padding: 0 var(--tabs-pad); margin: 0 calc(-1 * var(--tabs-pad)); --tabs-pad: 10px; }
 /* 0.11.0 overflow: the row fades at an edge that has more tabs behind it; ‹ › scroll it and ▾
    lists every tab. They show only while the tabs do not fit. */
@@ -19,232 +22,103 @@ body { display: flex; flex-direction: column; background: var(--bg); }
 #tabs.fade-right { -webkit-mask-image: linear-gradient(to left, transparent 0, #000 28px); mask-image: linear-gradient(to left, transparent 0, #000 28px); }
 #tabs.fade-left.fade-right { -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
   mask-image: linear-gradient(to right, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%); }
-#tabstrip > .tabs-scroll { width: 24px; min-width: 24px; flex: none; align-self: center; padding: 0; }
+#tabstrip > .tabs-scroll { width: 24px; min-width: 24px; height: 24px; flex: none; align-self: center; padding: 0; }
 #tabstrip > .tabs-scroll:disabled { opacity: .35; }
-#tabstrip > #tablist { flex: none; align-self: center; }
-#tabstrip > #tablist.on { background: var(--bg-hover); }
+#tabstrip > #tablist { flex: none; align-self: center; width: 24px; min-width: 24px; height: 24px; padding: 0; }
 #tabstrip > .tb[hidden] { display: none; }
 /* Tabs prefer 256 DIP and shrink evenly to 72 (the active one to 120, with its close button);
    past that the row scrolls. */
+.tab { flex: 0 1 256px; min-width: 72px; }
 #tabs.narrow .tab.active { min-width: 120px; }
-.tab {
-  position: relative; display: flex; align-items: center; gap: 6px;
-  flex: 0 1 256px; min-width: 72px; height: 30px; padding: 0 6px 0 10px;
-  border-radius: 8px 8px 0 0; cursor: default; color: var(--fg-muted);
-}
-/* On a custom strip or background colour (0.7.0, R3) the inactive tabs use its readable text. */
-:root.custom-strip .tab:not(.active):not(.private) { color: var(--strip-fg, var(--bg-fg)); opacity: .85; }
-:root.custom-strip #tabstrip > .tb, :root.custom-strip #new-tab { color: var(--strip-fg, var(--bg-fg)); }
-/* Width changes slide (a tab closing or opening, frozen widths released); during a drag the
-   other tabs slide aside, and the dropped tab slides into its slot. */
-.tab { transition: flex-basis .16s ease, min-width .16s ease, padding .16s ease, opacity .16s ease, transform .17s ease; }
-.tab.closing, .tab.opening { min-width: 0; padding-left: 0; padding-right: 0; opacity: 0; overflow: hidden; }
-.tab.closing { pointer-events: none; }
-.tab.opening { flex-basis: 0; }
-@media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
-#tabs.no-anim .tab { transition: none; }
-.tab:hover { background: var(--bg-hover); }
-.tab.active { background: var(--bg-raised); color: var(--fg); box-shadow: 0 -1px 0 var(--border) inset; }
-.tab.sleeping .title, .tab.sleeping .favicon { opacity: .55; }
-/* The dragged tab follows the cursor at once (no transform transition), raised above the others. */
-.tab.dragging { z-index: 2; transition: flex-basis .16s ease, min-width .16s ease, padding .16s ease, opacity .16s ease, transform 0s; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
-.tab.settling { z-index: 2; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
-/* A tab dragged from another window, in the gap where it would land (0.11.1). */
-.tab.ghost { pointer-events: none; background: var(--bg-raised); color: var(--fg);
-  box-shadow: inset 0 0 0 2px var(--accent), 0 2px 8px rgba(0,0,0,.25); }
-.tab.drop-before::before, .tab.drop-after::after {
-  content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px; background: var(--accent);
-}
-.tab.drop-before::before { left: -2px; }
-.tab.drop-after::after { right: -2px; }
-.tab .favicon { width: 16px; height: 16px; flex: none; }
-.tab .spinner {
-  width: 14px; height: 14px; flex: none; border: 2px solid var(--border); border-top-color: var(--accent);
-  border-radius: 50%; animation: spin .8s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-.tab .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tab .private-mark { display: flex; }
-/* 0.15.0: the tab waits for an HTTP sign-in: a key on an accent disc (light and dark). */
-.tab .auth-badge { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none;
-                   border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
-.tab .auth-badge .icon { width: 12px; height: 12px; }
-.tab .audio { display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex: none; border: 0; border-radius: 4px;
-             background: none; color: var(--fg-muted); cursor: pointer; padding: 0; }
-.tab .audio:hover { background: var(--bg-hover); color: var(--fg); }
-.tab .audio .icon { width: 14px; height: 14px; }
-.tab .audio.muted { color: var(--fg-muted); opacity: .8; }
-.tab .close {
-  display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex: none;
-  border: 0; background: none; border-radius: 4px; padding: 0; color: var(--fg-muted);
-}
-.tab .close:hover { background: var(--bg-hover); color: var(--fg); }
-.tab .close .icon { width: 12px; height: 12px; }
 /* Narrow tabs: only the active (or hovered) tab keeps its close button. */
 #tabs.narrow .tab:not(.active):not(:hover) .close { display: none; }
 #tabs.narrow .tab { padding: 0 4px 0 8px; gap: 4px; }
-#newtab { flex: none; align-self: center; margin-top: 4px; }
+/* 0.32.0 motion (transform and opacity only): a new tab rises and fades in; a closed tab stays
+   where it was (taken out of the row) and fades out; the others slide to their new places
+   (shell.js flip). */
+.tab.opening { opacity: 0; transform: translateY(4px); }
+.tab.closing { position: absolute; bottom: 0; opacity: 0; transform: scale(.96); pointer-events: none; transition-duration: var(--k-fast); }
+.tab.closing::after { transition: none; }
+#tabs.no-anim .tab, #tabs.no-anim .tab::after { transition: none; }
+@media (prefers-reduced-motion: reduce) { .tab, .tab::after { transition: none; } }
+/* The dragged tab follows the cursor at once (no transform transition), raised above the others. */
+.tab.dragging { z-index: 2; transition: opacity var(--k-dur) var(--k-ease), transform 0s; }
+.tab.dragging::after { opacity: 1; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .28)); }
+.tab.settling { z-index: 2; }
+.tab.settling::after { opacity: 1; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .28)); }
+/* A tab dragged from another window, in the gap where it would land (0.11.1). */
+.tab.ghost { pointer-events: none; color: var(--k-bar-text); }
+.tab.ghost::after { opacity: 1; }
+.tab.ghost::before { opacity: 0; }
+.tab.ghost { box-shadow: inset 0 0 0 2px var(--accent); border-radius: var(--k-r) var(--k-r) 0 0; }
+.tab.ghost.private, html.inactive .tab.ghost.private { color: var(--private-ghost-fg); }
+/* Where a dragged bookmark or tab would land. */
+.tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+.tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+#newtab { flex: none; }
 #drag-space { flex: 1 0 40px; height: 100%; }
 
 /* ---- caption buttons (minimize, maximize/restore, close) ---- */
-#caption { display: flex; flex: none; align-self: flex-start; height: 36px; }
-.cap { display: flex; align-items: center; justify-content: center; width: 46px; height: 36px; border: 0;
-       padding: 0; background: none; color: var(--fg); }
+#caption { display: flex; flex: none; align-self: flex-start; height: var(--k-strip-h); }
+.cap { display: flex; align-items: center; justify-content: center; width: 46px; height: var(--k-strip-h); border: 0;
+       padding: 0; background: none; color: var(--strip-text); }
 .cap .icon { width: 10px; height: 10px; stroke-width: 1; }
-.cap.hover { background: var(--bg-hover); }
-.cap.pressed { background: var(--border); }
+.cap.hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.cap.pressed { background: color-mix(in srgb, currentColor 18%, transparent); }
 .cap.close.hover { background: #c42b1c; color: #fff; }
 .cap.close.pressed { background: #c94f4f; color: #fff; }
-/* Low specificity (0.15.2): a styled strip's own text colour wins (the muted theme colour was
-   unreadable on a gradient while the window was in the background). */
-html.inactive .cap, html.inactive .tab:not(.active) { color: var(--fg-muted); }
+html.inactive .cap:not(.hover) { color: color-mix(in srgb, var(--strip-text) 56%, transparent); }
 html.fullscreen #caption, html.fullscreen #drag-space { display: none; }
 
 /* ---- toolbar ---- */
-/* Appearance options (0.6.0): optional colours, compact density, square tabs, hidden items. */
-:root.compact #tabstrip { height: 30px; }
-:root.compact .tab { height: 28px; padding: 0 6px 0 8px; }
-:root.compact #toolbar { height: 34px; }
-:root.square-tabs .tab { border-radius: 0; }
-/* 0.15.0 styles (classes and variables from shell.js applyAppearance). --grad is fixed to the
-   window, so the strip, the toolbar and the active tab show one continuous gradient; --grad-fg
-   and --ombre-fg are the readable text on it (core::color). Glass: translucent bars over a soft
-   accent backdrop inside the shell, blurred (the shell is an opaque engine view: no desktop
-   shows through). The active tab: surface --on-bg, text --on-fg, marker --on-mark, ring and glow. */
-:root { --grad-fill: var(--grad, linear-gradient(90deg, var(--accent), var(--accent))); --ombre-veil: rgba(0,0,0,.22); --ombre-veil-hover: rgba(0,0,0,.11);
-  --strip-text: var(--strip-fg, var(--bg-fg, var(--fg)));
-  --glass-strip: color-mix(in srgb, var(--strip-bg, var(--bg)) 46%, transparent);
-  --glass-bar: color-mix(in srgb, var(--toolbar-bg, var(--bg-raised)) 64%, transparent);
-  --on-bg: var(--bg-raised); --on-fg: var(--fg); --on-mark: none; --on-ring: 0 -1px 0 var(--border) inset; --on-glow: 0 0 transparent; }
-:root.shape-rounded .tab { border-radius: var(--tab-radius, 8px) var(--tab-radius, 8px) 0 0; }
-:root.shape-pill .tab { border-radius: 13px; height: 26px; margin-bottom: 4px; }
-:root.compact.shape-pill .tab { height: 24px; margin-bottom: 2px; border-radius: 12px; }
-:root.shape-pill { --on-ring: 0 0 0 1px var(--border) inset; }
-:root.tabs-gradient { --strip-text: var(--grad-fg); }
-:root.tabs-gradient #tabstrip { background: var(--grad-fill) fixed; }
-:root.tabs-glass #tabstrip { background: var(--glass-strip); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
-:root.bar-gradient #toolbar { background: var(--grad-fill) fixed; color: var(--grad-fg); }
-:root.bar-gradient #bookmarks-bar { background: var(--grad-fill) fixed; color: var(--grad-fg); }
-:root.bar-gradient :is(.bm, .bm-more, .bm-empty) { color: inherit; }
-:root:is(.bar-gradient, .bar-glass) :is(.bm:hover, .bm.on, .bm-more:hover, .bm-more.on) { background: color-mix(in srgb, currentColor 15%, transparent); }
-:root.bar-glass #toolbar, :root.bar-glass #bookmarks-bar { background: var(--glass-bar); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
-:root:is(.tabs-glass, .bar-glass) body {
-  background: radial-gradient(34% 190% at 10% 0%, color-mix(in srgb, var(--accent) 55%, transparent), transparent 72%),
-    radial-gradient(26% 150% at 46% 100%, hsl(from var(--accent) calc(h + 40) s l / .42), transparent 72%),
-    radial-gradient(30% 200% at 88% 10%, hsl(from var(--accent) calc(h - 50) s l / .36), transparent 72%), var(--bg); }
-/* Text and hovers on a styled strip: the inactive tabs, the strip's buttons and the caption. */
-:root.tabs-gradient .tab:not(.active):not(.private), :root.tabs-gradient #tabstrip > .tb, :root.tabs-gradient .cap:not(.hover) { color: var(--grad-fg); opacity: 1; }
-:root.tabs-gradient.inactive .tab:not(.active):not(.private), :root.tabs-gradient.inactive .cap { color: var(--grad-fg); opacity: .75; }
-:root.tabs-ombre .tab:not(.active):not(.private) { background: linear-gradient(var(--ombre-veil), var(--ombre-veil)), var(--grad-fill);
-  background-attachment: scroll, fixed; color: var(--ombre-fg); opacity: 1; }
-:root.tabs-ombre .tab:not(.active):not(.private):hover { background: linear-gradient(var(--ombre-veil-hover), var(--ombre-veil-hover)), var(--grad-fill);
-  background-attachment: scroll, fixed; }
-:root:is(.tabs-gradient, .tabs-glass) .tab:not(.active):hover, :root:is(.tabs-gradient, .tabs-glass) #tabstrip > .tb:hover:not(:disabled),
-:root:is(.tabs-gradient, .tabs-glass) .cap.hover:not(.close), :root:is(.bar-gradient, .bar-glass) #toolbar > .tb:hover:not(:disabled),
-:root:is(.bar-gradient, .bar-glass) #toolbar > .tb.on, :root:is(.bar-gradient, .bar-glass) #ext-actions .tb:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
-:root:is(.tabs-gradient, .tabs-ombre, .bar-gradient) .tab :is(.close, .audio) { color: inherit; }
-:root:is(.tabs-gradient, .tabs-ombre, .bar-gradient) .tab :is(.close, .audio):hover { background: color-mix(in srgb, currentColor 18%, transparent); color: inherit; }
-/* The active tab: filled with the toolbar's surface (so it joins the toolbar), or a tint with an
-   accent underline or outline; on an ombre strip it shows its slice at full strength. */
-:root.bar-gradient { --on-bg: var(--grad-fill) fixed; --on-fg: var(--grad-fg); }
-:root.bar-glass { --on-bg: var(--glass-bar); }
-:root:is(.hl-underline, .hl-outline, .hl-none) { --on-bg: color-mix(in srgb, currentColor 11%, transparent); --on-fg: var(--strip-text); --on-ring: 0 0 transparent; }
-:root.hl-underline { --on-mark: linear-gradient(var(--accent), var(--accent)) center bottom / calc(100% - 16px) 3px no-repeat; }
-:root.hl-outline { --on-ring: inset 0 0 0 var(--outline-w, 2px) var(--outline-c, var(--accent)); }
-:root.hl-none { --on-bg: transparent; }
-:root.tabs-ombre { --on-bg: var(--grad-fill) fixed; --on-fg: var(--grad-fg); }
-:root.accent-glow { --on-glow: 0 0 10px 1px color-mix(in srgb, var(--accent) 65%, transparent); }
-.tab.active:not(.private):not(.ghost) { background: var(--on-mark), var(--on-bg); color: var(--active-tab-text, var(--on-fg)); }
-/* 0.15.2: the user's colour for the other tabs' titles wins over every strip style, focused or not
-   (0.16.0: on private tabs too). */
-:root.tab-text #tabs .tab:not(.active) { color: var(--tab-text); opacity: 1; }
-/* 0.16.0: private tabs. The title's colour per state comes from the host (core::color picks
-   the first purple, or else plain text colour, that reaches WCAG AA on what is drawn behind
-   that state; shell.js sets --private-l-* for the light theme and --private-d-* for the dark
-   one). The fallbacks are the colours of the default look. A private tab lies flat on the
-   strip (no ombre slice, no dimming in a background window); hovered on a gradient or glass
-   strip it gets a veil that keeps the title readable; active, it is filled with --private-bg.
-   The mask icon and the buttons on a styled strip take the title's colour. */
-:root { --private-fg: var(--private-l-fg, var(--private)); --private-hover-fg: var(--private-l-hover-fg, var(--private));
-  --private-hover-bg: var(--private-l-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-l-active-fg, var(--private));
-  --private-ghost-fg: var(--private-l-ghost-fg, var(--private)); }
-:root.dark { --private-fg: var(--private-d-fg, #a78bfa); --private-hover-fg: var(--private-d-hover-fg, #c4b5fd);
-  --private-hover-bg: var(--private-d-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
-  --private-ghost-fg: var(--private-d-ghost-fg, #a78bfa); }
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) { --private-fg: var(--private-d-fg, #a78bfa); --private-hover-fg: var(--private-d-hover-fg, #c4b5fd);
-    --private-hover-bg: var(--private-d-hover-bg, var(--bg-hover)); --private-active-fg: var(--private-d-active-fg, #a78bfa);
-    --private-ghost-fg: var(--private-d-ghost-fg, #a78bfa); }
-}
-.tab.private, html.inactive .tab.private:not(.active) { color: var(--private-fg); }
-:root .tab.private:not(.active):hover { background: var(--private-hover-bg); color: var(--private-hover-fg); }
-.tab.private.active { background: var(--private-bg); color: var(--active-tab-text, var(--private-active-fg)); }
-.tab.ghost.private, html.inactive .tab.ghost.private { color: var(--private-ghost-fg); }
-.tab.active:not(.ghost):not(.dragging):not(.settling) { box-shadow: var(--on-ring), var(--on-glow); }
-#downloads.off, #zoom.off { display: none !important; }
-#media-chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; height: 20px; border-radius: 10px; background: #dc2626; color: #fff; margin-right: 4px; }
-#media-chip .icon { width: 13px; height: 13px; stroke: #fff; }
-#media-chip[hidden] { display: none; }
-#toolbar { display: flex; align-items: center; height: 40px; padding: 0 6px; gap: 2px; background: var(--toolbar-bg, var(--bg-raised));
-           border-bottom: 1px solid var(--border); color: var(--toolbar-fg, var(--fg)); }
+#toolbar { flex: none; }
 /* The toolbar's buttons take its readable text colour (0.7.0, R3); the address field keeps the theme's. */
 #toolbar > .tb, #toolbar > #ext-actions .tb, #toolbar > #downloads, #toolbar > #menu { color: inherit; }
 /* 0.7.2 (R13): an update is available. */
-#menu { position: relative; }
 #menu.has-update::after { content: ''; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%;
-                          background: var(--accent); box-shadow: 0 0 0 2px var(--bg-raised); pointer-events: none; }
-.tb { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 32px; height: 32px; border: 0;
-      border-radius: 6px; background: none; padding: 0 6px; cursor: pointer; color: var(--fg); position: relative; }
-.tb:hover:not(:disabled) { background: var(--bg-hover); }
-.tb:disabled { opacity: .35; cursor: default; }
-.tb.small { min-width: 26px; height: 26px; }
-.tb.on { background: var(--bg-hover); }
+                          background: var(--accent); box-shadow: 0 0 0 2px var(--k-surface); pointer-events: none; }
 #pip.active { color: var(--accent); }
 #ext-actions { display: inline-flex; gap: 2px; }
-.ext-action { position: relative; }
 .ext-action img { width: 16px; height: 16px; display: block; }
 .ext-action .ext-letter { font-size: 12px; font-weight: 700; }
-.ext-action .ext-badge { position: absolute; right: -2px; bottom: -2px; font-size: 9px; line-height: 12px; min-width: 12px; padding: 0 3px; border-radius: 6px; background: #c62828; color: #fff; }
-#star.bookmarked .icon { fill: #f59e0b; stroke: #f59e0b; }
-#omnibox { flex: 1; display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 6px; padding: 0 4px 0 10px;
-           background: var(--bg); border: 1px solid transparent; border-radius: 16px; }
+.ext-action .ext-badge { position: absolute; right: -2px; bottom: -2px; font-size: 9px; line-height: 12px; min-width: 12px; padding: 0 3px;
+  border-radius: 6px; background: #c62828; color: #fff; }
 /* 0.15.4: in a narrow window the address field gives way first (the omnibox may shrink below
    its content). 0.31.0: then the optional buttons move to the overflow (puzzle) menu, never out
    of reach (shell.js fitToolbar); Back, Forward, Reload and the ⋮ menu always stay. */
-#omnibox { min-width: 0; }
 #toolbar .ovf { display: none !important; }
-#overflow.on { background: var(--bg-hover); }
-#omnibox:focus-within { border-color: var(--accent); background: var(--bg-raised); }
-#omnibox.private { background: var(--private-bg); }
+#downloads.off, #zoom.off { display: none !important; }
 #address-wrap { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; align-self: stretch; }
-#address { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--fg); font: inherit; font-size: 1.077rem; -webkit-user-drag: none; }
+#address { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--fg); font: inherit; font-size: 1.077rem;
+  -webkit-user-drag: none; }
+#address::placeholder { color: var(--fg-muted); }
 /* The formatted address over the unfocused field (same font, same place; never takes a click). */
 #address-display { position: absolute; inset: 0; display: flex; align-items: center; overflow: hidden; white-space: pre; pointer-events: none;
   font: inherit; font-size: 1.077rem; color: var(--fg-muted); }
 #address-display[hidden] { display: none; }
 #address-display .host { color: var(--fg); }
 #address.formatted { color: transparent; }
-#site-icon { display: flex; color: var(--fg-muted); }
-#site-icon.secure { color: #16a34a; }
-#private-badge { display: flex; align-items: center; gap: 4px; padding: 1px 8px 1px 4px; border-radius: 10px;
-                 background: var(--private); color: #fff; font-size: 0.923rem; }
+#private-badge { display: flex; align-items: center; gap: 4px; flex: none; height: calc(var(--k-chip) - 2px); padding: 0 8px 0 5px;
+  border-radius: 999px; background: var(--private); color: #fff; font-size: 0.846rem; font-weight: 600; }
+#private-badge .icon { width: 14px; height: 14px; }
 #private-badge[hidden] { display: none; }
+#media-chip { display: inline-flex; align-items: center; gap: 2px; flex: none; padding: 0 6px; height: 20px; border-radius: 10px;
+  background: #dc2626; color: #fff; }
+#media-chip .icon { width: 13px; height: 13px; stroke: #fff; }
+#media-chip[hidden] { display: none; }
 #shield .icon { color: #ea580c; }
-#shield.allowed .icon { color: var(--fg-muted); }
-#shield-count { position: absolute; right: 0; bottom: 2px; min-width: 15px; padding: 0 3px; border-radius: 8px;
-                background: #ea580c; color: #fff; font-size: 10px; line-height: 14px; text-align: center; }
+#shield.allowed .icon { color: inherit; opacity: .7; }
+#shield-count { background: #ea580c; color: #fff; }
 #shield-count[hidden] { display: none; }
 /* 0.30.0: the cast button, shown only while a tab casts (in the accent colour). */
 #cast[hidden] { display: none; }
 #cast .icon { color: var(--accent); }
-#cast.open { background: var(--bg-hover); }
 /* 0.14.0: the VPN button (before the shield, only when turned on in Settings). Its state is a
    colour and a dot: off (plain), connecting (amber, pulsing), on (green), error (red). */
 #vpn[hidden] { display: none; }
 #vpn.on:not(.open):not(:hover) { background: none; }
-#vpn.open { background: var(--bg-hover); }
-#vpn-dot { position: absolute; right: 5px; bottom: 6px; width: 7px; height: 7px; border-radius: 50%; display: none;
-           box-shadow: 0 0 0 2px var(--toolbar-bg, var(--bg-raised)); pointer-events: none; }
+#vpn-dot { position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-radius: 50%; display: none;
+           box-shadow: 0 0 0 2px var(--k-surface); pointer-events: none; }
 #vpn { --vpn-on: #16a34a; }
 :root.dark #vpn { --vpn-on: #4ade80; }
 @media (prefers-color-scheme: dark) { :root:not(.light) #vpn { --vpn-on: #4ade80; } }
@@ -259,7 +133,7 @@ html.fullscreen #caption, html.fullscreen #drag-space { display: none; }
 /* 0.12.0: the AI agent button (next to the shield) and the running-macro indicator. */
 #agent[hidden], #macro-run[hidden] { display: none; }
 #agent.on .icon { color: var(--accent); }
-#macro-run { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 2px 0 8px; margin: 0 2px;
+#macro-run { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 26px; padding: 0 2px 0 8px; margin: 0 2px;
              border-radius: 13px; background: var(--accent); color: var(--accent-fg); font-size: 0.923rem; max-width: 180px; }
 #macro-run .icon { width: 15px; height: 15px; flex: none; }
 #macro-run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -267,61 +141,42 @@ html.fullscreen #caption, html.fullscreen #drag-space { display: none; }
 #macro-run #macro-stop:hover { background: color-mix(in srgb, var(--accent-fg) 22%, transparent); }
 #macro-run #macro-stop:focus-visible { outline: 2px solid var(--accent-fg); outline-offset: -2px; }
 
-/* ---- zoom chip ---- */
-.chip { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: var(--bg-raised);
-        color: var(--fg); font-size: 0.923rem; cursor: pointer; }
-.chip:hover { background: var(--bg-hover); }
-
-/* ---- find bar ---- */
-#findbar { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 4px 0 10px; margin-right: 4px;
-           border: 1px solid var(--accent); border-radius: 16px; background: var(--bg-raised); }
+/* ---- find bar (the address field's look) ---- */
+#findbar { display: flex; align-items: center; gap: 2px; flex: none; height: var(--k-field-h); padding: 0 4px 0 12px; margin-right: 4px;
+           border-radius: calc(var(--k-field-h) / 2); background: var(--bg-raised); color: var(--fg); box-shadow: 0 0 0 2px var(--accent); }
 #findbar[hidden] { display: none; }
 #find { width: 180px; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
 #find-count { min-width: 48px; color: var(--fg-muted); font-size: 0.923rem; text-align: right; font-variant-numeric: tabular-nums; }
+#findbar.nomatch { box-shadow: 0 0 0 2px var(--danger); }
 #findbar.nomatch #find-count { color: var(--danger); }
 
 /* ---- bookmarks bar ---- */
+#bookmarks-bar { flex: none; }
+#bookmarks-bar[hidden] { display: none; }
 /* The page dragged from the address bar: a chip follows the cursor. */
 #url-chip { position: fixed; z-index: 20; max-width: 240px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 12px;
   background: var(--bg-raised); color: var(--fg); font-size: 0.923rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
-#bookmarks-bar { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px; overflow: hidden;
-                 background: var(--bg-raised); border-bottom: 1px solid var(--border); }
-#bookmarks-bar[hidden] { display: none; }
-/* 0.20.1: no lines under the bars (the line keeps its pixel, so nothing moves; the bar's fill shows in it). */
-:root.no-bar-borders #toolbar, :root.no-bar-borders #bookmarks-bar { border-bottom-color: transparent; }
-.bm { display: flex; align-items: center; gap: 6px; max-width: 180px; height: 24px; padding: 0 8px; border: 0;
-      border-radius: 12px; background: none; color: var(--fg); font: inherit; font-size: 0.923rem; cursor: pointer; flex: none; }
-.bm:hover, .bm.on { background: var(--bg-hover); }
-.bm img, .bm .icon { width: 16px; height: 16px; flex: none; }
-.bm .folder-icon { color: #d97706; }
-.bm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bm-empty { color: var(--fg-muted); font-size: 0.923rem; padding: 0 6px; }
-.bm { position: relative; }
-.bm.dragging { opacity: .4; }
-.bm.drop-into { background: var(--bg-hover); box-shadow: 0 0 0 2px var(--accent) inset; }
+.bm-empty { color: inherit; opacity: .7; font-size: 0.923rem; padding: 0 6px; }
+.bm.dragging { opacity: .45; }
+.bm.drop-into, .bm-more.drop-into { background: var(--accent-soft); box-shadow: 0 0 0 1.5px var(--accent) inset; }
 .bm.drop-before::before, .bm.drop-after::after {
   content: ''; position: absolute; top: 3px; bottom: 3px; width: 2px; background: var(--accent); border-radius: 1px; }
 .bm.drop-before::before { left: -2px; }
 .bm.drop-after::after { right: -2px; }
 /* 0.7.2 (R10): items that do not fit are in the "»" dropdown at the right end. */
 .bm.overflowed { display: none; }
-.bm-more { flex: none; margin-left: auto; height: 24px; min-width: 28px; padding: 0 8px; border: 0; border-radius: 12px; background: none;
-           color: var(--fg-muted); font: inherit; font-size: 1.077rem; line-height: 1; cursor: pointer; }
-.bm-more:hover, .bm-more.on { background: var(--bg-hover); color: var(--fg); }
-.bm-more.drop-into { background: var(--bg-hover); box-shadow: 0 0 0 2px var(--accent) inset; }
 
 /* ---- downloads button ---- */
-#downloads .badge { position: absolute; right: 0; bottom: 2px; min-width: 15px; padding: 0 3px; border-radius: 8px;
-                    background: var(--accent); color: var(--accent-fg); font-size: 10px; line-height: 14px; text-align: center; }
+#downloads .badge { background: var(--accent); color: var(--accent-fg); }
 #downloads.idle .badge { display: none; }
 /* A download just started: the button pulses (the glyph flew in natively). */
-@keyframes dl-pulse { 0% { transform: scale(1); } 35% { transform: scale(1.35); background: var(--bg-hover); } 100% { transform: scale(1); } }
-#downloads.pulse { animation: dl-pulse 600ms ease-out; }
-@media (prefers-reduced-motion: reduce) { #downloads.pulse { animation: none; background: var(--bg-hover); } }
+@keyframes dl-pulse { 0% { transform: scale(1); } 35% { transform: scale(1.3); } 100% { transform: scale(1); } }
+#downloads.pulse { animation: dl-pulse 600ms ease-out; background: var(--k-hover); }
+@media (prefers-reduced-motion: reduce) { #downloads.pulse { animation: none; } }
 
 /* The active tab's docked DevTools: dock side and close. */
-#devtools-ctl { display: flex; align-items: center; gap: 1px; margin: 0 4px; padding: 0 2px; border: 1px solid var(--border); border-radius: 6px; }
+#devtools-ctl { display: flex; align-items: center; gap: 1px; margin: 0 4px; padding: 0 2px; border: 1px solid var(--k-line); border-radius: 999px; }
 #devtools-ctl[hidden] { display: none; }
 
 /* 0.12.0: a toast from a userscript or a macro: one line over the middle of the tab row, a few
@@ -333,5 +188,4 @@ html.fullscreen #caption, html.fullscreen #drag-space { display: none; }
 #shell-toast[hidden] { display: none; }
 
 /* 0.25.3: a changed login waits on this site (the key offers "Update password?"). */
-#key.offer { position: relative; }
-#key.offer::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#key.offer::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

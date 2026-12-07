@@ -8,6 +8,7 @@
 <title>Settings</title>
 <link rel="stylesheet" href="shared/common.css">
 <link rel="stylesheet" href="shared/page.css">
+<link rel="stylesheet" href="shared/chrome.css">
 <link rel="stylesheet" href="settings.css">
 </head>
 <body>
@@ -568,65 +569,200 @@
   </section>
 
   <!-- ================================================================ Appearance -->
-  <section class="panel" data-tab="appearance" data-section="appearance theme dark light zoom">
+  <section class="panel" data-tab="appearance" data-section="appearance theme dark light zoom style look colours colors">
     <h2 class="panel-title">Appearance</h2>
-    <div class="card group">
-      <h3>Theme</h3>
-      <div class="row setting" data-keywords="theme system light dark">
-        <div class="text"><span class="label">Colours</span><p class="desc">System follows Windows' app mode.</p></div>
-        <div class="control radios" role="radiogroup" aria-label="Theme">
-          <label><input type="radio" name="theme" value="system"> System</label>
-          <label><input type="radio" name="theme" value="light"> Light</label>
-          <label><input type="radio" name="theme" value="dark"> Dark</label>
+    <!-- 0.32.0: one editor. The theme and a live preview of the browser's bars, the styles, then
+         every part of the look grouped by where it shows. Krunk's own pages follow the theme only. -->
+    <svg class="sprite" width="0" height="0" aria-hidden="true">
+      <symbol id="a-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+      <symbol id="a-forward" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+      <symbol id="a-reload" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+      <symbol id="a-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+      <symbol id="a-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+      <symbol id="a-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+      <symbol id="a-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></symbol>
+      <symbol id="a-menu" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></symbol>
+      <symbol id="a-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="a-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+      <symbol id="a-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+      <symbol id="a-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+      <symbol id="a-min" viewBox="0 0 10 10"><path d="M0 5.5h10"/></symbol>
+      <symbol id="a-max" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"/></symbol>
+      <symbol id="a-x" viewBox="0 0 10 10"><path d="M.5 .5l9 9M9.5 .5l-9 9"/></symbol>
+    </svg>
+    <div class="card group" id="look-theme-card" data-keywords="theme preview">
+      <div class="row setting look-theme" data-keywords="theme mode system default light dark colours colors">
+        <div class="text"><span class="label">Theme</span><p class="desc">Default follows Windows' app mode. Krunk's own pages always follow the theme.</p></div>
+        <div class="control"><div class="seg seg-theme" role="radiogroup" aria-label="Theme">
+          <label><input type="radio" name="theme" value="system"><span>Default</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </div></div>
+      </div>
+      <div class="look-preview-wrap" aria-label="Preview of the browser's bars" role="img">
+        <div class="kc look-preview" id="look-preview">
+          <div class="k-strip">
+            <div class="k-tabs">
+              <div class="tab"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#0ea5e9"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span class="title">Inbox – Mail</span><span class="close"><svg class="icon"><use href="#a-close"/></svg></span></div>
+              <div class="tab active"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#db2777"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span class="title">Krunk – a fast, private browser</span><span class="close"><svg class="icon"><use href="#a-close"/></svg></span></div>
+              <div class="tab"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#84cc16"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span class="title">Release notes</span><span class="close"><svg class="icon"><use href="#a-close"/></svg></span></div>
+            </div>
+            <span class="tb k-newtab"><svg class="icon"><use href="#a-plus"/></svg></span>
+            <span class="pv-space"></span>
+            <span class="pv-caption"><svg class="icon"><use href="#a-min"/></svg><svg class="icon"><use href="#a-max"/></svg><svg class="icon"><use href="#a-x"/></svg></span>
+          </div>
+          <div class="k-bar">
+            <span class="tb"><svg class="icon"><use href="#a-back"/></svg></span>
+            <span class="tb pv-disabled"><svg class="icon"><use href="#a-forward"/></svg></span>
+            <span class="tb"><svg class="icon"><use href="#a-reload"/></svg></span>
+            <span class="k-omni"><span class="k-site"><svg class="icon"><use href="#a-lock"/></svg></span><span class="k-url"><b>kruxsys.com</b>/projects/krunk</span><span class="tb small k-star bookmarked"><svg class="icon"><use href="#a-star"/></svg></span></span>
+            <span class="tb"><svg class="icon"><use href="#a-download"/></svg></span>
+            <span class="tb pv-shield"><svg class="icon"><use href="#a-shield"/></svg></span>
+            <span class="tb"><svg class="icon"><use href="#a-menu"/></svg></span>
+          </div>
+          <div class="k-bmbar">
+            <span class="bm"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#f97316"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span>News</span></span>
+            <span class="bm"><svg class="icon folder-icon"><use href="#a-folder"/></svg><span>Work</span><svg class="icon chev"><use href="#a-chevron"/></svg></span>
+            <span class="bm"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#22d3ee"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span>KruxSYS</span></span>
+            <span class="bm"><svg class="icon favicon" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7.5" fill="#a855f7"/><circle cx="8" cy="8" r="3" fill="#fff" opacity=".85"/></svg><span>Maps</span></span>
+          </div>
         </div>
       </div>
     </div>
-    <div class="card group" data-keywords="accent colour color toolbar tab strip background density compact font size rounded square tabs toolbar items downloads zoom">
-      <h3>Colours and layout</h3>
-      <div class="row setting" data-keywords="accent colour color custom">
-        <div class="text"><label for="appearance.accent">Accent colour</label><p class="desc">Links, highlights and the active toggle. Text on it stays readable.</p>
-          <p class="field-error" data-error-for="appearance.accent"></p></div>
-        <div class="control"><input type="text" id="appearance.accent" data-key="appearance.accent" data-picker="accent" placeholder="#2563eb" size="8" spellcheck="false"></div>
+
+    <div class="card group" id="style-card" data-keywords="style preset look gallery">
+      <div class="row setting column look-styles" data-keywords="style styles preset presets look gallery default classic sunset ocean glass mono aurora midnight forest ember candy frost neon synthwave matrix graphite citrus mint sakura coffee royal">
+        <div class="text look-head"><span class="label">Style</span><span id="look-status" class="look-status" aria-live="polite">Default</span></div>
+        <div id="preset-gallery" class="preset-gallery" role="radiogroup" aria-label="Styles"></div>
+        <p class="field-error" data-error-for="appearance.preset"></p><p class="field-error" data-error-for="appearance.presetBase"></p>
       </div>
-      <div class="row setting" data-keywords="toolbar colour color custom">
-        <div class="text"><label for="appearance.toolbarColor">Toolbar colour</label><p class="desc">The bar with the address field.</p>
-          <p class="field-error" data-error-for="appearance.toolbarColor"></p></div>
-        <div class="control"><input type="text" id="appearance.toolbarColor" data-key="appearance.toolbarColor" data-picker="surface" placeholder="#ffffff" size="8" spellcheck="false"></div>
+    </div>
+
+    <div class="card group" id="look-customize" data-keywords="customize colours colors">
+      <h3>Customize</h3>
+      <fieldset class="look-group" id="group-accent" data-group="accent">
+        <legend><span>Accent</span><button type="button" class="link reset-group" data-group="accent">Reset</button></legend>
+        <div class="row setting" data-keywords="accent colour color custom links highlight toggle">
+          <div class="text"><label for="appearance.accent">Accent colour</label><p class="desc">The address field's focus ring, links, highlights and toggles, here and on Krunk's pages.</p>
+            <p class="field-error" data-error-for="appearance.accent"></p></div>
+          <div class="control"><input type="text" id="appearance.accent" data-key="appearance.accent" data-picker="accent" placeholder="Auto" size="8" spellcheck="false"></div>
+        </div>
+      </fieldset>
+      <fieldset class="look-group" id="group-strip" data-group="strip">
+        <legend><span>Tab strip</span><button type="button" class="link reset-group" data-group="strip">Reset</button></legend>
+        <div class="row setting" data-keywords="tab strip style fill solid gradient ombre glass translucent blur">
+          <div class="text"><span class="label">Fill</span><p class="desc">Ombre spreads the gradient across the tabs.</p></div>
+          <div class="control"><div class="seg" role="radiogroup" id="appearance.tabStyle" data-key="appearance.tabStyle" aria-label="Tab strip fill"><button type="button" role="radio" data-value="solid">Solid</button><button type="button" role="radio" data-value="gradient">Gradient</button><button type="button" role="radio" data-value="ombre">Ombre</button><button type="button" role="radio" data-value="glass">Glass</button></div></div>
+        </div>
+        <div class="row setting" id="strip-color-row" data-keywords="tab strip colour color custom">
+          <div class="text"><label for="appearance.stripColor">Strip colour</label>
+            <p class="field-error" data-error-for="appearance.stripColor"></p></div>
+          <div class="control"><input type="text" id="appearance.stripColor" data-key="appearance.stripColor" data-picker="surface" placeholder="Auto" size="8" spellcheck="false"></div>
+        </div>
+        <div class="row setting" data-keywords="background window frame colour color custom behind tabs">
+          <div class="text"><label for="appearance.backgroundColor">Window colour</label><p class="desc">Behind the tabs. Krunk's pages keep the theme's background.</p>
+            <p class="field-error" data-error-for="appearance.backgroundColor"></p></div>
+          <div class="control"><input type="text" id="appearance.backgroundColor" data-key="appearance.backgroundColor" data-picker="surface" placeholder="Auto" size="8" spellcheck="false"></div>
+        </div>
+        <div class="gradient-slot" data-slot="strip"></div>
+      </fieldset>
+      <fieldset class="look-group" id="group-toolbar" data-group="toolbar">
+        <legend><span>Toolbar &amp; address bar</span><button type="button" class="link reset-group" data-group="toolbar">Reset</button></legend>
+        <div class="row setting" data-keywords="toolbar style fill solid gradient glass translucent address bar">
+          <div class="text"><span class="label">Fill</span><p class="desc">The bookmarks bar takes the same fill.</p>
+            <p class="field-error" data-error-for="appearance.toolbarStyle"></p></div>
+          <div class="control"><div class="seg" role="radiogroup" id="appearance.toolbarStyle" data-key="appearance.toolbarStyle" aria-label="Toolbar fill"><button type="button" role="radio" data-value="solid">Solid</button><button type="button" role="radio" data-value="gradient">Gradient</button><button type="button" role="radio" data-value="glass">Glass</button></div></div>
+        </div>
+        <div class="row setting" id="toolbar-color-row" data-keywords="toolbar colour color custom address bar">
+          <div class="text"><label for="appearance.toolbarColor">Toolbar colour</label><p class="desc">The bar with the address field; the active tab takes it too.</p>
+            <p class="field-error" data-error-for="appearance.toolbarColor"></p></div>
+          <div class="control"><input type="text" id="appearance.toolbarColor" data-key="appearance.toolbarColor" data-picker="surface" placeholder="Auto" size="8" spellcheck="false"></div>
+        </div>
+        <div class="gradient-slot" data-slot="toolbar"></div>
+      </fieldset>
+      <div class="gradient-home" hidden>
+        <div class="gradient-editor" id="gradient-editor">
+          <div class="row setting gradient-row" id="gradient-colors-row" data-keywords="gradient colours colors stops ombre">
+            <div class="text"><span class="label">Gradient</span><p class="desc">Two or three colours (the middle one is optional), shared by the tab strip and the toolbar. Auto follows the accent colour.</p>
+              <p class="field-error" data-error-for="appearance.gradientFrom"></p><p class="field-error" data-error-for="appearance.gradientVia"></p><p class="field-error" data-error-for="appearance.gradientTo"></p></div>
+            <div class="control">
+              <input type="text" id="appearance.gradientFrom" data-key="appearance.gradientFrom" data-picker="gradient" placeholder="Auto" size="8" spellcheck="false" aria-label="First colour">
+              <input type="text" id="appearance.gradientVia" data-key="appearance.gradientVia" data-picker="gradient" placeholder="None" size="8" spellcheck="false" aria-label="Middle colour">
+              <input type="text" id="appearance.gradientTo" data-key="appearance.gradientTo" data-picker="gradient" placeholder="Auto" size="8" spellcheck="false" aria-label="Last colour">
+            </div>
+          </div>
+          <div class="row setting gradient-row" id="gradient-angle-row" data-keywords="gradient angle direction">
+            <div class="text"><label for="appearance.gradientAngle">Gradient angle</label>
+              <p class="field-error" data-error-for="appearance.gradientAngle"></p></div>
+            <div class="control"><input type="range" id="appearance.gradientAngle" data-key="appearance.gradientAngle" data-type="number" min="0" max="360" step="15"><span class="unit" id="gradient-angle-value"></span></div>
+          </div>
+          <button type="button" class="link reset-group reset-gradient" data-group="gradient">Reset the gradient</button>
+        </div>
       </div>
-      <div class="row setting" data-keywords="tab strip colour color custom">
-        <div class="text"><label for="appearance.stripColor">Tab strip colour</label>
-          <p class="field-error" data-error-for="appearance.stripColor"></p></div>
-        <div class="control"><input type="text" id="appearance.stripColor" data-key="appearance.stripColor" data-picker="surface" placeholder="#f3f4f6" size="8" spellcheck="false"></div>
-      </div>
-      <div class="row setting" data-keywords="background frame colour color custom">
-        <div class="text"><label for="appearance.backgroundColor">Background colour</label><p class="desc">Behind the tab strip and Krunk's own pages.</p>
-          <p class="field-error" data-error-for="appearance.backgroundColor"></p></div>
-        <div class="control"><input type="text" id="appearance.backgroundColor" data-key="appearance.backgroundColor" data-picker="surface" placeholder="#f3f4f6" size="8" spellcheck="false"></div>
-      </div>
-      <div class="row setting" data-keywords="density compact normal tab strip">
-        <div class="text"><label for="appearance.density">Tab strip density</label></div>
-        <div class="control"><select id="appearance.density" data-key="appearance.density"><option value="normal">Normal</option><option value="compact">Compact</option></select></div>
+      <fieldset class="look-group" id="group-active" data-group="active">
+        <legend><span>Active tab</span><button type="button" class="link reset-group" data-group="active">Reset</button></legend>
+        <div class="row setting" data-keywords="active tab highlight fill filled underline outline none">
+          <div class="text"><span class="label">Highlight</span><p class="desc">None leaves only the title (and the glow) to mark it.</p></div>
+          <div class="control"><div class="seg" role="radiogroup" id="appearance.activeHighlight" data-key="appearance.activeHighlight" aria-label="Active tab highlight"><button type="button" role="radio" data-value="fill">Filled</button><button type="button" role="radio" data-value="underline">Underline</button><button type="button" role="radio" data-value="outline">Outline</button><button type="button" role="radio" data-value="none">None</button></div></div>
+        </div>
+        <div class="row setting" id="outline-row" data-keywords="active tab outline border colour color width thickness">
+          <div class="text"><span class="label">Outline</span><p class="desc">Its colour (Auto: the accent colour) and thickness.</p>
+            <p class="field-error" data-error-for="appearance.activeOutlineColor"></p><p class="field-error" data-error-for="appearance.activeOutlineWidth"></p></div>
+          <div class="control">
+            <input type="text" id="appearance.activeOutlineColor" data-key="appearance.activeOutlineColor" data-picker="text" placeholder="Auto" size="8" spellcheck="false" aria-label="Outline colour">
+            <select id="appearance.activeOutlineWidth" data-key="appearance.activeOutlineWidth" data-type="number" aria-label="Outline thickness"><option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option></select>
+          </div>
+        </div>
+        <div class="row setting" data-keywords="accent glow active tab">
+          <div class="text"><label for="appearance.accentGlow">Accent glow</label><p class="desc">A soft glow in the accent colour around the active tab.</p></div>
+          <div class="control"><input type="checkbox" id="appearance.accentGlow" data-key="appearance.accentGlow"></div>
+        </div>
+      </fieldset>
+      <fieldset class="look-group" id="group-text" data-group="text">
+        <legend><span>Tab text</span><button type="button" class="link reset-group" data-group="text">Reset</button></legend>
+        <div class="row setting" data-keywords="tab title text colour color inactive other tabs readable">
+          <div class="text"><label for="appearance.tabTextColor">Other tabs</label><p class="desc">Auto: readable on the strip.</p>
+            <p class="field-error" data-error-for="appearance.tabTextColor"></p></div>
+          <div class="control" id="tab-text-colors"><input type="text" id="appearance.tabTextColor" data-key="appearance.tabTextColor" data-picker="text" placeholder="Auto" size="8" spellcheck="false" aria-label="Other tabs"></div>
+        </div>
+        <div class="row setting" data-keywords="tab title text colour color active tab readable">
+          <div class="text"><label for="appearance.activeTabTextColor">Active tab</label>
+            <p class="field-error" data-error-for="appearance.activeTabTextColor"></p></div>
+          <div class="control"><input type="text" id="appearance.activeTabTextColor" data-key="appearance.activeTabTextColor" data-picker="text" placeholder="Auto" size="8" spellcheck="false" aria-label="Active tab"></div>
+        </div>
+      </fieldset>
+    </div>
+
+    <div class="card group" id="look-layout" data-keywords="layout density font shape">
+      <h3>Layout <button type="button" class="link reset-group" data-group="layout">Reset</button></h3>
+      <div class="row setting" data-keywords="density compact normal tab strip toolbar height">
+        <div class="text"><span class="label">Density</span><p class="desc">Compact makes the tab strip, toolbar and bookmarks bar lower.</p></div>
+        <div class="control"><div class="seg" role="radiogroup" id="appearance.density" data-key="appearance.density" aria-label="Density"><button type="button" role="radio" data-value="normal">Normal</button><button type="button" role="radio" data-value="compact">Compact</button></div></div>
       </div>
       <div class="row setting" data-keywords="font size ui text">
         <div class="text"><label for="appearance.uiFontPx">UI font size</label><p class="desc">The tab strip, toolbar, menus and Krunk's pages.</p>
           <p class="field-error" data-error-for="appearance.uiFontPx"></p></div>
         <div class="control"><select id="appearance.uiFontPx" data-key="appearance.uiFontPx" data-type="number"><option value="12">12 px</option><option value="13">13 px (default)</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option></select></div>
       </div>
-      <div class="row setting" data-keywords="tab shape rounded square pill tabs">
-        <div class="text"><label for="appearance.tabShape">Tab shape</label></div>
-        <div class="control"><select id="appearance.tabShape" data-key="appearance.tabShape"><option value="rounded">Rounded</option><option value="square">Square</option><option value="pill">Pill</option></select></div>
+      <div class="row setting look-shape" data-keywords="tab shape rounded square pill tabs">
+        <div class="text"><span class="label">Tab shape</span></div>
+        <div class="control"><div class="seg" role="radiogroup" id="appearance.tabShape" data-key="appearance.tabShape" aria-label="Tab shape"><button type="button" role="radio" data-value="rounded">Rounded</button><button type="button" role="radio" data-value="square">Square</button><button type="button" role="radio" data-value="pill">Pill</button></div></div>
       </div>
-      <div class="row setting" id="tab-radius-row" data-keywords="tab roundness corner radius">
+      <div class="row setting look-shape" id="tab-radius-row" data-keywords="tab roundness corner radius">
         <div class="text"><label for="appearance.tabRadius">Tab roundness</label>
           <p class="field-error" data-error-for="appearance.tabRadius"></p></div>
-        <div class="control"><input type="range" id="appearance.tabRadius" data-key="appearance.tabRadius" data-type="number" min="0" max="16" step="1"></div>
+        <div class="control"><input type="range" id="appearance.tabRadius" data-key="appearance.tabRadius" data-type="number" min="0" max="16" step="1"><span class="unit" id="tab-radius-value"></span></div>
       </div>
-      <div class="row setting" data-keywords="toolbar items show hide downloads button">
-        <div class="text"><label for="appearance.showDownloadsButton">Show the downloads button</label><p class="desc">Off: the button shows only while something downloads. Ctrl+J opens the downloads either way.</p></div>
-        <div class="control"><input type="checkbox" id="appearance.showDownloadsButton" data-key="appearance.showDownloadsButton"></div>
+      <div class="row setting" data-keywords="border borders line lines separator toolbar bookmarks bar blend seamless">
+        <div class="text"><label for="appearance.barBorders">Lines under the bars</label><p class="desc">Off lets a style run through the bars without a break.</p></div>
+        <div class="control"><input type="checkbox" id="appearance.barBorders" data-key="appearance.barBorders"></div>
       </div>
+    </div>
+
+    <div class="card group" id="look-buttons" data-keywords="toolbar buttons items show hide">
+      <h3>Toolbar buttons <button type="button" class="link reset-group" data-group="buttons">Reset</button></h3>
       <div class="row setting" data-keywords="home button toolbar homepage toolbar items show hide">
-        <div class="text"><label for="appearance.showHomeButton">Show the Home button</label><p class="desc">After Reload. A click opens the home page; Ctrl+click or a middle-click opens it in a new tab. Alt+Home works either way.</p></div>
+        <div class="text"><label for="appearance.showHomeButton">Home</label><p class="desc">After Reload. A click opens the home page; Ctrl+click or a middle-click opens it in a new tab. Alt+Home works either way.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showHomeButton" data-key="appearance.showHomeButton"></div>
       </div>
       <div class="row setting" data-keywords="home button toolbar homepage home page address alt+home">
@@ -634,87 +770,35 @@
           <p class="field-error" data-error-for="homepage"></p></div>
         <div class="control wide"><input type="text" id="home-address" data-key="homepage" placeholder="https://…" spellcheck="false"></div>
       </div>
+      <div class="row setting" data-keywords="toolbar items show hide downloads button">
+        <div class="text"><label for="appearance.showDownloadsButton">Downloads</label><p class="desc">Off: the button shows only while something downloads. Ctrl+J opens the downloads either way.</p></div>
+        <div class="control"><input type="checkbox" id="appearance.showDownloadsButton" data-key="appearance.showDownloadsButton"></div>
+      </div>
       <div class="row setting" data-keywords="toolbar items show hide zoom indicator chip">
-        <div class="text"><label for="appearance.showZoomChip">Show the zoom indicator</label></div>
+        <div class="text"><label for="appearance.showZoomChip">Zoom indicator</label><p class="desc">In the address field while a page is zoomed.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showZoomChip" data-key="appearance.showZoomChip"></div>
       </div>
-      <div class="row setting" data-keywords="toolbar items show hide extensions button">
-        <div class="text"><label for="appearance.showExtensionsButton">Show the extensions button</label><p class="desc">The puzzle button lists hidden extensions and anything that doesn't fit.</p></div>
+      <div class="row setting" data-keywords="toolbar items show hide extensions button puzzle">
+        <div class="text"><label for="appearance.showExtensionsButton">Extensions</label><p class="desc">The puzzle button lists hidden extensions and anything that doesn't fit.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showExtensionsButton" data-key="appearance.showExtensionsButton"></div>
       </div>
       <!-- 0.31.0: every toolbar button can be hidden; extensions are pinned one by one on krunk://extensions. -->
       <div class="row setting" data-keywords="toolbar items show hide vpn button">
-        <div class="text"><label for="appearance.showVpnButton">Show the VPN button</label><p class="desc">Once a VPN is added in Privacy &amp; security → VPN.</p></div>
+        <div class="text"><label for="appearance.showVpnButton">VPN</label><p class="desc">Once a VPN is added in Privacy &amp; security → VPN.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showVpnButton" data-key="appearance.showVpnButton"></div>
       </div>
       <div class="row setting" data-keywords="toolbar items show hide ai agent assistant button">
-        <div class="text"><label for="appearance.showAgentButton">Show the AI agent button</label><p class="desc">While AI is on.</p></div>
+        <div class="text"><label for="appearance.showAgentButton">AI agent</label><p class="desc">While AI is on.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showAgentButton" data-key="appearance.showAgentButton"></div>
       </div>
       <div class="row setting" data-keywords="toolbar items show hide shield ad block adblock tracker button">
-        <div class="text"><label for="appearance.showShieldButton">Show the shield button</label><p class="desc">Ad and tracker blocking for the page.</p></div>
+        <div class="text"><label for="appearance.showShieldButton">Shield</label><p class="desc">Ad and tracker blocking for the page.</p></div>
         <div class="control"><input type="checkbox" id="appearance.showShieldButton" data-key="appearance.showShieldButton"></div>
       </div>
     </div>
-    <div class="card group" id="style-card" data-keywords="style gradient ombre glass translucent blur preset tab toolbar active highlight glow">
-      <h3>Tab and toolbar style</h3>
-      <div class="row setting" data-keywords="style preset look">
-        <div class="text"><label for="appearance.preset">Style</label><p class="desc">A ready-made look; change any part of it below.</p>
-          <p class="field-error" data-error-for="appearance.preset"></p></div>
-        <div class="control"><select id="appearance.preset" data-key="appearance.preset" data-own-save><option value="">Your own</option><option value="classic">Classic</option><option value="sunset">Sunset</option><option value="ocean">Ocean</option><option value="glass">Glass</option><option value="mono">Mono</option><option value="aurora">Aurora</option><option value="midnight">Midnight</option><option value="forest">Forest</option><option value="ember">Ember</option><option value="candy">Candy</option><option value="frost">Frost</option><option value="neon">Neon</option><option value="synthwave">Synthwave</option><option value="matrix">Matrix</option><option value="graphite">Graphite</option><option value="citrus">Citrus</option><option value="mint">Mint</option><option value="sakura">Sakura</option><option value="coffee">Coffee</option><option value="royal">Royal</option></select></div>
-      </div>
-      <div class="row setting" data-keywords="tab strip style solid gradient ombre glass">
-        <div class="text"><label for="appearance.tabStyle">Tab strip</label></div>
-        <div class="control"><select id="appearance.tabStyle" data-key="appearance.tabStyle"><option value="solid">Solid</option><option value="gradient">Gradient</option><option value="ombre">Ombre across the tabs</option><option value="glass">Glass</option></select></div>
-      </div>
-      <div class="row setting" data-keywords="toolbar style solid gradient glass">
-        <div class="text"><label for="appearance.toolbarStyle">Toolbar</label>
-          <p class="field-error" data-error-for="appearance.toolbarStyle"></p></div>
-        <div class="control"><select id="appearance.toolbarStyle" data-key="appearance.toolbarStyle"><option value="solid">Solid</option><option value="gradient">Gradient</option><option value="glass">Glass</option></select></div>
-      </div>
-      <div class="row setting gradient-row" id="gradient-colors-row" data-keywords="gradient colours colors stops">
-        <div class="text"><span class="label">Gradient colours</span><p class="desc">Two or three colours; leave the middle one empty for two. Empty colours follow the accent colour.</p>
-          <p class="field-error" data-error-for="appearance.gradientFrom"></p><p class="field-error" data-error-for="appearance.gradientVia"></p><p class="field-error" data-error-for="appearance.gradientTo"></p></div>
-        <div class="control">
-          <input type="text" id="appearance.gradientFrom" data-key="appearance.gradientFrom" data-picker="gradient" placeholder="#2563eb" size="8" spellcheck="false" aria-label="First colour">
-          <input type="text" id="appearance.gradientVia" data-key="appearance.gradientVia" data-picker="gradient" placeholder="(none)" size="8" spellcheck="false" aria-label="Middle colour">
-          <input type="text" id="appearance.gradientTo" data-key="appearance.gradientTo" data-picker="gradient" placeholder="#7c3aed" size="8" spellcheck="false" aria-label="Last colour">
-        </div>
-      </div>
-      <div class="row setting gradient-row" id="gradient-angle-row" data-keywords="gradient angle direction">
-        <div class="text"><label for="appearance.gradientAngle">Gradient angle</label>
-          <p class="field-error" data-error-for="appearance.gradientAngle"></p></div>
-        <div class="control"><input type="range" id="appearance.gradientAngle" data-key="appearance.gradientAngle" data-type="number" min="0" max="360" step="15"></div>
-      </div>
-      <div class="row setting" data-keywords="active tab highlight fill underline outline">
-        <div class="text"><label for="appearance.activeHighlight">Active tab</label></div>
-        <div class="control"><select id="appearance.activeHighlight" data-key="appearance.activeHighlight"><option value="fill">Filled</option><option value="underline">Underlined</option><option value="outline">Outlined</option><option value="none">None</option></select>
-          <p class="desc">None leaves only the title (and the glow) to mark it.</p></div>
-      </div>
-      <div class="row setting" id="outline-row" data-keywords="active tab outline border colour color width thickness">
-        <div class="text"><span class="label">Outline</span><p class="desc">Its colour (empty = the accent colour) and thickness.</p>
-          <p class="field-error" data-error-for="appearance.activeOutlineColor"></p><p class="field-error" data-error-for="appearance.activeOutlineWidth"></p></div>
-        <div class="control">
-          <input type="text" id="appearance.activeOutlineColor" data-key="appearance.activeOutlineColor" data-picker="text" placeholder="(accent)" size="8" spellcheck="false" aria-label="Outline colour">
-          <select id="appearance.activeOutlineWidth" data-key="appearance.activeOutlineWidth" data-type="number" aria-label="Outline thickness"><option value="1">1 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option></select>
-        </div>
-      </div>
-      <div class="row setting" data-keywords="tab title text colour color inactive active readable">
-        <div class="text"><span class="label">Tab title colours</span><p class="desc">The other tabs' and the active tab's titles; empty = readable on the strip automatically.</p>
-          <p class="field-error" data-error-for="appearance.tabTextColor"></p><p class="field-error" data-error-for="appearance.activeTabTextColor"></p></div>
-        <div class="control" id="tab-text-colors">
-          <input type="text" id="appearance.tabTextColor" data-key="appearance.tabTextColor" data-picker="text" placeholder="(auto)" size="8" spellcheck="false" aria-label="Other tabs">
-          <input type="text" id="appearance.activeTabTextColor" data-key="appearance.activeTabTextColor" data-picker="text" placeholder="(auto)" size="8" spellcheck="false" aria-label="Active tab">
-        </div>
-      </div>
-      <div class="row setting" data-keywords="accent glow active tab">
-        <div class="text"><label for="appearance.accentGlow">Accent glow</label><p class="desc">A soft glow in the accent colour around the active tab.</p></div>
-        <div class="control"><input type="checkbox" id="appearance.accentGlow" data-key="appearance.accentGlow"></div>
-      </div>
-      <div class="row setting" data-keywords="border borders line lines separator toolbar bookmarks bar blend seamless">
-        <div class="text"><label for="appearance.barBorders">Lines under the bars</label><p class="desc">The thin lines under the toolbar and under the bookmarks bar. Turn off to let a style run through the bars without a break.</p></div>
-        <div class="control"><input type="checkbox" id="appearance.barBorders" data-key="appearance.barBorders"></div>
-      </div>
+    <div class="look-reset-all">
+      <button type="button" class="btn" id="reset-appearance">Reset all appearance</button>
+      <span class="muted" id="reset-appearance-hint">Colours, styles, layout and toolbar buttons back to Krunk's defaults. The theme stays.</span>
     </div>
     <div class="card group" id="ntp-card" data-keywords="new tab page background wallpaper image colour color picture">
       <h3>New tab page background</h3>
@@ -993,6 +1077,7 @@
 <script src="shared/bridge.js"></script>
 <script src="shared/page.js"></script>
 <script src="shared/colorpicker.js"></script>
+<script src="shared/look.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

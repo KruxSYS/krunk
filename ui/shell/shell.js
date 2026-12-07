@@ -59,7 +59,7 @@
   function fillTabNode(node, t, index) {
     const active = t.id === state.active;
     node.className = 'tab' + (active ? ' active' : '') + (t.private ? ' private' : '') +
-      (t.sleeping ? ' sleeping' : '') + (node.classList.contains('opening') ? ' opening' : '') +
+      (t.sleeping && !active ? ' sleeping' : '') + (node.classList.contains('opening') ? ' opening' : '') +
       (node.classList.contains('dragging') ? ' dragging' : '');
     node.setAttribute('aria-selected', active ? 'true' : 'false');
     // 0.15.0: with hover cards the card says it; the tooltip only without them.
@@ -191,21 +191,50 @@
       layoutTabs();
     });
   }
-  function thawWidths() {
+  // `quiet`: inside renderTabs, which slides the tabs itself.
+  function thawWidths(quiet) {
     if (!widthsFrozen) return;
+    const before = quiet ? null : slideStart();
     widthsFrozen = false;
     liveTabs().forEach(function (n) { n.style.flex = ''; });
     layoutTabs();
+    if (before) slideFrom(before);
   }
-  $('tabstrip').addEventListener('pointerleave', thawWidths);
+  $('tabstrip').addEventListener('pointerleave', function () { thawWidths(false); });
 
-  // A closed tab's node shrinks to nothing, then goes.
+  // 0.32.0: the tabs move with transforms only (FLIP). Where each tab was is measured before a
+  // change of the row (a tab opens or closes, widths are released, a narrow active tab grows);
+  // after it, each tab that moved starts from its old place and slides home.
+  function slideStart() {
+    if (!renderedOnce || reduceMotion.matches || document.querySelector('#tabs .tab.dragging')) return null;
+    const before = new Map();
+    liveTabs().forEach(function (n) { before.set(n, n.getBoundingClientRect().left); });
+    return before;
+  }
+  function slideFrom(before) {
+    const moved = [];
+    liveTabs().forEach(function (n) {
+      const x = before.get(n);
+      if (x === undefined || n.classList.contains('opening')) return;
+      const dx = x - n.getBoundingClientRect().left;
+      if (Math.abs(dx) < 0.5) return;
+      n.style.transition = 'none';
+      n.style.transform = 'translateX(' + dx + 'px)';
+      moved.push(n);
+    });
+    if (!moved.length) return;
+    void $('tabs').offsetWidth;
+    moved.forEach(function (n) { n.style.transition = ''; n.style.transform = ''; });
+  }
+
+  // A closed tab's node is taken out of the row where it was and fades out; the others slide
+  // over (0.32.0; it used to shrink to nothing).
   function closeOut(node) {
     node.classList.remove('active', 'opening', 'dragging', 'drop-before', 'drop-after');
-    const w = node.getBoundingClientRect().width;
-    instantly(function () { node.style.flex = '0 0 ' + w + 'px'; });
+    const left = node.offsetLeft, w = node.getBoundingClientRect().width;
+    node.style.left = left + 'px';
+    node.style.width = w + 'px';
     node.classList.add('closing');
-    node.style.flexBasis = '0px';
     let done = false;
     const finish = function () {
       if (done) return;
@@ -213,7 +242,7 @@
       node.remove();
       layoutTabs();
     };
-    node.addEventListener('transitionend', function (e) { if (e.propertyName === 'flex-basis') finish(); });
+    node.addEventListener('transitionend', function (e) { if (e.target === node && e.propertyName === 'opacity') finish(); });
     setTimeout(finish, CLOSE_MS + 120);
   }
 
@@ -223,6 +252,11 @@
     const box = $('tabs');
     const animate = renderedOnce && !reduceMotion.matches;
     const ids = new Set(state.tabs.map(function (t) { return t.id; }));
+    // What moves the other tabs: one opening or closing, or a narrow active tab growing.
+    let changes = box.classList.contains('narrow') && state.active !== lastRevealed;
+    if (!changes) tabNodes.forEach(function (node, id) { if (!ids.has(id)) changes = true; });
+    if (!changes) changes = state.tabs.some(function (t) { return !tabNodes.has(t.id); });
+    const before = animate && changes ? slideStart() : null;
     tabNodes.forEach(function (node, id) {
       if (ids.has(id)) return;
       tabNodes.delete(id);
@@ -256,7 +290,7 @@
     });
     if (added) {
       // A new tab: the others take their new widths now.
-      thawWidths();
+      thawWidths(true);
       if (animate) {
         requestAnimationFrame(function () {
           requestAnimationFrame(function () {
@@ -271,8 +305,9 @@
     const revealActive = added || state.active !== lastRevealed;
     lastRevealed = state.active;
     layoutTabs(revealActive);
+    if (before) slideFrom(before);
   }
-  let lastRevealed = null, revealPending = false;
+  let lastRevealed = null;
 
   // Narrow tabs hide inactive close buttons; the active tab stays in view
   // when the row scrolls; the host gets the new hit-test map.
@@ -281,15 +316,15 @@
     const box = $('tabs');
     // The row asks for every tab at full width and shrinks (evenly, through
     // the tabs' own flex-shrink) when the window is narrower.
-    const n = box.children.length; // closing tabs too: the row shrinks as they do
+    const n = box.querySelectorAll('.tab:not(.closing)').length; // 0.32.0: a closing tab has left the row
     // With frozen widths the row is as wide as its tabs, so "+" follows the last one.
     box.style.flexBasis = widthsFrozen ? 'auto' : n ? (n * TAB_WIDTH + (n - 1) * TAB_GAP + 2 * TABS_PAD) + 'px' : (2 * TABS_PAD) + 'px';
     const first = box.querySelector('.tab:not(.closing)');
     box.classList.toggle('narrow', !!first && first.getBoundingClientRect().width < 100);
     updateOverflow();
-    // Opening and closing tabs still change the widths: the reveal waits for them to settle.
-    if (revealActive) revealPending = true;
-    if (revealPending && !box.querySelector('.tab.opening, .tab.closing')) { revealPending = false; revealActiveTab(); }
+    // 0.32.0: opening and closing tabs no longer change the widths (they fade): the row has its
+    // final layout at once (measured before the tabs slide).
+    if (revealActive) revealActiveTab();
     reportHitMap();
   }
 
@@ -521,13 +556,6 @@
   }).observe($('toolbar'), { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['hidden', 'class'] });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitToolbarSoon);
   $('tabs').addEventListener('scroll', function () { updateOverflow(); reportHitMap(); });
-  // Tabs slide while they animate: the layout (narrow mode, scrolling) and the host's hit map
-  // follow when they settle.
-  $('tabs').addEventListener('transitionend', function (e) {
-    if (e.propertyName === 'flex-basis' && !e.target.classList.contains('closing')) layoutTabs();
-    // The active tab grows to its minimum (narrow tabs): it comes into view at its new width.
-    else if (e.propertyName === 'min-width' && e.target.classList.contains('active')) { revealActiveTab(); reportHitMap(); }
-  });
   $('tabs').addEventListener('wheel', function (e) {
     const box = $('tabs');
     if (box.scrollWidth <= box.clientWidth) return;
@@ -793,14 +821,18 @@
     if (!ghost) return;
     const node = ghost.node;
     ghost = null;
+    const before = animate ? slideStart() : null;
     if (animate && !reduceMotion.matches) closeOut(node);
-    else { node.remove(); layoutTabs(); }
+    else node.remove();
+    layoutTabs();
+    if (before) slideFrom(before);
   }
   LB.on('tabDropHint', function (m) {
     clearDropMarks();
     if (m.index === null || m.index === undefined || !m.ghost) { dropGhost(true); reportHitMap(); return; }
     if (ghost && ghost.id === m.ghost.id && ghost.index === m.index) return;
     const animate = !reduceMotion.matches;
+    const slide = animate ? slideStart() : null;
     // The new gap opens as the old one closes.
     if (ghost) {
       const old = ghost.node;
@@ -819,6 +851,7 @@
       });
     }
     layoutTabs();
+    if (slide) slideFrom(slide);
     if (node.scrollIntoView) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
@@ -869,6 +902,8 @@
     $('star').hidden = !n.url || n.url.startsWith('krunk://');
     const secure = n.secure;
     $('site-icon').classList.toggle('secure', secure);
+    // 0.32.0: plain http says so next to the icon.
+    $('site-icon').classList.toggle('insecure', !secure && /^http:\/\//i.test(n.url || ''));
     $('site-icon-use').setAttribute('href', secure ? '#i-lock' : '#i-info');
     $('site-icon').title = secure ? 'Connection is secure' : (n.url ? 'Connection is not secure' : '');
     $('private-badge').hidden = !n.private;
@@ -1314,7 +1349,7 @@
     items.forEach(function (b) {
       if (b.isFolder) {
         const btn = el('button', { class: 'bm folder', title: b.title, 'data-folder': b.id, 'data-id': b.id }, [
-          svgIcon('i-folder', 'folder-icon'), el('span', { text: b.title }),
+          svgIcon('i-folder', 'folder-icon'), el('span', { text: b.title }), svgIcon('i-chevron-down', 'chev'),
         ]);
         btn.addEventListener('pointerdown', function () { rememberOpen('folder:' + b.id); });
         btn.addEventListener('click', function () {
@@ -1343,7 +1378,7 @@
     // 0.7.2 (R10): what does not fit goes into "»" at the right end, a dropdown of the bar's
     // folder from the first hidden item on.
     const more = el('button', { class: 'bm-more', id: 'bm-more', title: 'More bookmarks', 'aria-label': 'More bookmarks', hidden: '' }, [
-      el('span', { text: '»' }),
+      svgIcon('i-chevrons-right'),
     ]);
     more.addEventListener('pointerdown', function () { rememberOpen('folder:' + BAR_ROOT); });
     more.addEventListener('click', function () {
@@ -1655,65 +1690,13 @@
     renderNav();
   });
   // Appearance (0.6.0): colours as CSS variables, density/shape as classes, hidden items.
+  // 0.32.0: the look itself is ui/shared/look.js (the Settings preview uses it too).
   function applyAppearance(a, colors) {
     if (!a) return;
     const root = document.documentElement;
-    const set = (name, v) => { if (v) root.style.setProperty(name, v); else root.style.removeProperty(name); };
-    set('--accent', a.accent);
-    set('--toolbar-bg', a.toolbarColor);
-    set('--strip-bg', a.stripColor);
-    set('--bg', a.backgroundColor);
-    // Readable text on the custom colours (0.7.0, R3; computed by the host, WCAG AA).
-    const c = colors || {};
-    set('--accent-fg', c.accentFg);
-    set('--toolbar-fg', c.toolbarFg);
-    set('--strip-fg', c.stripFg);
-    set('--bg-fg', c.backgroundFg);
-    root.classList.toggle('custom-strip', !!(c.stripFg || c.backgroundFg));
+    KrunkLook.apply(root, a, colors);
     // (common.css sets the size on html and body: both get the override.)
-    const fs = a.uiFontPx && a.uiFontPx !== 13 ? a.uiFontPx + 'px' : '';
-    root.style.fontSize = fs;
-    document.body.style.fontSize = fs;
-    root.classList.toggle('compact', a.density === 'compact');
-    // 0.15.0: bar styles (solid, gradient, ombre, glass), the tabs' shape and roundness, the
-    // active tab's highlight and glow. The gradient's stops and readable text come from the
-    // host (core::color); `roundedTabs` alone is what 0.14 and earlier send.
-    const tabStyle = a.tabStyle || 'solid', barStyle = a.toolbarStyle || 'solid';
-    ['solid', 'gradient', 'ombre', 'glass'].forEach(function (s) {
-      root.classList.toggle('tabs-' + s, tabStyle === s);
-      root.classList.toggle('bar-' + s, barStyle === s && s !== 'ombre');
-    });
-    const g = c.gradient || {};
-    const stops = Array.isArray(g.stops) ? g.stops : [];
-    const angle = Number.isFinite(a.gradientAngle) ? a.gradientAngle : 90;
-    set('--grad', stops.length > 1 ? 'linear-gradient(' + angle + 'deg, ' + stops.join(', ') + ')' : '');
-    set('--grad-fg', g.fg);
-    set('--ombre-fg', g.ombreFg);
-    const shape = a.tabShape || (a.roundedTabs === false ? 'square' : 'rounded');
-    ['rounded', 'square', 'pill'].forEach(function (s) { root.classList.toggle('shape-' + s, shape === s); });
-    root.classList.toggle('square-tabs', shape === 'square');
-    set('--tab-radius', shape === 'rounded' && Number.isFinite(a.tabRadius) ? a.tabRadius + 'px' : '');
-    const hl = a.activeHighlight || 'fill';
-    ['fill', 'underline', 'outline', 'none'].forEach(function (s) { root.classList.toggle('hl-' + s, hl === s); });
-    root.classList.toggle('accent-glow', !!a.accentGlow);
-    root.classList.toggle('no-bar-borders', a.barBorders === false);
-    // 0.15.2: the outline's colour and width, the tab titles' colours.
-    set('--outline-c', a.activeOutlineColor);
-    set('--outline-w', Number.isFinite(a.activeOutlineWidth) ? a.activeOutlineWidth + 'px' : '');
-    set('--tab-text', a.tabTextColor);
-    set('--active-tab-text', a.activeTabTextColor);
-    root.classList.toggle('tab-text', !!a.tabTextColor);
-    // 0.16.0: the private tabs' title colours for both themes (core::color chose each for
-    // contrast with what is behind that state of the tab; shell.css picks the theme's).
-    const pv = c.private || {};
-    [['light', 'l'], ['dark', 'd']].forEach(function (t) {
-      const p = pv[t[0]] || {}, v = '--private-' + t[1] + '-';
-      set(v + 'fg', p.fg);
-      set(v + 'hover-fg', p.hoverFg);
-      set(v + 'hover-bg', p.hoverBg);
-      set(v + 'active-fg', p.activeFg);
-      set(v + 'ghost-fg', p.ghostFg);
-    });
+    document.body.style.fontSize = root.style.fontSize;
     state.showDownloads = a.showDownloadsButton !== false;
     state.appearance = a;
     applyDownloadsButton();

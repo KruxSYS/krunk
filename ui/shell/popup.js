@@ -1048,7 +1048,18 @@
   // 0.15.0: the search engine's suggestions (`searchSuggestion`) come last, with the search
   // glyph; the words after the typed ones are bold, as in Firefox.
   function renderAddressSuggest(c) {
-    const glyph = { search: '🔍', url: '🌐', history: '🕘', bookmark: '★', searchSuggestion: '🔍' };
+    // 0.32.0: line icons in a disc (were emoji), the kind in data-kind.
+    const glyph = { search: 'm-search', url: 'm-globe', history: 'm-history', bookmark: 'm-star', searchSuggestion: 'm-search' };
+    function glyphOf(kind) {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('class', 'icon');
+      svg.setAttribute('aria-hidden', 'true');
+      const use = document.createElementNS(ns, 'use');
+      use.setAttribute('href', '#' + (glyph[kind] || 'm-globe'));
+      svg.appendChild(use);
+      return el('span', { class: 'glyph', 'data-kind': kind }, [svg]);
+    }
     const label = { search: 'Search', url: 'Go to', history: '', bookmark: '' };
     const typedRow = c.entries.find(function (s) { return s.kind === 'search'; });
     const typed = typedRow ? typedRow.title : '';
@@ -1062,7 +1073,7 @@
         ? el('span', { class: 'title' }, suggestionTitle(s.title))
         : el('span', { class: 'title', text: (label[s.kind] ? label[s.kind] + ' ' : '') + s.title });
       const btn = el('button', { class: 'suggest addr' + kindClass + (c.selected === i ? ' selected' : ''), 'data-index': String(i), title: s.url }, [
-        el('span', { class: 'glyph', text: glyph[s.kind] || '' }),
+        glyphOf(s.kind),
         title,
         el('span', { class: 'url', text: s.kind === 'search' || s.kind === 'url' || s.kind === 'searchSuggestion' ? '' : s.url }),
       ]);

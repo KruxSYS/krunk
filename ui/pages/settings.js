@@ -764,7 +764,7 @@
     stateHidden('new-tab-url-row', settings.newTabPage !== 'custom');
     stateHidden('mail-custom-row', settings.mailHandler !== 'custom');
     pickers.forEach((p) => p.sync());
-    renderStyleRows(settings.appearance || {});
+    renderLook();
     renderWallpapers();
     stateHidden('discard-row', !settings.tabDiscardEnabled);
     $('download-dir').textContent = settings.downloadDir || 'Downloads (default)';
@@ -825,8 +825,10 @@
 
   function save(next) {
     const candidate = next || collect();
+    lookEdited = false;
     return LB.request('saveSettings', { settings: candidate, base: settings }).then(function (r) {
       settings = r.settings;
+      if (r.chromeColors) chromeColors = r.chromeColors;
       showErrors([]);
       $('save-error').hidden = true;
       banner(r.restartRequired);
@@ -1051,23 +1053,56 @@
       function (err) { $('lists-status').textContent = err.message; $('update-lists').disabled = false; });
   });
 
-  // ---------- colours and the new tab page background (0.7.0, R2/R3) ----------
-  // Real colour pickers: the dialog, the hex field, presets, reset; changes apply live.
+  // ---------- Appearance (0.32.0: one editor) ----------
+  // Segmented controls (.seg[data-key]): radio buttons with the value of an input, so render()
+  // and collect() treat them like one; arrow keys move, a click or Space picks.
+  document.querySelectorAll('.seg[data-key]').forEach(function (seg) {
+    const buttons = Array.from(seg.querySelectorAll('button[data-value]'));
+    let value = '';
+    function show() {
+      buttons.forEach(function (b) {
+        const on = b.dataset.value === value;
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+        b.tabIndex = on || (!value && b === buttons[0]) ? 0 : -1;
+      });
+    }
+    Object.defineProperty(seg, 'value', { get: function () { return value; }, set: function (v) { value = String(v == null ? '' : v); show(); } });
+    function pick(b, focus) {
+      if (focus) b.focus();
+      if (b.dataset.value === value) return;
+      seg.value = b.dataset.value;
+      seg.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    buttons.forEach(function (b, i) {
+      b.addEventListener('click', function () { pick(b, false); });
+      b.addEventListener('keydown', function (e) {
+        const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+        if (!d) return;
+        e.preventDefault();
+        pick(buttons[(i + d + buttons.length) % buttons.length], true);
+      });
+    });
+    show();
+  });
+
+  // Colour pickers (0.7.0; 0.32.0: a swatch that opens the colour dialog, the hex field, Auto).
+  // The accent keeps its row of swatches; the new tab page colour (below) too.
   const PRESETS = {
     accent: ['', '#2563eb', '#7c3aed', '#db2777', '#dc2626', '#ea580c', '#16a34a', '#0d9488'],
     surface: ['', '#ffffff', '#f3f4f6', '#e0e7ff', '#1f2023', '#111827', '#0f172a', '#1e1b4b'],
   };
-  // 0.15.0: the three gradient colours share a row: no swatches, a short reset, their own names
-  // (0.15.2: so do the tab title and outline colours, `text`).
   const pickers = Array.from(document.querySelectorAll('input[data-picker]')).map(function (input) {
-    const own = input.dataset.picker === 'gradient' || input.dataset.picker === 'text';
-    return ColorPicker.attach(input, { presets: PRESETS[input.dataset.picker] || [], resetLabel: own ? 'Clear' : undefined,
-      label: (own && input.getAttribute('aria-label')) || input.closest('.row').querySelector('label, .label').textContent });
+    const kind = input.dataset.picker;
+    const compact = input.closest('#appearance-panel, [data-tab="appearance"]') && kind !== 'accent' && input.id !== 'ntp.backgroundColor';
+    const row = input.closest('.row');
+    const label = input.getAttribute('aria-label') || (row && row.querySelector('label, .label') ? row.querySelector('label, .label').textContent : 'Colour');
+    return ColorPicker.attach(input, { presets: compact ? [] : (PRESETS[kind] || []), compact: !!compact, label: label,
+      resetLabel: kind === 'accent' ? 'Auto' : undefined });
   });
 
-  // ---------- tab and toolbar styles (0.15.0) ----------
   // The curated looks of core/src/style.rs (PRESETS; ui/dev/test-0150-theme.cjs checks they
-  // match). Choosing one copies its values; changing any of them afterwards makes it "Your own".
+  // match). Choosing one copies its values; changing any of them afterwards makes the look
+  // "Custom (based on …)" (appearance.presetBase).
   const STYLE_PRESETS = {
     classic: { tabStyle: 'solid', toolbarStyle: 'solid', gradient: ['', '', ''], gradientAngle: 90, tabShape: 'rounded', activeHighlight: 'fill', accentGlow: false },
     sunset: { tabStyle: 'ombre', toolbarStyle: 'gradient', gradient: ['#f97316', '#ec4899', '#8b5cf6'], gradientAngle: 90, tabShape: 'rounded', activeHighlight: 'fill', accentGlow: true },
@@ -1090,48 +1125,191 @@
     coffee: { tabStyle: 'gradient', toolbarStyle: 'gradient', gradient: ['#3f2a1d', '#6b4423', '#8a5a36'], gradientAngle: 90, tabShape: 'rounded', activeHighlight: 'fill', accentGlow: false, colors: { accent: '#d6a05c' } },
     royal: { tabStyle: 'gradient', toolbarStyle: 'gradient', gradient: ['#3b0764', '#6b21a8', '#4c1d95'], gradientAngle: 135, tabShape: 'rounded', activeHighlight: 'underline', accentGlow: true, colors: { accent: '#fbbf24' } },
   };
+  const PRESET_NAMES = Object.keys(STYLE_PRESETS);
+  const titleCase = (id) => id.charAt(0).toUpperCase() + id.slice(1);
   function presetValues(p) {
     return { tabStyle: p.tabStyle, toolbarStyle: p.toolbarStyle, gradientFrom: p.gradient[0], gradientVia: p.gradient[1], gradientTo: p.gradient[2],
       gradientAngle: p.gradientAngle, tabShape: p.tabShape, activeHighlight: p.activeHighlight, accentGlow: p.accentGlow };
   }
-  // In collect(): the preset stays only while every value is still its own; roundedTabs
-  // mirrors the shape for older versions.
+  // Krunk's defaults (core/src/settings.rs Appearance::default; ui/dev checks they match).
+  const APPEARANCE_DEFAULTS = {
+    accent: '', toolbarColor: '', stripColor: '', backgroundColor: '', density: 'normal', uiFontPx: 13, roundedTabs: true,
+    showDownloadsButton: true, showZoomChip: true, showExtensionsButton: true, showHomeButton: false, showVpnButton: true,
+    showAgentButton: true, showShieldButton: true, tabStyle: 'solid', toolbarStyle: 'solid', gradientFrom: '', gradientVia: '',
+    gradientTo: '', gradientAngle: 90, preset: '', presetBase: '', tabShape: 'rounded', tabRadius: 8, activeHighlight: 'fill',
+    accentGlow: false, barBorders: true, activeOutlineColor: '', activeOutlineWidth: 2, tabTextColor: '', activeTabTextColor: '',
+  };
+  // What each Reset sets back. The look (a style's part) is everything but layout and buttons.
+  const GROUPS = {
+    accent: ['accent'],
+    strip: ['tabStyle', 'stripColor', 'backgroundColor'],
+    toolbar: ['toolbarStyle', 'toolbarColor'],
+    gradient: ['gradientFrom', 'gradientVia', 'gradientTo', 'gradientAngle'],
+    active: ['activeHighlight', 'activeOutlineColor', 'activeOutlineWidth', 'accentGlow'],
+    text: ['tabTextColor', 'activeTabTextColor'],
+    layout: ['density', 'uiFontPx', 'tabShape', 'tabRadius', 'barBorders'],
+    buttons: ['showHomeButton', 'showDownloadsButton', 'showZoomChip', 'showExtensionsButton', 'showVpnButton', 'showAgentButton', 'showShieldButton'],
+  };
+  const LOOK_KEYS = [].concat(GROUPS.accent, GROUPS.strip, GROUPS.toolbar, GROUPS.gradient, GROUPS.active, GROUPS.text, ['tabShape', 'tabRadius', 'preset', 'presetBase']);
+  // An edit of the look after picking a style keeps the style as its base (collect()).
+  let lookEdited = false;
+  ['look-customize', 'look-layout'].forEach(function (id) {
+    $(id).addEventListener('change', function (e) {
+      if (id === 'look-customize' || e.target.closest('.look-shape')) lookEdited = true;
+    }, true);
+  });
+  // In collect(): the preset stays only while every value is still its own (and nothing of the
+  // look was edited); roundedTabs mirrors the shape for older versions.
   function syncStyle(a) {
     if (!a) return;
     const p = STYLE_PRESETS[a.preset];
-    if (a.preset && (!p || Object.entries(presetValues(p)).some(([k, v]) => a[k] !== v))) a.preset = '';
+    if (a.preset && (lookEdited || !p || Object.entries(presetValues(p)).some(([k, v]) => a[k] !== v))) {
+      a.presetBase = a.presetBase || a.preset;
+      a.preset = '';
+    }
     a.roundedTabs = a.tabShape !== 'square';
   }
-  function renderStyleRows(a) {
-    const grad = ['gradient', 'ombre'].includes(a.tabStyle) || a.toolbarStyle === 'gradient';
-    stateHidden('gradient-colors-row', !grad);
-    stateHidden('gradient-angle-row', !grad);
-    stateHidden('tab-radius-row', a.tabShape !== 'rounded');
-    stateHidden('outline-row', a.activeHighlight !== 'outline');
+  function isDefaultLook(a) {
+    return LOOK_KEYS.every(function (k) { return a[k] === undefined || a[k] === APPEARANCE_DEFAULTS[k]; });
   }
-  $('appearance.preset').addEventListener('change', function () {
-    const next = collect();
-    const p = STYLE_PRESETS[this.value];
-    if (p) {
-      // A style's own colours come with it; those the previous style had set leave with it
-      // (Preset::apply in core/src/style.rs).
-      const old = (STYLE_PRESETS[next.appearance.preset] || {}).colors || {}, own = p.colors || {};
-      ['accent', 'activeOutlineColor', 'tabTextColor', 'activeTabTextColor'].forEach(function (k) {
-        if (own[k]) next.appearance[k] = own[k];
-        else if (old[k] && String(next.appearance[k] || '').toLowerCase() === old[k]) next.appearance[k] = '';
-      });
-      Object.assign(next.appearance, presetValues(p), { roundedTabs: p.tabShape !== 'square' });
+  function lookStatus(a) {
+    if (a.preset && STYLE_PRESETS[a.preset]) return 'Style: ' + titleCase(a.preset);
+    if (a.presetBase && STYLE_PRESETS[a.presetBase]) return 'Custom (based on ' + titleCase(a.presetBase) + ')';
+    return isDefaultLook(a) ? 'Default' : 'Custom';
+  }
+  // A picked style; its own colours come with it, those of the style before leave with it
+  // (Preset::apply in core/src/style.rs).
+  function applyPreset(next, id) {
+    const a = next.appearance;
+    const p = STYLE_PRESETS[id];
+    if (!p) {
+      LOOK_KEYS.forEach(function (k) { a[k] = APPEARANCE_DEFAULTS[k]; });
+      a.roundedTabs = true;
+      return;
     }
-    next.appearance.preset = p ? this.value : '';
-    save(next);
+    const old = (STYLE_PRESETS[a.preset] || STYLE_PRESETS[a.presetBase] || {}).colors || {}, own = p.colors || {};
+    ['accent', 'activeOutlineColor', 'tabTextColor', 'activeTabTextColor'].forEach(function (k) {
+      if (own[k]) a[k] = own[k];
+      else if (old[k] && String(a[k] || '').toLowerCase() === old[k]) a[k] = '';
+    });
+    Object.assign(a, presetValues(p), { roundedTabs: p.tabShape !== 'square', preset: id, presetBase: id });
+  }
+  // The gallery: Default and every style, drawn from its values.
+  function card(id) {
+    const p = STYLE_PRESETS[id];
+    const accent = (p && p.colors && p.colors.accent) || '';
+    const stops = p ? p.gradient.filter(Boolean) : [];
+    const mini = el('span', { class: 'pc-mini' }, [
+      el('span', { class: 'pc-strip' }, [el('span', { class: 'pc-tab' }), el('span', { class: 'pc-tab on' }), el('span', { class: 'pc-tab' })]),
+      el('span', { class: 'pc-bar' }, [el('span', { class: 'pc-field' })]),
+    ]);
+    if (p) {
+      const grad = stops.length > 1 ? 'linear-gradient(' + p.gradientAngle + 'deg, ' + stops.join(', ') + ')' : '';
+      if (accent) mini.style.setProperty('--pc-accent', accent);
+      if (grad) mini.style.setProperty('--pc-grad', grad);
+      mini.classList.add('st-' + p.tabStyle, 'sb-' + p.toolbarStyle, 'sh-' + p.tabShape, 'hl-' + p.activeHighlight);
+    } else mini.classList.add('st-solid', 'sb-solid', 'sh-rounded', 'hl-fill');
+    const b = el('button', { type: 'button', class: 'preset-card', role: 'radio', 'aria-checked': 'false', 'data-preset': id || 'default',
+      title: p ? titleCase(id) : 'Krunk\'s default look' }, [mini, el('span', { class: 'pc-name', text: p ? titleCase(id) : 'Default' })]);
+    b.addEventListener('click', function () { pickStyle(id); });
+    return b;
+  }
+  const gallery = $('preset-gallery');
+  [''].concat(PRESET_NAMES).forEach(function (id) { gallery.appendChild(card(id)); });
+  const cards = Array.from(gallery.querySelectorAll('.preset-card'));
+  gallery.addEventListener('keydown', function (e) {
+    const i = cards.indexOf(document.activeElement);
+    if (i < 0) return;
+    const cols = Math.max(1, Math.round(gallery.clientWidth / (cards[0].getBoundingClientRect().width + 8)));
+    const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, Home: -i, End: cards.length - 1 - i }[e.key];
+    if (d === undefined) return;
+    e.preventDefault();
+    const n = cards[Math.max(0, Math.min(cards.length - 1, i + d))];
+    n.focus();
   });
-  // The rows follow a style choice at once (before the host's reply).
-  ['appearance.tabStyle', 'appearance.toolbarStyle', 'appearance.tabShape', 'appearance.activeHighlight'].forEach(function (id) {
-    $(id).addEventListener('change', function () {
-      renderStyleRows({ tabStyle: $('appearance.tabStyle').value, toolbarStyle: $('appearance.toolbarStyle').value, tabShape: $('appearance.tabShape').value,
-        activeHighlight: $('appearance.activeHighlight').value });
+  function pickStyle(id) {
+    const next = collect();
+    applyPreset(next, id);
+    save(next);
+  }
+  function renderGallery(a) {
+    const current = a.preset && STYLE_PRESETS[a.preset] ? a.preset : (!a.presetBase && isDefaultLook(a) ? 'default' : '');
+    const base = !a.preset && a.presetBase ? a.presetBase : '';
+    cards.forEach(function (c) {
+      const on = c.dataset.preset === current;
+      c.setAttribute('aria-checked', on ? 'true' : 'false');
+      c.classList.toggle('base', c.dataset.preset === base);
+      c.tabIndex = on || (!current && c.dataset.preset === (base || 'default')) ? 0 : -1;
+    });
+    $('look-status').textContent = lookStatus(a);
+    $('look-status').classList.toggle('custom', !a.preset && !isDefaultLook(a));
+  }
+  // Resets: one group, or everything (a second click confirms).
+  function resetKeys(keys, edited) {
+    const next = collect();
+    keys.forEach(function (k) { next.appearance[k] = APPEARANCE_DEFAULTS[k]; });
+    if (edited) lookEdited = true;
+    save(next);
+  }
+  document.querySelectorAll('.reset-group').forEach(function (b) {
+    b.addEventListener('click', function () {
+      const g = b.dataset.group;
+      resetKeys(GROUPS[g], g !== 'buttons' && g !== 'layout' ? true : false);
     });
   });
+  let resetArmed = 0;
+  $('reset-appearance').addEventListener('click', function () {
+    const btn = this;
+    if (!resetArmed) {
+      btn.textContent = 'Click again to reset';
+      btn.classList.add('danger');
+      resetArmed = setTimeout(function () { resetArmed = 0; btn.textContent = 'Reset all appearance'; btn.classList.remove('danger'); }, 4000);
+      return;
+    }
+    clearTimeout(resetArmed);
+    resetArmed = 0;
+    btn.textContent = 'Reset all appearance';
+    btn.classList.remove('danger');
+    const next = collect();
+    Object.keys(APPEARANCE_DEFAULTS).forEach(function (k) { next.appearance[k] = APPEARANCE_DEFAULTS[k]; });
+    save(next);
+    Page.toast('Appearance reset');
+  });
+  // Rows that make sense only for some choices; the gradient editor sits in the first group
+  // that uses it.
+  function renderStyleRows(a) {
+    const stripGrad = ['gradient', 'ombre'].includes(a.tabStyle), barGrad = a.toolbarStyle === 'gradient';
+    stateHidden('strip-color-row', stripGrad);
+    stateHidden('toolbar-color-row', barGrad);
+    const ed = $('gradient-editor');
+    const slot = stripGrad ? document.querySelector('.gradient-slot[data-slot=strip]') : barGrad ? document.querySelector('.gradient-slot[data-slot=toolbar]') : document.querySelector('.gradient-home');
+    if (ed.parentNode !== slot) slot.appendChild(ed);
+    stateHidden('gradient-colors-row', !stripGrad && !barGrad);
+    stateHidden('gradient-angle-row', !stripGrad && !barGrad);
+    stateHidden('tab-radius-row', a.tabShape !== 'rounded');
+    stateHidden('outline-row', a.activeHighlight !== 'outline');
+    $('gradient-angle-value').textContent = (Number.isFinite(a.gradientAngle) ? a.gradientAngle : 90) + '°';
+    $('tab-radius-value').textContent = (Number.isFinite(a.tabRadius) ? a.tabRadius : 8) + ' px';
+  }
+  // The rows follow a choice at once (before the host's reply).
+  ['appearance.tabStyle', 'appearance.toolbarStyle', 'appearance.tabShape', 'appearance.activeHighlight', 'appearance.gradientAngle', 'appearance.tabRadius'].forEach(function (id) {
+    $(id).addEventListener('input', function () { renderStyleRows(collect().appearance); });
+    $(id).addEventListener('change', function () { renderStyleRows(collect().appearance); });
+  });
+  // The live preview: the shell's own look (ui/shared/chrome.css, look.js) with the host's
+  // colours for this appearance (chromeColors of the last reply).
+  let chromeColors = {};
+  function renderPreview(a) {
+    const box = $('look-preview');
+    KrunkLook.apply(box, a, chromeColors);
+    requestAnimationFrame(function () { KrunkLook.placeGradient(box); });
+  }
+  function renderLook() {
+    const a = settings.appearance || {};
+    renderStyleRows(a);
+    renderGallery(a);
+    renderPreview(a);
+  }
   // A colour for the new tab page also makes it the background.
   $('ntp.backgroundColor').addEventListener('change', function () {
     const next = collect();
@@ -1394,6 +1572,7 @@
   LB.post('ready');
   LB.request('getSettings').then(function (r) {
     settings = r.settings;
+    if (r.chromeColors) chromeColors = r.chromeColors;
     userAgents = r.userAgents || [];
     defaultUserAgent = r.defaultUserAgent || '';
     if (r.engineHints) HINT_DEFAULTS = r.engineHints;
