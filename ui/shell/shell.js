@@ -1039,10 +1039,8 @@
     if (e.button !== 0) return;
     press.pointer = true;
     press.wasFocused = document.activeElement === address;
-    // A press inside a selection would drag the text; collapse it so the press starts a new one.
-    if (press.wasFocused && e.detail === 1 && address.selectionStart !== address.selectionEnd) {
-      address.setSelectionRange(address.selectionStart, address.selectionStart);
-    }
+    // A press inside a selection drags the selected text (onto the bookmarks bar, a page or
+    // another field), as in Chrome; a click without a drag places the caret.
   });
   address.addEventListener('focus', function () {
     // A tab's unfinished text (0.11.6) is still the user's: page updates leave it alone.
@@ -1066,8 +1064,6 @@
   ['keydown', 'mousedown'].forEach(function (t) {
     address.addEventListener(t, function () { if (press.selectTimer) { clearTimeout(press.selectTimer); press.selectTimer = null; } }, true);
   });
-  // The address is never dragged out of the field: a press inside a selection starts a new one.
-  address.addEventListener('dragstart', function (e) { e.preventDefault(); });
   address.addEventListener('blur', function () {
     if (state.dirty) saveDraft();
     state.editing = false; state.dirty = false; press.pointer = false;
@@ -1521,7 +1517,9 @@
   $('bookmarks-bar').addEventListener('drop', function (e) {
     e.preventDefault();
     clearBarMarks();
-    const text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim().split('\n')[0];
+    let text = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').trim().split('\n')[0];
+    // Part of an address without its scheme ("example.com/path") is taken as https.
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([\/?#]\S*)?$/i.test(text)) text = 'https://' + text;
     if (!/^https?:\/\/\S+$/i.test(text)) return;
     const t = barTarget(e.clientX);
     if (t.into !== undefined) LB.post('addBookmarkAt', { url: text, parent: t.into, index: 1000000 });

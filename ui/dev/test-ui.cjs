@@ -2292,14 +2292,25 @@ async function testBookmarksBar(browser) {
   const dragSel = await page.evaluate(() => { const a = document.getElementById('address'); return { focused: document.activeElement === a, start: a.selectionStart, end: a.selectionEnd, len: a.value.length }; });
   check(dragSel.focused && dragSel.end > dragSel.start && dragSel.end - dragSel.start < dragSel.len, 'a drag in the unfocused field focuses it and selects the dragged part (' + JSON.stringify(dragSel) + ')');
   check((await sent(page)).filter((m) => m.cmd === 'bookmarkActivePage').length === before, 'and bookmarks nothing');
-  // The same in the focused field, even inside the selection: a new selection, no text drag.
-  await page.evaluate(() => document.getElementById('address').select());
-  await page.mouse.move(ab.x + 30, ab.y + ab.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(ab.x + 70, ab.y + ab.height / 2, { steps: 5 });
-  await page.mouse.up();
-  const dragSel2 = await page.evaluate(() => { const a = document.getElementById('address'); return { start: a.selectionStart, end: a.selectionEnd, len: a.value.length }; });
-  check(dragSel2.end > dragSel2.start && dragSel2.end - dragSel2.start < dragSel2.len, 'a drag inside the selected address selects again (' + JSON.stringify(dragSel2) + ')');
+  // 0.31.2: a press inside the selection drags the selected text (to the bar, a page, a field):
+  // the field no longer cancels the text drag.
+  const dragText = await page.evaluate(() => {
+    const a = document.getElementById('address');
+    a.focus(); a.select();
+    const ev = new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() });
+    a.dispatchEvent(ev);
+    return { prevented: ev.defaultPrevented, start: a.selectionStart, end: a.selectionEnd, len: a.value.length };
+  });
+  check(!dragText.prevented && dragText.end - dragText.start === dragText.len, 'a drag of the selected address is not cancelled (' + JSON.stringify(dragText) + ')');
+  // Part of an address dropped on the bar (no scheme) becomes an https bookmark.
+  await page.evaluate(() => {
+    const bar = document.getElementById('bookmarks-bar');
+    const r = bar.getBoundingClientRect();
+    const dt = new DataTransfer(); dt.setData('text/plain', 'example.com/part');
+    bar.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.right - 5, clientY: r.top + r.height / 2 }));
+  });
+  const partDrop = await lastSent(page, 'addBookmarkAt');
+  check(partDrop && partDrop.url === 'https://example.com/part', 'a dropped "example.com/part" bookmarks https://example.com/part (' + JSON.stringify(partDrop) + ')');
   // Double click: a word; triple click: everything.
   await page.mouse.dblclick(ab.x + 100, ab.y + ab.height / 2);
   const word = await page.evaluate(() => { const a = document.getElementById('address'); return a.value.slice(a.selectionStart, a.selectionEnd); });
@@ -2338,7 +2349,7 @@ async function testBookmarksBar(browser) {
     bar.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: x, clientY: y, dataTransfer: dt2 }));
   }, [to.x + 3, to.y + 10]);
   await page.waitForTimeout(20);
-  const adds = (await sent(page)).filter((x) => x.cmd === 'addBookmarkAt');
+  const adds = (await sent(page)).filter((x) => x.cmd === 'addBookmarkAt' && x.url !== 'https://example.com/part');
   check(adds.length === 1 && adds[0].url === 'https://dropped.example/path' && adds[0].parent === 1 && adds[0].index === 0, 'dropped text: addBookmarkAt{url, parent:1, index:0} once; plain text is ignored (' + JSON.stringify(adds) + ')');
   check((await lastSent(page, 'showBookmarkFolder')) === undefined, 'the drop does not open the folder');
   check(errors.length === 0, 'shell: no console errors (' + errors.join(' | ') + ')');
