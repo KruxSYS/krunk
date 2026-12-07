@@ -815,7 +815,9 @@ impl Browser {
     pub(super) fn show_prompt(&self, content: PopupContent, entries: usize) {
         let Some(w) = self.window() else { return };
         let width_css = f64::from(w.client_size().0) / w.scale();
-        let rect = layout::prompt_rect(content.kind(), entries, width_css);
+        let mut rect = layout::prompt_rect(content.kind(), entries, width_css);
+        // 0.32.0: under the toolbar in Compact density too.
+        rect.y += layout::shell_dip(self.compact()) - layout::SHELL_HEIGHT_DIP;
         self.show_popup(content, Some(rect));
     }
 

@@ -33,6 +33,8 @@ impl Browser {
                     "dnsPresets": lb_core::dns::PRESETS.iter().map(|p| serde_json::json!({ "id": p.id, "name": p.name, "resolver": p.resolver() })).collect::<Vec<_>>(),
                     "wallpapers": super::library::wallpaper_list(),
                     "ntpImageUrl": (!s.ntp.image.is_empty()).then(|| lb_core::assets::ntp_image_url(&s.ntp.image)),
+                    // 0.32.0: the chrome's colours for the Appearance preview (the shell's).
+                    "chromeColors": lb_core::color::ThemeColors::for_shell(&s.appearance),
                 });
                 self.reply(tab, Event::ok(req_id, data));
             }
@@ -191,7 +193,14 @@ impl Browser {
         let old = std::mem::replace(&mut *self.settings.borrow_mut(), new.clone());
         self.apply_settings(&old, &new);
         let restart = new.restart_required(&self.running_settings);
-        self.reply(tab, Event::ok(req_id, serde_json::json!({ "settings": new, "restartRequired": restart })));
+        let chrome = lb_core::color::ThemeColors::for_shell(&new.appearance);
+        self.reply(
+            tab,
+            Event::ok(
+                req_id,
+                serde_json::json!({ "settings": new, "restartRequired": restart, "chromeColors": chrome }),
+            ),
+        );
     }
 
     /// A whole candidate from a page other than the settings page (the new tab page's
@@ -292,6 +301,10 @@ impl Browser {
         }
         if old.ntp != new.ntp {
             self.push_ntp_config();
+        }
+        // 0.32.0: the shell's height follows the density.
+        if old.appearance.density != new.appearance.density {
+            self.layout();
         }
         if old.bookmarks_bar != new.bookmarks_bar {
             self.send_shell_config();
@@ -482,13 +495,15 @@ impl Browser {
         }
         self.send_shell_config();
         self.apply_frame_theme();
+        // 0.32.0: Krunk's pages, the popups and the AI panels follow the theme, with the accent
+        // only (`for_pages`): the custom background colour is the chrome's (the shell's).
         let e = {
             let s = self.settings.borrow();
             Event::Theme {
                 theme,
                 accent: s.appearance.accent.clone(),
                 ui_font_px: s.appearance.ui_font_px,
-                colors: lb_core::color::ThemeColors::from_appearance(&s.appearance),
+                colors: lb_core::color::ThemeColors::for_pages(&s.appearance),
             }
             .to_json()
         };
@@ -524,7 +539,7 @@ impl Browser {
         }
     }
 
-    /// Theme for one page that just loaded.
+    /// Theme for one page that just loaded (0.32.0: the accent only, see above).
     pub(super) fn send_theme_to(&self, c: &engine::View) {
         let s = self.settings.borrow();
         c.post_json(
@@ -532,7 +547,7 @@ impl Browser {
                 theme: s.theme,
                 accent: s.appearance.accent.clone(),
                 ui_font_px: s.appearance.ui_font_px,
-                colors: lb_core::color::ThemeColors::from_appearance(&s.appearance),
+                colors: lb_core::color::ThemeColors::for_pages(&s.appearance),
             }
             .to_json(),
         );

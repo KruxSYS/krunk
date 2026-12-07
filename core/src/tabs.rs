@@ -564,10 +564,13 @@ impl TabModel {
         }
     }
 
-    /// Marks a live background tab as asleep (or awake again).
+    /// Marks a live background tab as asleep (or awake again). 0.32.0: never the active tab
+    /// (the power timer reaches the active tab of a minimized window; it must not look asleep
+    /// when the window comes back).
     pub fn set_asleep(&mut self, id: TabId, asleep: bool) {
+        let active = self.active == Some(id);
         if let Some(t) = self.get_mut(id) {
-            t.asleep = asleep && t.is_live();
+            t.asleep = asleep && t.is_live() && !active;
         }
     }
 
@@ -588,12 +591,12 @@ impl TabModel {
 
     /// Tab strip state for the shell.
     pub fn infos(&self) -> Vec<TabInfo> {
-        self.tabs.iter().map(info_of).collect()
+        self.tabs.iter().map(|t| info_of(t, self.active == Some(t.id))).collect()
     }
 
     /// One tab's strip entry (a per-tab update, 0.10.0).
     pub fn info(&self, id: TabId) -> Option<TabInfo> {
-        self.get(id).map(info_of)
+        self.get(id).map(|t| info_of(t, self.active == Some(id)))
     }
 
     /// Non-private tabs for session restore.
@@ -671,8 +674,8 @@ fn initial_title(url: &str) -> String {
 }
 
 /// The favicon goes by address (`/tab-icon?…`), not inlined: 0.9.0 sent every tab's favicon
-/// with every change of any tab.
-fn info_of(t: &Tab) -> TabInfo {
+/// with every change of any tab. The active tab is never shown asleep (0.32.0).
+fn info_of(t: &Tab, active: bool) -> TabInfo {
     TabInfo {
         id: t.id,
         title: t.title.clone(),
@@ -680,7 +683,7 @@ fn info_of(t: &Tab) -> TabInfo {
         favicon: t.favicon.as_deref().map(|f| crate::assets::tab_icon_url(t.id, f)),
         loading: t.loading,
         private: t.private,
-        sleeping: !t.is_live() || t.asleep,
+        sleeping: !active && (!t.is_live() || t.asleep),
         audible: false,
         muted: false,
         auth_pending: false,
@@ -1072,6 +1075,21 @@ mod tests {
         assert!(m.get(3).unwrap().favicon.is_some());
         m.set_asleep(3, true);
         assert!(!m.get(3).unwrap().asleep, "only live tabs can be asleep");
+    }
+
+    /// 0.32.0: the active tab never shows as asleep (it faded after its minimized window came back).
+    #[test]
+    fn the_active_tab_is_never_shown_asleep() {
+        let mut m = three(0);
+        m.set_asleep(1, true);
+        assert!(!m.get(1).unwrap().asleep, "the active tab can't be marked asleep");
+        assert!(!m.infos()[0].sleeping && !m.info(1).unwrap().sleeping);
+        m.set_asleep(2, true);
+        assert!(m.info(2).unwrap().sleeping, "a background tab can");
+        m.activate(2, 5);
+        assert!(!m.info(2).unwrap().sleeping, "activation wakes it");
+        m.get_mut(2).unwrap().asleep = true;
+        assert!(!m.info(2).unwrap().sleeping, "a stale mark on the active tab is not shown");
     }
 
     #[test]

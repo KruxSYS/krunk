@@ -60,6 +60,7 @@ impl Browser {
 
     /// Applies the memory policy to every live background tab.
     pub(super) fn power_tick(&self) {
+        self.wake_shown();
         let now = now_ms();
         let policy = self.power_policy();
         let keep_media = self.settings.borrow().keep_media_tabs_awake;
@@ -142,7 +143,7 @@ impl Browser {
         }
     }
 
-    /// Activation: back to normal memory and resumed.
+    /// Activation: back to normal memory and resumed. 0.32.0: the strip's asleep mark goes too.
     pub(super) fn wake_tab(&self, id: TabId) {
         let Some((c, stage)) = self.views.borrow().get(&id).map(|v| (v.view.clone(), v.stage.get())) else {
             return;
@@ -151,6 +152,23 @@ impl Browser {
             c.set_memory_low(false);
             self.set_stage(id, Stage::Awake, now_ms());
             info!("tab {id}: woken ({stage:?})");
+        }
+        let marked = self.ws.borrow().tabs().any(|(_, t)| t.id == id && t.asleep);
+        if marked {
+            self.with_tab(id, |m, t| m.set_asleep(t, false));
+            self.send_tab_update(id);
+        }
+    }
+
+    /// 0.32.0: the active tab of every shown window is awake. The power timer reaches the
+    /// active tab of a minimized window; it woke only on a tab switch, so it stayed in low
+    /// memory (and looked asleep) after the window came back.
+    pub(super) fn wake_shown(&self) {
+        let frames = self.all_frames();
+        let shown = |w| frames.iter().any(|f| f.id == w && f.window.is_visible() && !f.window.is_minimized());
+        let active = self.ws.borrow().visible_active_tabs(shown);
+        for id in active {
+            self.wake_tab(id);
         }
     }
 

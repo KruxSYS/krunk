@@ -115,6 +115,7 @@
     "gradientTo": "",
     "gradientAngle": 90,
     "preset": "",
+    "presetBase": "",
     "tabShape": "rounded",
     "tabRadius": 8,
     "activeHighlight": "fill",

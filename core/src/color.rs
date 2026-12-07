@@ -407,8 +407,31 @@ impl ThemeColors {
         }
     }
 
+    /// 0.32.0: for Krunk's own pages (krunk://, internal and error pages, the AI panels): the
+    /// accent only. The custom background, toolbar, strip and gradient colours are the browser
+    /// chrome's; a page's background follows Default/Light/Dark alone ([`page_background_argb`]).
+    pub fn for_pages(a: &crate::settings::Appearance) -> ThemeColors {
+        let full = ThemeColors::from_appearance(a);
+        ThemeColors { accent: full.accent, accent_fg: full.accent_fg, ..ThemeColors::default() }
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == ThemeColors::default()
+    }
+}
+
+/// The light theme's page colour (`--bg` of common.css; 0.7.2: never white while resizing).
+pub const PAGE_BACKGROUND_LIGHT: u32 = 0xFFF3_F4F6;
+/// The dark theme's page colour (`--bg` of common.css).
+pub const PAGE_BACKGROUND_DARK: u32 = 0xFF1F_2023;
+
+/// 0.32.0: what a tab shows before its page has painted, and the engine's default background
+/// (ARGB): the theme's page colour. Appearance colours never reach it (they are the chrome's).
+pub fn page_background_argb(dark: bool) -> u32 {
+    if dark {
+        PAGE_BACKGROUND_DARK
+    } else {
+        PAGE_BACKGROUND_LIGHT
     }
 }
 
@@ -416,6 +439,42 @@ impl ThemeColors {
 mod tests {
     use super::*;
     use crate::settings::{Appearance, BarStyle};
+
+    /// 0.32.0: Krunk's pages keep the theme's background whatever the chrome looks like: custom
+    /// background/strip/toolbar colours, every preset, gradients. Only the accent reaches them.
+    #[test]
+    fn pages_get_the_accent_only() {
+        let mut looks: Vec<Appearance> = vec![Appearance {
+            background_color: "#7c2d12".into(),
+            strip_color: "#112233".into(),
+            toolbar_color: "#445566".into(),
+            accent: "#db2777".into(),
+            tab_style: BarStyle::Gradient,
+            toolbar_style: BarStyle::Gradient,
+            gradient_from: "#ff0000".into(),
+            gradient_to: "#0000ff".into(),
+            ..Appearance::default()
+        }];
+        for p in crate::style::PRESETS {
+            let mut a = Appearance { background_color: "#0b1220".into(), ..Appearance::default() };
+            p.apply(&mut a);
+            looks.push(a);
+        }
+        for a in &looks {
+            let pages = ThemeColors::for_pages(a);
+            let full = ThemeColors::from_appearance(a);
+            assert_eq!(pages.background, "", "{}", a.preset);
+            assert_eq!(pages.background_fg, "");
+            assert!(pages.toolbar.is_empty() && pages.strip.is_empty() && pages.gradient.is_none());
+            assert_eq!(
+                (pages.accent.as_str(), pages.accent_fg.as_str()),
+                (full.accent.as_str(), full.accent_fg.as_str())
+            );
+            assert!(!full.background.is_empty(), "the chrome still gets it");
+        }
+        assert_eq!(page_background_argb(false), 0xFFF3_F4F6);
+        assert_eq!(page_background_argb(true), 0xFF1F_2023);
+    }
 
     #[test]
     fn hex_parsing() {

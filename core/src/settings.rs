@@ -208,6 +208,10 @@ pub struct Appearance {
     pub gradient_angle: u16,
     /// A curated look (`crate::style::PRESETS`), empty = the user's own choices.
     pub preset: String,
+    /// 0.32.0: the preset a customised look started from (Settings shows "Custom (based on
+    /// X)"); display only. Picking a style sets both; changing it afterwards clears `preset` and
+    /// keeps this; Default and Reset clear both. Empty or a preset id.
+    pub preset_base: String,
     pub tab_shape: TabShape,
     /// Corner radius in px for `TabShape::Rounded` (0–16).
     pub tab_radius: u8,
@@ -327,6 +331,7 @@ impl Default for Appearance {
             gradient_to: String::new(),
             gradient_angle: 90,
             preset: String::new(),
+            preset_base: String::new(),
             tab_shape: TabShape::Rounded,
             tab_radius: 8,
             active_highlight: ActiveHighlight::Fill,
@@ -1379,6 +1384,9 @@ impl Settings {
         if !self.appearance.preset.is_empty() && crate::style::preset(&self.appearance.preset).is_none() {
             err("appearance.preset", "Not one of Krunk's styles");
         }
+        if !self.appearance.preset_base.is_empty() && crate::style::preset(&self.appearance.preset_base).is_none() {
+            err("appearance.presetBase", "Not one of Krunk's styles");
+        }
         if !SESSION_RETENTION_RANGE.contains(&self.session_log.retention_days) {
             err("sessionLog.retentionDays", "Between 1 and 365 days");
         }
@@ -1636,6 +1644,8 @@ impl Settings {
                     "ai.panelWidth" => s.ai.panel_width = d.ai.panel_width,
                     "ai.activeModel" => s.ai.active_model.clear(),
                     "appearance.extensionPins" => s.appearance.clean_extension_pins(),
+                    // A style from a newer version: no "based on" (the raw value is kept).
+                    "appearance.presetBase" => s.appearance.preset_base.clear(),
                     _ => {}
                 }
             }
@@ -3034,5 +3044,59 @@ mod tests {
         let s = Settings { theme: Theme::Light, https_only: true, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(s, back);
+    }
+
+    /// 0.32.0: a profile from 0.31.2 with every appearance option changed (and a style changed
+    /// after picking it) keeps every value through load, save and load; the new key starts
+    /// empty, and an edit from the new Appearance editor changes only its own key.
+    #[test]
+    fn appearance_from_0312_migrates_without_loss() {
+        let old = r##"{"theme":"dark","appearance":{"accent":"#db2777","toolbarColor":"#1e1b4b",
+            "stripColor":"#0f172a","backgroundColor":"#111827","density":"compact","uiFontPx":15,
+            "roundedTabs":false,"showDownloadsButton":false,"showZoomChip":false,"showExtensionsButton":false,
+            "showHomeButton":true,"showVpnButton":false,"showAgentButton":false,"showShieldButton":false,
+            "extensionPins":{"abcdefghijklmnopabcdefghijklmnop":false},"tabStyle":"ombre","toolbarStyle":"glass",
+            "gradientFrom":"#f97316","gradientVia":"#ec4899","gradientTo":"#8b5cf6","gradientAngle":135,
+            "preset":"","tabShape":"square","tabRadius":4,"activeHighlight":"outline","accentGlow":true,
+            "barBorders":false,"activeOutlineColor":"#22d3ee","activeOutlineWidth":3,
+            "tabTextColor":"#e5e7eb","activeTabTextColor":"#ffffff"}}"##;
+        let raw: serde_json::Value = serde_json::from_str(old).unwrap();
+        let s = Settings::from_json_lenient(old);
+        assert_eq!(s.validate(), Ok(()));
+        assert_eq!(s.appearance.preset_base, "");
+        let saved: serde_json::Value = serde_json::from_str(&s.to_json_preserving(Some(old)).unwrap()).unwrap();
+        for (k, v) in raw["appearance"].as_object().unwrap() {
+            assert_eq!(&saved["appearance"][k], v, "appearance.{k}");
+        }
+        assert_eq!(saved["theme"], "dark");
+        assert_eq!(saved["appearance"]["presetBase"], "");
+        let again = Settings::from_json_lenient(&saved.to_string());
+        assert_eq!(again.appearance, s.appearance);
+        // The editor changes the accent of a look based on Sunset.
+        let mut edit = again.clone();
+        edit.appearance.accent = "#16a34a".into();
+        edit.appearance.preset_base = "sunset".into();
+        let merged = again.merged_page_edit(&again, &edit).unwrap();
+        assert_eq!(
+            merged.appearance,
+            Appearance { accent: "#16a34a".into(), preset_base: "sunset".into(), ..s.appearance.clone() }
+        );
+        assert_eq!(merged.validate(), Ok(()));
+    }
+
+    /// 0.32.0: `presetBase` is a preset id or empty; one this version doesn't know (a newer
+    /// version's style) is dropped in memory and kept on disk.
+    #[test]
+    fn preset_base_is_a_known_style() {
+        let mut s = Settings::default();
+        s.appearance.preset_base = "sunset".into();
+        assert_eq!(s.validate(), Ok(()));
+        s.appearance.preset_base = "plaid".into();
+        assert!(s.validate().unwrap_err().iter().any(|e| e.field == "appearance.presetBase"));
+        let json = r##"{"appearance":{"presetBase":"plaid","accent":"#db2777"}}"##;
+        let l = Settings::from_json_lenient(json);
+        assert_eq!((l.appearance.preset_base.as_str(), l.appearance.accent.as_str()), ("", "#db2777"));
+        let saved: serde_json::Value = serde_json::from_str(&l.to_json_preserving(Some(json)).unwrap()).unwrap();
+        assert_eq!(saved["appearance"]["presetBase"], "plaid");
     }
 }

@@ -8,6 +8,29 @@ use crate::settings::DevToolsDock;
 pub const SHELL_HEIGHT_DIP: f64 = 76.0;
 /// Extra height when the bookmarks bar is shown.
 pub const BOOKMARKS_BAR_DIP: f64 = 28.0;
+/// 0.32.0: the same with Compact density (tab row 32 + toolbar 36; bookmarks bar 26). Until
+/// 0.31 the shell stayed 76 DIP tall in Compact and showed an empty band under its toolbar.
+/// ui/shell/shell.css and ui/shared/chrome.css draw these heights (ui/dev checks they match).
+pub const SHELL_HEIGHT_COMPACT_DIP: f64 = 68.0;
+pub const BOOKMARKS_BAR_COMPACT_DIP: f64 = 26.0;
+
+/// Tab row + toolbar in DIPs for the density.
+pub fn shell_dip(compact: bool) -> f64 {
+    if compact {
+        SHELL_HEIGHT_COMPACT_DIP
+    } else {
+        SHELL_HEIGHT_DIP
+    }
+}
+
+/// The bookmarks bar in DIPs for the density.
+pub fn bookmarks_bar_dip(compact: bool) -> f64 {
+    if compact {
+        BOOKMARKS_BAR_COMPACT_DIP
+    } else {
+        BOOKMARKS_BAR_DIP
+    }
+}
 
 /// A rectangle in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,9 +41,14 @@ pub struct Rect {
     pub height: i32,
 }
 
-/// Shell strip height in physical pixels for a DPI scale.
+/// Shell strip height in physical pixels for a DPI scale (Normal density).
 pub fn shell_height(scale: f64, bookmarks_bar: bool) -> i32 {
-    let dip = SHELL_HEIGHT_DIP + if bookmarks_bar { BOOKMARKS_BAR_DIP } else { 0.0 };
+    shell_height_for(scale, bookmarks_bar, false)
+}
+
+/// [`shell_height`] for a density (0.32.0).
+pub fn shell_height_for(scale: f64, bookmarks_bar: bool, compact: bool) -> i32 {
+    let dip = shell_dip(compact) + if bookmarks_bar { bookmarks_bar_dip(compact) } else { 0.0 };
     (dip * sane_scale(scale)).round() as i32
 }
 
@@ -35,16 +63,27 @@ pub const BAR_SLACK_DIP: f64 = 6.0;
 /// Is `(x, y)` (CSS px of the shell viewport, `width` CSS px wide) over the bookmarks
 /// bar? Only when the bar is shown in that window.
 pub fn over_bookmarks_bar(bar_shown: bool, x: f64, y: f64, width: f64) -> bool {
-    bar_shown
-        && (0.0..=width).contains(&x)
-        && (SHELL_HEIGHT_DIP - BAR_SLACK_DIP..=SHELL_HEIGHT_DIP + BOOKMARKS_BAR_DIP + BAR_SLACK_DIP).contains(&y)
+    over_bookmarks_bar_for(bar_shown, false, x, y, width)
 }
 
-/// Shell and content bounds for a client area of `width` x `height`.
+/// [`over_bookmarks_bar`] for a density (0.32.0).
+pub fn over_bookmarks_bar_for(bar_shown: bool, compact: bool, x: f64, y: f64, width: f64) -> bool {
+    let top = shell_dip(compact);
+    bar_shown
+        && (0.0..=width).contains(&x)
+        && (top - BAR_SLACK_DIP..=top + bookmarks_bar_dip(compact) + BAR_SLACK_DIP).contains(&y)
+}
+
+/// Shell and content bounds for a client area of `width` x `height` (Normal density).
 pub fn split(width: i32, height: i32, scale: f64, bookmarks_bar: bool) -> (Rect, Rect) {
+    split_for(width, height, scale, bookmarks_bar, false)
+}
+
+/// [`split`] for a density (0.32.0).
+pub fn split_for(width: i32, height: i32, scale: f64, bookmarks_bar: bool, compact: bool) -> (Rect, Rect) {
     let width = width.max(0);
     let height = height.max(0);
-    let sh = shell_height(scale, bookmarks_bar).min(height);
+    let sh = shell_height_for(scale, bookmarks_bar, compact).min(height);
     (Rect { x: 0, y: 0, width, height: sh }, Rect { x: 0, y: sh, width, height: height - sh })
 }
 
@@ -772,6 +811,14 @@ mod tests {
         assert_eq!(shell_height(1.5, false), 114);
         assert_eq!(shell_height(2.0, true), 208);
         assert_eq!(shell_height(f64::NAN, false), 76);
+        // 0.32.0: Compact is shorter (no empty band under the toolbar).
+        assert_eq!(shell_height_for(1.0, false, true), 68);
+        assert_eq!(shell_height_for(1.0, true, true), 94);
+        assert_eq!(shell_height_for(1.5, true, false), shell_height(1.5, true));
+        let (s, c) = split_for(1000, 700, 1.0, true, true);
+        assert_eq!((s.height, c.y, c.height), (94, 94, 606));
+        assert!(over_bookmarks_bar_for(true, true, 10.0, 80.0, 1200.0));
+        assert!(!over_bookmarks_bar_for(true, true, 10.0, 101.0, 1200.0), "below the compact bar");
         let (s, c) = split(1000, 700, 1.25, false);
         assert_eq!(s, Rect { x: 0, y: 0, width: 1000, height: 95 });
         assert_eq!(c, Rect { x: 0, y: 95, width: 1000, height: 605 });

@@ -68,7 +68,7 @@ impl Browser {
             }
         };
         let (width, height) = window.client_size();
-        let (area, _) = layout::split(width, height, window.scale(), false);
+        let (area, _) = layout::split_for(width, height, window.scale(), false, self.compact());
         shell.set_bounds(area.x, area.y, area.width, area.height);
         shell.set_visible(true);
         *self.spare.borrow_mut() = Some(SpareFrame { window, shell, id, ready: false });

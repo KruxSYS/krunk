@@ -85,12 +85,11 @@
     root.classList.toggle('light', theme === 'light');
     const set = (name, v) => { if (v) root.style.setProperty(name, v); else root.style.removeProperty(name); };
     // 0.6.0: the accent colour from Settings → Appearance (empty = the theme's own); 0.7.0: with
-    // its readable text colour, and the background colour with the text drawn on it (R3).
+    // its readable text colour. 0.32.0: the page's background follows the theme alone (Default,
+    // Light, Dark): the custom background colour is the browser chrome's, never a page's.
     const c = colors || {};
     set('--accent', accent || c.accent);
     set('--accent-fg', c.accentFg);
-    set('--bg', c.background);
-    set('--on-bg', c.backgroundFg);
     // 0.7.0 (R16): links in the accent colour where it reads (WCAG AA on the cards), else the
     // accent moved towards the text colour until it does.
     root.style.removeProperty('--link');

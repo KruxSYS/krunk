@@ -19,6 +19,11 @@ const OPEN_ALL_MAX: usize = 100;
 
 impl Browser {
     /// Does window `win` show the bookmarks bar now?
+    /// 0.32.0: Compact density (Settings → Appearance): a shorter shell.
+    pub(super) fn compact(&self) -> bool {
+        self.settings.borrow().appearance.density == lb_core::settings::Density::Compact
+    }
+
     pub(super) fn bar_shown(&self, win: WindowId) -> bool {
         match self.settings.borrow().bookmarks_bar {
             BookmarksBar::Always => true,

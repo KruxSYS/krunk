@@ -142,6 +142,12 @@ static KEYS: &[Key] = &[
         kind: Kind::Choice(presets),
         note: "a ready-made style: sets the tab and toolbar style keys below; empty = your own",
     },
+    // 0.32.0
+    Key {
+        path: "appearance.presetBase",
+        kind: Kind::Choice(presets),
+        note: "display only: the style a changed look started from (setting `appearance.preset` sets it)",
+    },
     Key {
         path: "appearance.tabStyle",
         kind: Kind::Choice(tab_styles),
@@ -646,6 +652,9 @@ mod tests {
         assert_eq!(s.appearance.preset, "sunset");
         assert_eq!(s.appearance.tab_style, BarStyle::Ombre);
         assert_eq!(s.appearance.gradient_from, "#f97316");
+        assert_eq!(s.appearance.preset_base, "sunset", "0.32.0: the base of later changes");
+        assert!(set(&mut s, "appearance.presetBase", json!("plaid")).is_err());
+        set(&mut s, "appearance.presetBase", json!("")).unwrap();
         assert!(set(&mut s, "appearance.preset", json!("plaid")).is_err());
         assert!(set(&mut s, "appearance.toolbarStyle", json!("ombre")).is_err());
         assert!(set(&mut s, "appearance.tabRadius", json!(17)).is_err());

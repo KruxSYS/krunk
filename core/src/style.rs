@@ -282,9 +282,11 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
 }
 
 impl Preset {
-    /// Copies the preset into `a` and remembers its id.
+    /// Copies the preset into `a` and remembers its id (0.32.0: also as the base of later
+    /// changes, `preset_base`). Colours the previous style set leave with it, also when the
+    /// look was changed after picking it (its `preset_base`).
     pub fn apply(&self, a: &mut Appearance) {
-        let old = preset(&a.preset).map_or(NO_COLORS, |p| p.colors);
+        let old = preset(&a.preset).or_else(|| preset(&a.preset_base)).map_or(NO_COLORS, |p| p.colors);
         let set = |cur: &mut String, old: &str, new: &str| {
             if !new.is_empty() {
                 *cur = new.to_string();
@@ -297,6 +299,7 @@ impl Preset {
         set(&mut a.tab_text_color, old.tab_text, self.colors.tab_text);
         set(&mut a.active_tab_text_color, old.active_tab_text, self.colors.active_tab_text);
         a.preset = self.id.to_string();
+        a.preset_base = self.id.to_string();
         a.tab_style = self.tab_style;
         a.toolbar_style = self.toolbar_style;
         a.gradient_from = self.gradient[0].to_string();
@@ -337,6 +340,7 @@ mod tests {
         };
         preset("sunset").unwrap().apply(&mut a);
         assert_eq!(a.preset, "sunset");
+        assert_eq!(a.preset_base, "sunset");
         assert_eq!((a.tab_style, a.toolbar_style), (BarStyle::Ombre, BarStyle::Gradient));
         assert_eq!([a.gradient_from.as_str(), &a.gradient_via, &a.gradient_to], ["#f97316", "#ec4899", "#8b5cf6"]);
         assert!(a.accent_glow && a.rounded_tabs);

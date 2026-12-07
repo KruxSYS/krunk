@@ -259,7 +259,11 @@ impl Browser {
         let w = f.window;
         let scale = w.scale();
         let (width, height) = w.client_size();
-        let top = if self.is_fullscreen_frame(win) { 0 } else { layout::shell_height(scale, self.bar_shown(win)) };
+        let top = if self.is_fullscreen_frame(win) {
+            0
+        } else {
+            layout::shell_height_for(scale, self.bar_shown(win), self.compact())
+        };
         let (ox, oy) = w.client_to_screen(0, top);
         let area = lb_core::layout::Rect { x: ox, y: oy, width, height: height - top };
         let mut slot = self.pointer.hint.borrow_mut();

@@ -261,7 +261,8 @@ impl Browser {
         let (ox, oy) = f.window.client_to_screen(0, 0);
         let (css_x, css_y) = (f64::from(x - ox) / scale, f64::from(y - oy) / scale);
         let width = f64::from(f.window.client_size().0) / scale;
-        lb_core::layout::over_bookmarks_bar(f.bar.get(), css_x, css_y, width).then_some((f.id, css_x, css_y))
+        lb_core::layout::over_bookmarks_bar_for(f.bar.get(), self.compact(), css_x, css_y, width)
+            .then_some((f.id, css_x, css_y))
     }
 
     fn bar_drag_tick(&self, mut d: BarDrag) {

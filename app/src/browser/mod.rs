@@ -133,10 +133,6 @@ use blocking::{
 const UI_BACKGROUND: u32 = 0xFFF3_F4F6;
 /// The same in the dark theme: the shell view shows it while it is resized (0.7.2, R6).
 const UI_BACKGROUND_DARK: u32 = 0xFF1F_2023;
-/// What a tab view shows before its page has painted (0.7.0, R7): the dark theme's page colour
-/// (`--bg` in ui/shared/common.css) or white. Web pages that set no background of their own
-/// still get white (`Emulation.setDefaultBackgroundColorOverride`, view.rs).
-const TAB_BACKGROUND_DARK: u32 = 0xFF1F_2023;
 /// How long a tab switch keeps the old page while the new view has not loaded once, and the
 /// pause after its load before the swap (R7). 0.15.0: 500 ms (was 1000), in core.
 const REVEAL_TIMEOUT_MS: i64 = lb_core::reveal::REVEAL_TIMEOUT_MS;
@@ -144,8 +140,6 @@ const REVEAL_TIMEOUT_MS: i64 = lb_core::reveal::REVEAL_TIMEOUT_MS;
 const REVEAL_SETTLE_MS: i64 = 16;
 /// How long the old page stays beneath the new one after a tab switch (0.7.3).
 const HIDE_OLD_VIEW_MS: i64 = 100;
-/// The light theme's page colour (0.7.2, R6: no white while a window is resized; was white).
-const TAB_BACKGROUND_LIGHT: u32 = 0xFFF3_F4F6;
 /// What a page without a background of its own gets (`Emulation.setDefaultBackgroundColorOverride`).
 const PAGE_DEFAULT_WHITE: u32 = 0xFFFF_FFFF;
 /// What a popup window shows before its page has painted (0.7.2): `--bg-raised` of the theme,
@@ -153,14 +147,13 @@ const PAGE_DEFAULT_WHITE: u32 = 0xFFFF_FFFF;
 const POPUP_BACKGROUND_DARK: u32 = 0xFF2B_2D31;
 const POPUP_BACKGROUND_LIGHT: u32 = 0xFFFF_FFFF;
 
-/// What a tab view shows before its page has painted (0.15.0): the custom background colour
-/// (Settings → Appearance) when one is set, else the theme's page colour. Never black.
-fn theme_background(s: &Settings, dark: bool) -> u32 {
-    match lb_core::color::parse_hex(&s.appearance.background_color) {
-        Some((r, g, b)) => 0xFF00_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b),
-        None if dark => TAB_BACKGROUND_DARK,
-        None => TAB_BACKGROUND_LIGHT,
-    }
+/// What a tab view shows before its page has painted (0.7.0, R7): the theme's page colour
+/// (`--bg` in ui/shared/common.css), never black. 0.32.0: the theme alone decides it (Default,
+/// Light, Dark); the custom background colour of Settings → Appearance is the chrome's (0.15.0
+/// to 0.31 used it here, so Krunk's pages took it on). Web pages that set no background of their
+/// own still get white (`Emulation.setDefaultBackgroundColorOverride`, view.rs).
+fn theme_background(dark: bool) -> u32 {
+    lb_core::color::page_background_argb(dark)
 }
 
 /// The engine's default background (`CefSettings.background_color`, 0.15.0) at start: the
@@ -171,7 +164,7 @@ pub fn engine_background(s: &Settings) -> u32 {
         lb_core::settings::Theme::Light => false,
         lb_core::settings::Theme::System => crate::ffi::window::system_prefers_dark(),
     };
-    theme_background(s, dark)
+    theme_background(dark)
 }
 
 /// Live state of a tab's browser view.
@@ -1809,10 +1802,9 @@ impl Browser {
         }
     }
 
-    /// 0.15.0: the custom background colour (Settings → Appearance) when one is set, else the
-    /// theme's: what a new view shows before its page has painted.
+    /// What a new view shows before its page has painted: the theme's page colour (0.32.0).
     fn tab_background(&self) -> u32 {
-        theme_background(&self.settings.borrow(), self.frame_dark())
+        theme_background(self.frame_dark())
     }
 
     /// Shows `to` on top, then hides `from` (and its DevTools).
@@ -2279,7 +2271,7 @@ impl Browser {
         }
         let bar = self.bar_shown(f.id);
         f.bar.set(bar);
-        let (shell, content) = layout::split(width, height, w.scale(), bar);
+        let (shell, content) = layout::split_for(width, height, w.scale(), bar, self.compact());
         (Some(shell), content)
     }
 
@@ -4591,6 +4583,8 @@ impl WindowEvents for FrameEvents {
             b.make_current(self.win);
             b.send_nav_to(self.win);
             b.http_auth_window_activated();
+            // 0.32.0: back from minimized: its active tab wakes at once (not at the next tick).
+            b.wake_shown();
         } else {
             // Alt+Tab or a click into another window ends the lock.
             b.release_pointer(lb_core::pointer_lock::Release::WindowDeactivated);
