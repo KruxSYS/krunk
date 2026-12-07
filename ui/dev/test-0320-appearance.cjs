@@ -18,6 +18,10 @@ async function open(browser, o) {
   return r;
 }
 const saved = (page) => page.evaluate(() => window.__settings.settings.appearance);
+// The status line once the page has rendered the host's reply (the mock stores the save before
+// the page handles the answer; reading at once raced it).
+const status = (page, want) => page.waitForFunction((w) => document.getElementById('look-status').textContent === w, want, { timeout: 3000 })
+  .then(() => true, () => false);
 const waitSaved = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 3000 }).then(() => true, () => false);
 
 (async () => {
@@ -26,19 +30,19 @@ const waitSaved = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30
 
   console.log('gallery and "Custom (based on …)"');
   check(await page.locator('.preset-card').count() === 21, 'the gallery has Default and the 20 styles');
-  check(await page.textContent('#look-status') === 'Default' && await page.getAttribute('.preset-card[data-preset="default"]', 'aria-checked') === 'true', 'a fresh profile shows Default');
+  check(await status(page, 'Default') && await page.getAttribute('.preset-card[data-preset="default"]', 'aria-checked') === 'true', 'a fresh profile shows Default');
   await page.click('.preset-card[data-preset="sunset"]');
   check(await waitSaved(page, () => window.__settings.settings.appearance.preset === 'sunset'), 'a card saves its style');
   let a = await saved(page);
   check(a.presetBase === 'sunset' && a.tabStyle === 'ombre' && a.toolbarStyle === 'gradient' && a.gradientFrom === '#f97316' && a.accentGlow === true, 'with its values and the base (' + JSON.stringify({ base: a.presetBase, tab: a.tabStyle }) + ')');
-  check(await page.textContent('#look-status') === 'Style: Sunset' && await page.getAttribute('.preset-card[data-preset="sunset"]', 'aria-checked') === 'true', 'status "Style: Sunset", its card checked');
+  check(await status(page, 'Style: Sunset') && await page.getAttribute('.preset-card[data-preset="sunset"]', 'aria-checked') === 'true', 'status "Style: Sunset", its card checked');
   check(await page.evaluate(() => { const p = document.getElementById('look-preview'); return p.classList.contains('tabs-ombre') && p.classList.contains('bar-gradient') && !!p.style.getPropertyValue('--grad'); }), 'the preview takes the style (ombre strip, gradient toolbar)');
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'appearance-test-sunset.png'), clip: { x: 0, y: 0, width: 1100, height: 900 } });
   await page.click('.row:has([data-key="appearance.accent"]) .inline-swatches .swatch[data-color="#16a34a"]');
   check(await waitSaved(page, () => window.__settings.settings.appearance.accent === '#16a34a'), 'an accent swatch saves the accent');
   a = await saved(page);
   check(a.preset === '' && a.presetBase === 'sunset' && a.tabStyle === 'ombre', 'an edit after picking a style keeps its values and remembers the base');
-  check(await page.textContent('#look-status') === 'Custom (based on Sunset)' && await page.locator('.preset-card.base[data-preset="sunset"]').count() === 1, 'status "Custom (based on Sunset)", the base card marked');
+  check(await status(page, 'Custom (based on Sunset)') && await page.locator('.preset-card.base[data-preset="sunset"]').count() === 1, 'status "Custom (based on Sunset)", the base card marked');
 
   console.log('colour chip: popover, swatches, Auto, Esc');
   const chip = '.row:has([data-key="appearance.backgroundColor"])';
@@ -108,7 +112,7 @@ const waitSaved = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30
   check(JSON.stringify(b.extensionPins) === '{"abcdefghijklmnopabcdefghijklmnop":false}' && (await page.evaluate(() => window.__settings.settings.theme)) === 'system', 'the extension pins and the theme stay');
   await page.waitForFunction(() => document.getElementById('reset-appearance-note').textContent && document.getElementById('look-status').textContent === 'Default', null, { timeout: 3000 }).catch(() => {});
   check((await page.textContent('#reset-appearance-note')).startsWith('Appearance reset') && await page.getAttribute('#reset-appearance-note', 'aria-live') === 'polite', 'a live note says it is done');
-  check(await page.textContent('#look-status') === 'Default', 'and the status is Default again');
+  check(await status(page, 'Default'), 'and the status is Default again');
 
   console.log('keyboard: the gallery');
   await page.focus('.preset-card[data-preset="default"]');
