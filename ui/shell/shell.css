@@ -33,19 +33,31 @@ body { display: flex; flex-direction: column; background: transparent; }
 /* Narrow tabs: only the active (or hovered) tab keeps its close button. */
 #tabs.narrow .tab:not(.active):not(:hover) .close { display: none; }
 #tabs.narrow .tab { padding: 0 4px 0 8px; gap: 4px; }
-/* 0.32.0 motion (transform and opacity only): a new tab rises and fades in; a closed tab stays
-   where it was (taken out of the row) and fades out; the others slide to their new places
-   (shell.js flip). */
-.tab.opening { opacity: 0; transform: translateY(4px); }
-.tab.closing { position: absolute; bottom: 0; opacity: 0; transform: scale(.96); pointer-events: none; transition-duration: var(--k-fast); }
-.tab.closing::after { transition: none; }
+/* 0.32.0/0.34.0 motion: a new tab grows in from nothing as it fades in; a closed tab shrinks to
+   nothing as it fades out; the others and "+" follow through the layout (shell.js rowAnimate eases
+   flex-basis). The dragged tab follows the cursor with transforms. */
+#tabs .tab { transition: opacity var(--k-dur) var(--k-ease), transform var(--k-dur) var(--k-ease), flex-basis var(--k-dur) var(--k-ease),
+  padding var(--k-dur) var(--k-ease); }
+#tabs .tab.opening { opacity: 0; transform: translateY(4px); padding-left: 0; padding-right: 0; }
+/* Clipped while it grows or shrinks (its icon and close button would stick out of it and make the
+   row scroll), with room for an active tab's feet. */
+#tabs .tab:is(.growing, .closing) { overflow: clip; overflow-clip-margin: var(--k-flare); }
+#tabs .tab.closing { opacity: 0; padding-left: 0; padding-right: 0; pointer-events: none;
+  transition: opacity var(--k-fast) var(--k-ease), flex-basis var(--k-dur) var(--k-ease); }
+/* A closed active tab keeps its surface while it fades (it used to drop it at once). */
+#tabs .tab.closing.was-active::after { opacity: 1; transition: none; }
+/* The dragged tab follows the cursor at once (no transform transition), raised above the others.
+   0.34.0: it is a lifted card in every look: the strip's own fill under it (opaque; under the
+   active surface where the highlight is a fill), so the tabs it passes never show through. */
+#tabs .tab img { -webkit-user-drag: none; }
+#tabs .tab.dragging { transition: opacity var(--k-dur) var(--k-ease), transform 0s; }
+#tabs .tab:is(.dragging, .settling) { z-index: 2; background: linear-gradient(var(--k-lift-tint, transparent) 0 0), var(--k-lift); }
+#tabs .tab.private:is(.dragging, .settling) { background: var(--private-bg); }
+.kc:not(.hl-fill) #tabs .tab:is(.dragging, .settling) { box-shadow: 0 1px 2px rgba(0, 0, 0, .14), 0 4px 14px rgba(0, 0, 0, .2); }
+.kc:not(.hl-fill):not(.shape-pill) #tabs .tab:is(.dragging, .settling) { border-radius: var(--k-r); }
+#tabs .tab:is(.dragging, .settling)::after { opacity: 1; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .28)); }
 #tabs.no-anim .tab, #tabs.no-anim .tab::after { transition: none; }
-@media (prefers-reduced-motion: reduce) { .tab, .tab::after { transition: none; } }
-/* The dragged tab follows the cursor at once (no transform transition), raised above the others. */
-.tab.dragging { z-index: 2; transition: opacity var(--k-dur) var(--k-ease), transform 0s; }
-.tab.dragging::after { opacity: 1; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .28)); }
-.tab.settling { z-index: 2; }
-.tab.settling::after { opacity: 1; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .28)); }
+@media (prefers-reduced-motion: reduce) { #tabs .tab, #tabs .tab:is(.closing, .dragging), #tabs .tab::after { transition: none; } }
 /* A tab dragged from another window, in the gap where it would land (0.11.1). */
 .tab.ghost { pointer-events: none; color: var(--k-bar-text); background: var(--bg-raised); }
 .tab.ghost::after { opacity: 1; }

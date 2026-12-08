@@ -101,6 +101,12 @@
     radial-gradient(circle at 100% 0, transparent calc(var(--k-flare) - .5px), #000 var(--k-flare)) 100% 100% / var(--k-flare) var(--k-flare) no-repeat;
 }
 .kc .tab.active::after { opacity: 1; }
+/* 0.34.0: a lifted (dragged) tab's fill (shell.css): the strip's own, opaque, so the tabs it
+   passes never show through it; with a tint where the highlight tints the active tab. */
+.kc { --k-lift: var(--k-strip-bg); }
+.kc.tabs-glass { --k-lift: linear-gradient(var(--glass-strip) 0 0), var(--k-strip-bg); }
+.kc:is(.tabs-gradient, .tabs-ombre) { --k-lift: var(--grad-fill) var(--k-gpos, 0 0) / var(--k-gsize, auto) var(--k-gatt, fixed), var(--k-strip-bg); }
+.kc:is(.hl-underline, .hl-outline) { --k-lift-tint: color-mix(in srgb, currentColor 11%, transparent); }
 .kc .tab.active { color: var(--active-tab-text, var(--on-fg)); z-index: 1; }
 /* Never faded (0.32.0): whatever the strip, style, window state or sleep. */
 .kc .tab.active :is(.title, .favicon, .spinner) { opacity: 1; }

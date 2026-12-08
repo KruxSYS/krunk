@@ -3,6 +3,22 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.34.0 — 2026-12-08
+
+- **Smoother tab dragging.**
+  - A tab you drag is now a solid card with a soft shadow in every style. Before, with some styles
+    (an underline, outline or no highlight, or a glass toolbar) it was see-through, and its title
+    ran into the titles of the tabs it passed over.
+  - Grabbing a tab by its icon could stop the drag halfway. It now always follows the mouse.
+  - Grabbing a tab again right after dropping it no longer opens a copy of it.
+- **Smoother closing and opening of tabs.**
+  - A closed tab now shrinks away while the tabs on its right slide in. Before, it faded where it
+    was and the next tabs slid over it, so their titles overlapped.
+  - When you close tabs with the mouse and then move the pointer off the tab strip, the tabs now
+    grow to their new width smoothly instead of jumping. The "+" button moves along with them.
+  - A new tab grows in from nothing, and the other tabs make room for it smoothly.
+  - A closed active tab keeps its colour while it fades out.
+
 ## 0.33.0 — 2026-12-08
 
 - **New, sharper wallpapers for the new tab page.** Thirteen new built-in backgrounds: Dolomites,

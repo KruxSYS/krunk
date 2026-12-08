@@ -158,13 +158,14 @@ async function testTabStates(browser) {
 }
 
 async function testMotion(browser) {
-  console.log('motion: transform and opacity only; reduced motion');
+  console.log('motion: transform, opacity and widths only; reduced motion');
   const { page, context } = await shell(browser, { theme: 'light' });
   const props = await page.evaluate(() => {
     const t = document.querySelector('.tab');
     return [getComputedStyle(t).transitionProperty, getComputedStyle(t, '::after').transitionProperty, getComputedStyle(t.querySelector('.close')).transitionProperty];
   });
-  check(props.every((p) => p.split(',').map((x) => x.trim()).every((x) => x === 'opacity' || x === 'transform')), 'tabs animate only opacity and transform (' + props.join(' | ') + ')');
+  // 0.34.0: and the tabs' widths (flex-basis, padding): the row eases them (shell.js rowAnimate).
+  check(props.every((p) => p.split(',').map((x) => x.trim()).every((x) => ['opacity', 'transform', 'flex-basis', 'padding'].includes(x))), 'tabs animate only opacity, transform and their widths (' + props.join(' | ') + ')');
   const dur = await page.evaluate(() => getComputedStyle(document.querySelector('.tab')).transitionDuration);
   check(dur.split(',').every((d) => { const ms = parseFloat(d) * 1000; return ms >= 120 && ms <= 180; }), 'durations 120-180 ms (' + dur + ')');
   // A new tab: the others slide (inline transform during the slide), then nothing is left over.

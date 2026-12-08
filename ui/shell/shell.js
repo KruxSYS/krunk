@@ -9,9 +9,9 @@
   const state = { tabs: [], active: null, nav: null, editing: false, popup: null };
 
   // ---------- tabs ----------
-  // One node per tab, kept across updates, so the strip animates: a closed tab shrinks away
-  // (the host closed it at once; only the strip animates), a new one grows in, and the others
-  // slide along (their widths transition). Closing with the mouse keeps the other tabs' widths
+  // One node per tab, kept across updates, so the strip animates (0.34.0, rowAnimate): a closed
+  // tab shrinks away as it fades (the host closed it at once; only the strip animates), a new one
+  // grows in, and the others and "+" follow through the layout. Closing with the mouse keeps the other tabs' widths
   // while the pointer stays on the strip, as in Chrome: the next tab's close button comes to
   // rest under the pointer. They take their new widths when it leaves.
   const tabNodes = new Map();    // tab id -> node
@@ -19,7 +19,7 @@
   let ghost = null;              // a tab dragged from another window, shown in a gap: { id, index, node }
   let renderedOnce = false;
   let widthsFrozen = false;
-  const CLOSE_MS = 160;
+  const ROW_MS = 160; // shell.css: --k-dur, the tabs' flex-basis transition
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const liveTabs = () => document.querySelectorAll('#tabs .tab:not(.closing):not(.ghost)');
   function tabById(id) { return state.tabs.find(function (t) { return t.id === id; }); }
@@ -81,7 +81,7 @@
       p.icon = t.loading
         ? el('span', { class: 'spinner', 'aria-label': 'Loading' })
         : t.favicon
-          ? el('img', { class: 'favicon', src: t.favicon, alt: '' })
+          ? el('img', { class: 'favicon', src: t.favicon, alt: '', draggable: 'false' }) // 0.34.0: no native image drag (it cancelled the tab drag)
           : svgIcon('i-globe', 'favicon');
     }
     // A speaker while the page plays sound (crossed out when the tab is muted); a click
@@ -184,6 +184,12 @@
   }
   function freezeWidths() {
     const tabs = Array.prototype.slice.call(liveTabs());
+    if (rowAnim) {
+      // Mid-animation: the tabs keep the widths they are easing to.
+      tabs.forEach(function (n) { if (rowAnim.targets.has(n)) n.style.flex = '0 0 ' + rowAnim.targets.get(n) + 'px'; });
+      widthsFrozen = true;
+      return;
+    }
     const w = tabs.map(function (n) { return n.getBoundingClientRect().width; }); // all before any change
     instantly(function () {
       tabs.forEach(function (n, i) { n.style.flex = '0 0 ' + w[i] + 'px'; });
@@ -191,59 +197,89 @@
       layoutTabs();
     });
   }
-  // `quiet`: inside renderTabs, which slides the tabs itself.
+  // `quiet`: inside renderTabs, which animates the row itself.
   function thawWidths(quiet) {
     if (!widthsFrozen) return;
-    const before = quiet ? null : slideStart();
+    const before = quiet ? null : rowStart();
     widthsFrozen = false;
     liveTabs().forEach(function (n) { n.style.flex = ''; });
     layoutTabs();
-    if (before) slideFrom(before);
+    if (before) rowAnimate(before);
   }
   $('tabstrip').addEventListener('pointerleave', function () { thawWidths(false); });
 
-  // 0.32.0: the tabs move with transforms only (FLIP). Where each tab was is measured before a
-  // change of the row (a tab opens or closes, widths are released, a narrow active tab grows);
-  // after it, each tab that moved starts from its old place and slides home.
-  function slideStart() {
-    if (!renderedOnce || reduceMotion.matches || document.querySelector('#tabs .tab.dragging')) return null;
+  // 0.34.0: the row animates its tabs' widths, as Chrome does (0.32.0 slid them with transforms
+  // over a closed tab fading in place, so their titles crossed it, and the widths and "+" jumped).
+  // rowStart measures every tab before a change of the row (a tab opens or closes, widths are
+  // released, a narrow active tab grows, a ghost gap opens); rowAnimate pins each at its old width
+  // (a new one at 0) and eases it to its new one (flex-basis); a closed tab eases to 0 as it fades.
+  // The positions, and "+" after the row, follow from the layout, so nothing overlaps.
+  let rowAnim = null; // { targets: Map(node -> width), timer, reveal }
+  function rowStart() {
+    if (!renderedOnce || reduceMotion.matches || (drag && drag.moved) || settling) return null;
     const before = new Map();
-    liveTabs().forEach(function (n) { before.set(n, n.getBoundingClientRect().left); });
+    $('tabs').querySelectorAll('.tab').forEach(function (n) { before.set(n, n.getBoundingClientRect().width); });
     return before;
   }
-  function slideFrom(before) {
-    const moved = [];
-    liveTabs().forEach(function (n) {
-      const x = before.get(n);
-      if (x === undefined || n.classList.contains('opening')) return;
-      const dx = x - n.getBoundingClientRect().left;
-      if (Math.abs(dx) < 0.5) return;
-      n.style.transition = 'none';
-      n.style.transform = 'translateX(' + dx + 'px)';
-      moved.push(n);
+  // `reveal`: the active tab comes into view once the row has its final widths (the pins can
+  // undo a scroll made before).
+  function rowAnimate(before, reveal) {
+    const box = $('tabs');
+    const nodes = Array.prototype.slice.call(box.querySelectorAll('.tab'));
+    const targets = new Map();
+    let moving = false;
+    reveal = !!reveal;
+    instantly(function () {
+      // The new layout without the pins of an animation still running (closing tabs are at 0).
+      if (rowAnim) { clearTimeout(rowAnim.timer); reveal = reveal || rowAnim.reveal; rowAnim = null; }
+      nodes.forEach(function (n) {
+        if (n.classList.contains('closing')) return;
+        n.style.minWidth = '';
+        if (!widthsFrozen) n.style.flex = '';
+      });
+      layoutTabs();
+      nodes.forEach(function (n) { targets.set(n, n.classList.contains('closing') ? 0 : n.getBoundingClientRect().width); });
+      // From the old widths.
+      nodes.forEach(function (n) {
+        const from = before.has(n) ? before.get(n) : 0;
+        n.classList.toggle('growing', !before.has(n)); // a new tab clips its contents while it grows
+        if (Math.abs(from - targets.get(n)) >= 0.5) moving = true;
+        n.style.flex = '0 0 ' + from + 'px';
+        n.style.minWidth = '0';
+      });
+      rowAnim = { targets: targets, timer: 0, reveal: reveal };
+      layoutTabs();
     });
-    if (!moved.length) return;
-    void $('tabs').offsetWidth;
-    moved.forEach(function (n) { n.style.transition = ''; n.style.transform = ''; });
+    if (!moving) { rowDone(); return; }
+    // instantly() laid the row out at the old widths; from here they ease to the new ones.
+    nodes.forEach(function (n) { n.style.flex = '0 0 ' + targets.get(n) + 'px'; });
+    rowAnim.timer = setTimeout(rowDone, ROW_MS + 60);
+  }
+  function rowDone() {
+    const a = rowAnim;
+    if (!a) return;
+    clearTimeout(a.timer);
+    rowAnim = null;
+    const box = $('tabs');
+    instantly(function () {
+      box.querySelectorAll('.tab.closing').forEach(function (n) { n.remove(); });
+      box.querySelectorAll('.tab').forEach(function (n) {
+        n.classList.remove('growing');
+        n.style.minWidth = '';
+        if (!widthsFrozen) n.style.flex = ''; // frozen: the pinned width is the frozen one
+      });
+      layoutTabs(a.reveal);
+    });
   }
 
-  // A closed tab's node is taken out of the row where it was and fades out; the others slide
-  // over (0.32.0; it used to shrink to nothing).
+  // A closed tab's node stays in the row and shrinks to nothing as it fades (rowAnimate); it is
+  // out of the layout at once (width 0), so the row is measured without it.
   function closeOut(node) {
+    if (node.classList.contains('active')) node.classList.add('was-active');
     node.classList.remove('active', 'opening', 'dragging', 'drop-before', 'drop-after');
-    const left = node.offsetLeft, w = node.getBoundingClientRect().width;
-    node.style.left = left + 'px';
-    node.style.width = w + 'px';
     node.classList.add('closing');
-    let done = false;
-    const finish = function () {
-      if (done) return;
-      done = true;
-      node.remove();
-      layoutTabs();
-    };
-    node.addEventListener('transitionend', function (e) { if (e.target === node && e.propertyName === 'opacity') finish(); });
-    setTimeout(finish, CLOSE_MS + 120);
+    node.style.flex = '0 0 0px';
+    node.style.minWidth = '0';
   }
 
   let settling = false, renderPending = false; // a dropped tab is sliding into its slot
@@ -256,11 +292,11 @@
     let changes = box.classList.contains('narrow') && state.active !== lastRevealed;
     if (!changes) tabNodes.forEach(function (node, id) { if (!ids.has(id)) changes = true; });
     if (!changes) changes = state.tabs.some(function (t) { return !tabNodes.has(t.id); });
-    const before = animate && changes ? slideStart() : null;
+    const before = animate && changes ? rowStart() : null;
     tabNodes.forEach(function (node, id) {
       if (ids.has(id)) return;
       tabNodes.delete(id);
-      if (animate && node.isConnected) closeOut(node);
+      if (before && node.isConnected) closeOut(node);
       else node.remove();
     });
     let added = false;
@@ -272,6 +308,7 @@
         node = newTabNode(t.id);
         tabNodes.set(t.id, node);
         ghost.node.replaceWith(node);
+        if (before && before.has(ghost.node)) before.set(node, before.get(ghost.node)); // it grows on from the gap's width
         ghost = null;
         added = true;
       } else if (!node) {
@@ -305,7 +342,7 @@
     const revealActive = added || state.active !== lastRevealed;
     lastRevealed = state.active;
     layoutTabs(revealActive);
-    if (before) slideFrom(before);
+    if (before) rowAnimate(before, revealActive);
   }
   let lastRevealed = null;
 
@@ -314,6 +351,14 @@
   const TAB_WIDTH = 256, TAB_GAP = 2, TABS_PAD = 10; // TABS_PAD: shell.css --tabs-pad
   function layoutTabs(revealActive) {
     const box = $('tabs');
+    // While the row animates its widths it is as wide as its tabs (so "+" follows them; only the
+    // row shrinks in the strip, so that is exact); the rest
+    // is measured once it has its final layout (rowDone).
+    if (rowAnim) {
+      box.style.flexBasis = 'auto';
+      rowAnim.reveal = rowAnim.reveal || !!revealActive;
+      return;
+    }
     // The row asks for every tab at full width and shrinks (evenly, through
     // the tabs' own flex-shrink) when the window is narrower.
     const n = box.querySelectorAll('.tab:not(.closing)').length; // 0.32.0: a closing tab has left the row
@@ -342,6 +387,7 @@
     return right + TABS_PAD;
   }
   function updateOverflow() {
+    if (rowAnim) return; // 0.34.0: measured once the row has its final layout (rowDone)
     const box = $('tabs');
     const width = rowWidth(box);
     const over = width > box.clientWidth + 1;
@@ -708,6 +754,8 @@
     if (!drag.moved) {
       if (Math.abs(e.clientX - drag.startX) < DRAG_THRESHOLD && Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return;
       drag.moved = true;
+      rowDone(); // the reorder measures the row at rest
+      lastPress = { id: null, at: 0 }; // 0.34.0: grabbing the dropped tab again is no double press
       drag.rects = snapshotRects();
       drag.from = state.tabs.findIndex(function (t) { return t.id === drag.id; });
     }
@@ -826,7 +874,7 @@
   // it would land and shows the tab there (a "ghost"); the gap moves with the cursor, sliding
   // like a tab that opens and one that closes. Dropped, the tab takes the ghost's place.
   function ghostNode(g) {
-    const icon = g.favicon ? el('img', { class: 'favicon', src: g.favicon, alt: '' }) : svgIcon('i-globe', 'favicon');
+    const icon = g.favicon ? el('img', { class: 'favicon', src: g.favicon, alt: '', draggable: 'false' }) : svgIcon('i-globe', 'favicon');
     return el('div', { class: 'tab ghost' + (g.private ? ' private' : ''), 'aria-hidden': 'true' },
       [icon, el('span', { class: 'title' }, [g.title || 'New tab'])]);
   }
@@ -834,23 +882,23 @@
     if (!ghost) return;
     const node = ghost.node;
     ghost = null;
-    const before = animate ? slideStart() : null;
-    if (animate && !reduceMotion.matches) closeOut(node);
+    const before = animate ? rowStart() : null;
+    if (before) closeOut(node);
     else node.remove();
     layoutTabs();
-    if (before) slideFrom(before);
+    if (before) rowAnimate(before);
   }
   LB.on('tabDropHint', function (m) {
     clearDropMarks();
     if (m.index === null || m.index === undefined || !m.ghost) { dropGhost(true); reportHitMap(); return; }
     if (ghost && ghost.id === m.ghost.id && ghost.index === m.index) return;
     const animate = !reduceMotion.matches;
-    const slide = animate ? slideStart() : null;
+    const slide = animate ? rowStart() : null;
     // The new gap opens as the old one closes.
     if (ghost) {
       const old = ghost.node;
       ghost = null;
-      if (animate) closeOut(old); else old.remove();
+      if (slide) closeOut(old); else old.remove();
     }
     const node = ghostNode(m.ghost);
     const tabs = liveTabs();
@@ -864,7 +912,7 @@
       });
     }
     layoutTabs();
-    if (slide) slideFrom(slide);
+    if (slide) rowAnimate(slide);
     if (node.scrollIntoView) node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 
