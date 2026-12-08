@@ -1300,7 +1300,7 @@ async function testNewTabBackgrounds(browser) {
   console.log('new tab page: wallpapers and colour (R2, R3)');
   const setup = () => {
     const h = window.__host.handlers;
-    const wallpapers = [['aurora', 'Aurora', 'dark', 25], ['dunes', 'Dunes', 'light', 0]].map(([id, title, look, dim]) => ({ id, title, look, dim, thumb: 'https://krunk.invalid/shared/wallpapers/' + id + '-thumb.webp' }));
+    const wallpapers = [['moonlight', 'Moonlight', 'dark', 25], ['tuscany', 'Tuscany', 'light', 0]].map(([id, title, look, dim]) => ({ id, title, look, dim, thumb: 'https://krunk.invalid/shared/wallpapers/' + id + '-thumb.webp' }));
     window.__ntp = { background: 'none', backgroundColor: '', image: '', imageDim: 30, imageBlur: 0, wallpaper: '', tiles: 'mostVisited', columns: 6, rows: 2, showShortcuts: true, showSearch: true, showTiles: true };
     const cfg = () => {
       const w = window.__ntp.background === 'wallpaper' ? wallpapers.find((x) => x.id === window.__ntp.wallpaper) : null;
@@ -1315,16 +1315,16 @@ async function testNewTabBackgrounds(browser) {
   await page.waitForSelector('.tile:not(.add)');
   await page.click('#customize');
   check(await page.locator('#wallpapers .wallpaper').count() === 2, 'the Customize panel shows the wallpaper thumbnails');
-  await page.click('#wallpapers .wallpaper[data-id="aurora"]');
+  await page.click('#wallpapers .wallpaper[data-id="moonlight"]');
   await page.waitForTimeout(60);
   let o = await lastSent(page, 'setNtpOptions');
-  check(o && o.ntp.background === 'wallpaper' && o.ntp.wallpaper === 'aurora' && o.ntp.imageDim === 25, 'a thumbnail chooses the wallpaper with its darkening');
+  check(o && o.ntp.background === 'wallpaper' && o.ntp.wallpaper === 'moonlight' && o.ntp.imageDim === 25, 'a thumbnail chooses the wallpaper with its darkening');
   let st = await page.evaluate(() => ({ img: getComputedStyle(document.getElementById('bg')).backgroundImage, has: document.body.classList.contains('has-image'), light: document.body.classList.contains('image-light'), dim: getComputedStyle(document.getElementById('dim')).opacity }));
-  check(st.img.includes('/shared/wallpapers/aurora.webp') && st.has && !st.light && st.dim === '0.25', 'the page shows it, darkened, with light text (' + JSON.stringify(st) + ')');
+  check(st.img.includes('/shared/wallpapers/moonlight.webp') && st.has && !st.light && st.dim === '0.25', 'the page shows it, darkened, with light text (' + JSON.stringify(st) + ')');
   const darkBtn = await page.evaluate(() => getComputedStyle(document.getElementById('customize')).color);
   check(darkBtn === 'rgb(255, 255, 255)', 'the Customize button has light text on a dark wallpaper (' + darkBtn + ')');
   await shot(page, 'newtab-wallpaper-dark.png');
-  await page.click('#wallpapers .wallpaper[data-id="dunes"]');
+  await page.click('#wallpapers .wallpaper[data-id="tuscany"]');
   await page.waitForTimeout(60);
   st = await page.evaluate(() => ({ light: document.body.classList.contains('image-light'), color: getComputedStyle(document.querySelector('.tile')).color }));
   check(st.light && st.color === 'rgb(31, 41, 55)', 'a light wallpaper gets dark text (' + JSON.stringify(st) + ')');
@@ -3365,7 +3365,7 @@ function settingsMock(defaults) {
     { id: 'quad9-dot', name: 'Quad9 (DoT)', resolver: { kind: 'tls', name: 'Quad9 (DoT)', host: 'dns.quad9.net', ip: '9.9.9.9', port: 853, path: '', stamp: '' } },
     { id: 'cloudflare-doh', name: 'Cloudflare (DoH)', resolver: { kind: 'https', name: 'Cloudflare (DoH)', host: 'cloudflare-dns.com', ip: '1.1.1.1', port: 443, path: '/dns-query', stamp: '' } },
   ];
-  const WALLPAPERS = [['aurora', 'Aurora', 'dark', 25], ['dunes', 'Dunes', 'light', 0], ['nebula', 'Nebula', 'dark', 15]]
+  const WALLPAPERS = [['moonlight', 'Moonlight', 'dark', 25], ['tuscany', 'Tuscany', 'light', 0], ['glass', 'Glass', 'dark', 15]]
     .map(([id, title, look, dim]) => ({ id, title, look, dim, thumb: 'https://krunk.invalid/shared/wallpapers/' + id + '-thumb.webp' }));
   h.getSettings = () => ({ settings: st.settings, restartRequired: restart(st.settings), dnsPresets: DNS_PRESETS, wallpapers: WALLPAPERS, about: { version: '0.1.0', cef: '156.0.15', chromium: '156.0.8078.80', dataDir: 'C:\\Users\\me\\AppData\\Local\\Krunk' }, userAgents: UAS, defaultUserAgent: UA_DEFAULT });
   h.importDetect = () => [
@@ -3519,12 +3519,12 @@ async function testSettings(browser) {
   await emit(page, { event: 'theme', theme: 'light' });
   // 0.7.0 (R2): the new tab page background: built-in wallpapers, a colour, your own image.
   check(await page.locator('#settings-wallpapers .wallpaper').count() === 3, 'the wallpaper thumbnails');
-  await page.click('#settings-wallpapers .wallpaper[data-id="dunes"]');
+  await page.click('#settings-wallpapers .wallpaper[data-id="tuscany"]');
   await page.waitForTimeout(60);
   {
     const n = (await lastSent(page, 'saveSettings')).settings.ntp;
-    check(n.background === 'wallpaper' && n.wallpaper === 'dunes' && n.imageDim === 0, 'a thumbnail saves the wallpaper with its usual darkening');
-    check(await page.locator('#settings-wallpapers .wallpaper.on[data-id="dunes"]').count() === 1, 'and shows it chosen');
+    check(n.background === 'wallpaper' && n.wallpaper === 'tuscany' && n.imageDim === 0, 'a thumbnail saves the wallpaper with its usual darkening');
+    check(await page.locator('#settings-wallpapers .wallpaper.on[data-id="tuscany"]').count() === 1, 'and shows it chosen');
   }
   await page.fill('[data-key="ntp.backgroundColor"]', '#123456');
   await page.press('[data-key="ntp.backgroundColor"]', 'Tab');
