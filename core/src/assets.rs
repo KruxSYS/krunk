@@ -68,6 +68,25 @@ pub fn wallpaper(id: &str) -> Option<Wallpaper> {
     wallpapers().into_iter().find(|w| w.id == id)
 }
 
+/// 0.33.0 replaced the built-in set with new high-quality wallpapers: each old id and the new
+/// wallpaper that takes its place (settings move to it on load).
+const REPLACED_WALLPAPERS: &[(&str, &str)] = &[
+    ("aurora", "moonlight"),
+    ("nebula", "glass"),
+    ("bokeh", "milkyway"),
+    ("dusk", "glass"),
+    ("forest", "fjord"),
+    ("lake", "dolomites"),
+    ("dunes", "tuscany"),
+    ("coast", "lagoon"),
+    ("paper", "silk"),
+    ("mint", "silk"),
+];
+
+pub fn replaced_wallpaper(id: &str) -> Option<&'static str> {
+    REPLACED_WALLPAPERS.iter().find(|(old, _)| *old == id).map(|(_, new)| *new)
+}
+
 /// The wallpaper image and its thumbnail on the internal origin.
 pub fn wallpaper_url(id: &str) -> String {
     format!("https://krunk.invalid/shared/wallpapers/{id}.webp")
@@ -407,7 +426,10 @@ mod tests {
                 Some(format!("shared/wallpapers/{}.webp", w.id))
             );
         }
-        assert!(total <= 4 * 1024 * 1024, "wallpapers take {total} bytes; the budget is 4 MB");
+        assert!(total <= 12 * 1024 * 1024, "wallpapers take {total} bytes; the budget is 12 MB");
+        for (old, new) in REPLACED_WALLPAPERS {
+            assert!(wallpaper(old).is_none() && wallpaper(new).is_some(), "{old} -> {new}");
+        }
         assert!(wallpaper("no-such").is_none());
     }
 

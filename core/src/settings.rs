@@ -1535,6 +1535,10 @@ impl Settings {
             }
         }
         self.defaults_version = self.defaults_version.max(DEFAULTS_VERSION);
+        // 0.33.0: a wallpaper from the old built-in set moves to the new one in its place.
+        if let Some(new) = crate::assets::replaced_wallpaper(&self.ntp.wallpaper) {
+            self.ntp.wallpaper = new.to_string();
+        }
     }
 
     /// Loads settings from JSON, resetting any invalid field to its default
@@ -2783,13 +2787,16 @@ mod tests {
     fn ntp_wallpaper_must_be_built_in() {
         let mut s = Settings::default();
         s.ntp.background = NtpBackground::Wallpaper;
-        s.ntp.wallpaper = "aurora".into();
+        s.ntp.wallpaper = "fjord".into();
         assert_eq!(s.validate(), Ok(()));
         s.ntp.wallpaper = "../../secret".into();
         assert!(s.validate().unwrap_err().iter().any(|e| e.field == "ntp.wallpaper"));
         // A stored choice survives a round trip; an unknown id falls back to the default page.
-        let ok = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"dunes"}}"#);
-        assert_eq!((ok.ntp.background, ok.ntp.wallpaper.as_str()), (NtpBackground::Wallpaper, "dunes"));
+        let ok = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"tuscany"}}"#);
+        assert_eq!((ok.ntp.background, ok.ntp.wallpaper.as_str()), (NtpBackground::Wallpaper, "tuscany"));
+        // A wallpaper from the set before 0.33.0 moves to the new one in its place.
+        let old = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"dunes","imageDim":5}}"#);
+        assert_eq!((old.ntp.background, old.ntp.wallpaper.as_str(), old.ntp.image_dim), (NtpBackground::Wallpaper, "tuscany", 5));
         let bad = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"gone"}}"#);
         assert_eq!(bad.validate(), Ok(()));
         assert_ne!((bad.ntp.background, bad.ntp.wallpaper.as_str()), (NtpBackground::Wallpaper, "gone"));

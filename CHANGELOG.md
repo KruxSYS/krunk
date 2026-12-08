@@ -3,6 +3,16 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.33.0 — 2026-12-08
+
+- **New, sharper wallpapers for the new tab page.** Thirteen new built-in backgrounds: Dolomites,
+  Fjord, Milky Way, Moonlight, Glass, Wave, Autumn road, Lavender, Tuscany, Lagoon, Glacier
+  lagoon, Cherry blossom and Silk. They are saved at a much higher quality than before, so skies
+  and fine detail no longer show blocky compression. Choose one in the new tab page's Customize
+  panel or in Settings → New tab page.
+- If you used one of the old wallpapers, Krunk switches you to the closest new one (for example
+  Aurora becomes Moonlight and Coast becomes Lagoon). Your darkening and blur stay as they were.
+
 ## 0.32.0 — 2026-12-07
 
 - **A new look for the tab strip, toolbar and bookmarks bar.**

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Builds Krunk's built-in new-tab wallpapers (0.7.0, R2) into ui/shared/wallpapers/.
+"""Builds Krunk's built-in new-tab wallpapers (0.7.0, R2; new high-quality set 0.33.0) into
+ui/shared/wallpapers/.
 
   python3 assets/wallpapers/make.py
 
 - The photo-like and abstract images were generated for Krunk with the z-image-turbo model
   (prompts and seeds in SOURCES.txt); their PNG originals live in assets/wallpapers/originals/
   (not in git: regenerate them from SOURCES.txt).
-- The two gradients are drawn here (numpy), so they need no original.
+- A source of "gradient:dusk" or "gradient:mint" draws a numpy gradient instead (none in the current set).
 Every wallpaper becomes a WebP at most 2560 px wide plus a 320 px thumbnail; the whole set must
-stay under 4 MB (checked here and by core's asset test).
+stay under 12 MB (checked here and by core's asset test).
 """
 import json
 import os
@@ -19,20 +20,23 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "..", "ui", "shared", "wallpapers")
-BUDGET = 4 * 1024 * 1024
+BUDGET = 12 * 1024 * 1024
 
 # id, title, look (dark/light: the text colour the new tab page uses on it), default dim (%), source
 WALLPAPERS = [
-    ("aurora", "Aurora", "dark", 25, "originals/aurora.png"),
-    ("nebula", "Nebula", "dark", 15, "originals/nebula.png"),
-    ("bokeh", "City lights", "dark", 25, "originals/bokeh.png"),
-    ("dusk", "Dusk", "dark", 10, "gradient:dusk"),
-    ("forest", "Misty forest", "dark", 35, "originals/forest.png"),
-    ("lake", "Alpine lake", "dark", 30, "originals/lake.png"),
-    ("dunes", "Dunes", "light", 0, "originals/dunes.png"),
-    ("coast", "Coast", "light", 0, "originals/coast.png"),
-    ("paper", "Paper waves", "light", 0, "originals/paper.png"),
-    ("mint", "Mint", "light", 0, "gradient:mint"),
+    ("dolomites", "Dolomites", "dark", 25, "originals/dolomites.png"),
+    ("fjord", "Fjord", "dark", 15, "originals/fjord.png"),
+    ("milkyway", "Milky Way", "dark", 10, "originals/milkyway.png"),
+    ("moonlight", "Moonlight", "dark", 10, "originals/moonlight.png"),
+    ("glass", "Glass", "dark", 10, "originals/glass.png"),
+    ("wave", "Wave", "dark", 15, "originals/wave.png"),
+    ("autumn", "Autumn road", "dark", 30, "originals/autumn.png"),
+    ("lavender", "Lavender", "dark", 30, "originals/lavender.png"),
+    ("tuscany", "Tuscany", "light", 0, "originals/tuscany.png"),
+    ("lagoon", "Lagoon", "light", 0, "originals/lagoon.png"),
+    ("glacier", "Glacier lagoon", "light", 0, "originals/glacier.png"),
+    ("blossom", "Cherry blossom", "light", 0, "originals/blossom.png"),
+    ("silk", "Silk", "light", 0, "originals/silk.png"),
 ]
 
 
@@ -70,10 +74,10 @@ def main():
         if img.width > 2560:
             img = img.resize((2560, round(img.height * 2560 / img.width)), Image.LANCZOS)
         full = os.path.join(OUT, f"{wid}.webp")
-        img.save(full, "WEBP", quality=85, method=6)
+        img.save(full, "WEBP", quality=92, method=6)
         thumb = img.resize((320, round(img.height * 320 / img.width)), Image.LANCZOS)
         tpath = os.path.join(OUT, f"{wid}-thumb.webp")
-        thumb.save(tpath, "WEBP", quality=72, method=6)
+        thumb.save(tpath, "WEBP", quality=80, method=6)
         size = os.path.getsize(full) + os.path.getsize(tpath)
         total += size
         meta.append({"id": wid, "title": title, "look": look, "dim": dim})
@@ -81,9 +85,9 @@ def main():
     with open(os.path.join(OUT, "wallpapers.json"), "w") as f:
         json.dump(meta, f, indent=1)
         f.write("\n")
-    print(f"total {total / 1024 / 1024:.2f} MB (budget 4 MB)")
+    print(f"total {total / 1024 / 1024:.2f} MB (budget 12 MB)")
     if total > BUDGET:
-        sys.exit("over the 4 MB budget")
+        sys.exit("over the 12 MB budget")
 
 
 if __name__ == "__main__":

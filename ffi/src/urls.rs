@@ -379,9 +379,9 @@ mod tests {
         assert!(effective_user_agent(String::new(), true).contains("Windows NT 10.0"));
         assert_eq!(effective_user_agent("X/1".into(), true), "X/1");
         let w = wallpapers();
-        assert_eq!(w.len(), 10);
+        assert_eq!(w.len(), 13);
         assert!(w.iter().all(|w| w.look == "dark" || w.look == "light"));
-        assert_eq!(wallpaper("aurora".into()).map(|w| w.look), Some("dark".into()));
+        assert_eq!(wallpaper("fjord".into()).map(|w| w.look), Some("dark".into()));
         assert_eq!(wallpaper("nope".into()), None);
         assert!(is_hex_color("#2563eb".into()));
         assert!(is_hex_color(String::new()));

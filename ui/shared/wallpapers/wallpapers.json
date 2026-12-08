@@ -1,61 +1,79 @@
 [
  {
-  "id": "aurora",
-  "title": "Aurora",
+  "id": "dolomites",
+  "title": "Dolomites",
   "look": "dark",
   "dim": 25
  },
  {
-  "id": "nebula",
-  "title": "Nebula",
+  "id": "fjord",
+  "title": "Fjord",
   "look": "dark",
   "dim": 15
  },
  {
-  "id": "bokeh",
-  "title": "City lights",
-  "look": "dark",
-  "dim": 25
- },
- {
-  "id": "dusk",
-  "title": "Dusk",
+  "id": "milkyway",
+  "title": "Milky Way",
   "look": "dark",
   "dim": 10
  },
  {
-  "id": "forest",
-  "title": "Misty forest",
+  "id": "moonlight",
+  "title": "Moonlight",
   "look": "dark",
-  "dim": 35
+  "dim": 10
  },
  {
-  "id": "lake",
-  "title": "Alpine lake",
+  "id": "glass",
+  "title": "Glass",
+  "look": "dark",
+  "dim": 10
+ },
+ {
+  "id": "wave",
+  "title": "Wave",
+  "look": "dark",
+  "dim": 15
+ },
+ {
+  "id": "autumn",
+  "title": "Autumn road",
   "look": "dark",
   "dim": 30
  },
  {
-  "id": "dunes",
-  "title": "Dunes",
+  "id": "lavender",
+  "title": "Lavender",
+  "look": "dark",
+  "dim": 30
+ },
+ {
+  "id": "tuscany",
+  "title": "Tuscany",
   "look": "light",
   "dim": 0
  },
  {
-  "id": "coast",
-  "title": "Coast",
+  "id": "lagoon",
+  "title": "Lagoon",
   "look": "light",
   "dim": 0
  },
  {
-  "id": "paper",
-  "title": "Paper waves",
+  "id": "glacier",
+  "title": "Glacier lagoon",
   "look": "light",
   "dim": 0
  },
  {
-  "id": "mint",
-  "title": "Mint",
+  "id": "blossom",
+  "title": "Cherry blossom",
+  "look": "light",
+  "dim": 0
+ },
+ {
+  "id": "silk",
+  "title": "Silk",
   "look": "light",
   "dim": 0
  }
