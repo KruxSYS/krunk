@@ -27,9 +27,13 @@ const SITE_PAGES: usize = 3;
 /// The rows and the inline completion for `text`, as the address bar shows them: a completed
 /// row moves to the top (it is what Enter does), the search/address row comes next.
 pub fn query(store: &Store, text: &str, search_template: &str) -> (Vec<AddressSuggestion>, Option<InlineCompletion>) {
-    let mut entries = suggestions(store, text, search_template);
+    let picked = store.input_history_matches(text, 2).unwrap_or_default();
+    let mut entries = suggestions_with(store, text, search_template, &picked);
     // 0.35.0: what the user picked before for this text completes first, also a deeper page.
-    let mut inline = adaptive_completion(store, text, &entries).or_else(|| inline_completion(text, &entries));
+    let mut inline = picked
+        .first()
+        .and_then(|(url, _)| adaptive_completion(url, text, &entries))
+        .or_else(|| inline_completion(text, &entries));
     if let Some(i) = inline.as_mut().filter(|i| i.index > 0) {
         let row = entries.remove(i.index);
         entries.insert(0, row);
@@ -41,6 +45,17 @@ pub fn query(store: &Store, text: &str, search_template: &str) -> (Vec<AddressSu
 /// The suggestions for `text` (`search_template`: the settings' search URL template).
 /// Nothing for blank input.
 pub fn suggestions(store: &Store, text: &str, search_template: &str) -> Vec<AddressSuggestion> {
+    let picked = store.input_history_matches(text, 2).unwrap_or_default();
+    suggestions_with(store, text, search_template, &picked)
+}
+
+/// [`suggestions`] with the input-history matches already looked up (`picked`, best first).
+fn suggestions_with(
+    store: &Store,
+    text: &str,
+    search_template: &str,
+    picked: &[(String, String)],
+) -> Vec<AddressSuggestion> {
     let text = text.trim();
     if text.is_empty() {
         return Vec::new();
@@ -64,16 +79,12 @@ pub fn suggestions(store: &Store, text: &str, search_template: &str) -> Vec<Addr
         out.push(AddressSuggestion { fill: url.clone(), url, title, kind });
     };
     let now = crate::storage::now_ms();
-    let mut bookmarks = store.search_bookmarks(text).unwrap_or_default();
     // 0.35.0: bookmarks by frecency too (a never visited one as one visit on the day it was
-    // added); the store's order breaks ties.
-    let scores: Vec<f64> = bookmarks.iter().map(|b| bookmark_score(store, b, now)).collect();
-    let mut order: Vec<usize> = (0..bookmarks.len()).collect();
-    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));
-    bookmarks = order.into_iter().map(|i| bookmarks[i].clone()).collect();
+    // added), ranked by the store in one query.
+    let bookmarks = store.search_bookmarks_ranked(text).unwrap_or_default();
     // 0.35.0: pages the user picked before for this text (input history), right after the
     // search row.
-    for (url, title) in store.input_history_matches(text, 2).unwrap_or_default() {
+    for (url, title) in picked.iter().cloned() {
         let kind = if bookmarks.iter().any(|b| b.url.as_deref() == Some(url.as_str())) {
             AddressSuggestionKind::Bookmark
         } else {
@@ -222,23 +233,15 @@ fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmar
     Some(Site { root: best.root, title, kind, pages: best.pages })
 }
 
-/// Today's score of a bookmark row: its page's frecency, or one visit on the day it was added
-/// when that is higher (a bookmark nobody opened yet).
-fn bookmark_score(store: &Store, b: &crate::bookmarks::Bookmark, now: i64) -> f64 {
-    let page = b.url.as_deref().and_then(|u| store.frecency_of(u).ok()).unwrap_or(0.0);
-    let own = crate::frecency::bookmark_frecency(b.added);
-    crate::frecency::score_at(page.max(own), now)
-}
-
 /// The inline completion from the input history (0.35.0): the page the user picked most often
 /// for text that starts like this one completes the address bar, a deeper page too (the user
 /// chose it for this text), when its address begins with the typed text. The row moves first.
-fn adaptive_completion(store: &Store, typed: &str, entries: &[AddressSuggestion]) -> Option<InlineCompletion> {
+fn adaptive_completion(url: &str, typed: &str, entries: &[AddressSuggestion]) -> Option<InlineCompletion> {
     let typed = typed.trim();
     if typed.is_empty() || typed.chars().any(char::is_whitespace) {
         return None;
     }
-    let (url, _) = store.input_history_matches(typed, 1).ok()?.into_iter().next()?;
+    let url = url.to_string();
     let index = entries.iter().position(|e| e.url == url)?;
     let typed_l = typed.to_lowercase();
     let url_l = url.to_lowercase();

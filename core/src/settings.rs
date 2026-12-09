@@ -2796,7 +2796,10 @@ mod tests {
         assert_eq!((ok.ntp.background, ok.ntp.wallpaper.as_str()), (NtpBackground::Wallpaper, "tuscany"));
         // A wallpaper from the set before 0.33.0 moves to the new one in its place.
         let old = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"dunes","imageDim":5}}"#);
-        assert_eq!((old.ntp.background, old.ntp.wallpaper.as_str(), old.ntp.image_dim), (NtpBackground::Wallpaper, "tuscany", 5));
+        assert_eq!(
+            (old.ntp.background, old.ntp.wallpaper.as_str(), old.ntp.image_dim),
+            (NtpBackground::Wallpaper, "tuscany", 5)
+        );
         let bad = Settings::from_json_lenient(r#"{"ntp":{"background":"wallpaper","wallpaper":"gone"}}"#);
         assert_eq!(bad.validate(), Ok(()));
         assert_ne!((bad.ntp.background, bad.ntp.wallpaper.as_str()), (NtpBackground::Wallpaper, "gone"));

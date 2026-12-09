@@ -229,6 +229,21 @@ impl Store {
     }
 
     /// Bookmarks (not folders) whose title or URL contains `text`.
+    /// [`Store::search_bookmarks`] in address-bar order (0.35.0): by the page's frecency, or by
+    /// one visit on the day the bookmark was added when that is higher (a bookmark nobody opened
+    /// yet), in one query.
+    pub fn search_bookmarks_ranked(&self, text: &str) -> DbResult<Vec<Bookmark>> {
+        let own = crate::frecency::bookmark_frecency(0);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT b.id, b.parent, b.is_folder, b.title, b.url, b.position, b.added FROM bookmarks b
+             LEFT JOIN urls u ON u.url = b.url
+             WHERE b.is_folder = 0 AND (b.title LIKE ?1 ESCAPE '\\' OR b.url LIKE ?1 ESCAPE '\\')
+             ORDER BY max(coalesce(u.frecency, 0), b.added / 86400000.0 + ?2) DESC, b.title LIMIT 500",
+        )?;
+        let rows = stmt.query_map(params![like_pattern(text.trim()), own], row)?;
+        rows.collect()
+    }
+
     pub fn search_bookmarks(&self, text: &str) -> DbResult<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {COLS} FROM bookmarks WHERE is_folder = 0

@@ -165,7 +165,7 @@ pub struct Sample {
 /// [`PAGE_SAMPLES`] are used) and its total visit count. `0.0` for a page without visits.
 pub fn page_frecency(samples: &[Sample], visit_count: i64) -> f64 {
     let mut s: Vec<&Sample> = samples.iter().collect();
-    s.sort_by(|a, b| b.ts.cmp(&a.ts));
+    s.sort_by_key(|v| std::cmp::Reverse(v.ts));
     s.truncate(PAGE_SAMPLES as usize);
     let Some(newest) = s.first() else { return 0.0 };
     let reference = day_of(newest.ts);

@@ -62,9 +62,8 @@ pub const INPUT_MAX_CHARS: usize = 64;
 
 /// Recomputes the stored frecency of the given URL rows from their visits.
 pub(crate) fn recompute_frecency(conn: &rusqlite::Connection, url_ids: &[i64]) -> DbResult<()> {
-    let mut visits = conn.prepare_cached(
-        "SELECT ts, vtype, interesting FROM visits WHERE url_id = ?1 ORDER BY ts DESC LIMIT ?2",
-    )?;
+    let mut visits =
+        conn.prepare_cached("SELECT ts, vtype, interesting FROM visits WHERE url_id = ?1 ORDER BY ts DESC LIMIT ?2")?;
     let mut count = conn.prepare_cached("SELECT visit_count FROM urls WHERE id = ?1")?;
     let mut set = conn.prepare_cached("UPDATE urls SET frecency = ?2 WHERE id = ?1")?;
     for id in url_ids {
@@ -316,7 +315,10 @@ impl Store {
                 )
                 .optional()?;
             if let Some((visit, url_id)) = row {
-                tx.execute("UPDATE visits SET vtype = ?2 WHERE id = ?1", params![visit, crate::frecency::VisitType::Redirect.code()])?;
+                tx.execute(
+                    "UPDATE visits SET vtype = ?2 WHERE id = ?1",
+                    params![visit, crate::frecency::VisitType::Redirect.code()],
+                )?;
                 recompute_frecency(tx, &[url_id])?;
             }
             Ok(())
@@ -330,7 +332,11 @@ impl Store {
 
     /// The stored frecency of `url` (0.0 when it is not in the history).
     pub fn frecency_of(&self, url: &str) -> DbResult<f64> {
-        Ok(self.conn.query_row("SELECT frecency FROM urls WHERE url = ?1", [url], |r| r.get(0)).optional()?.unwrap_or(0.0))
+        Ok(self
+            .conn
+            .query_row("SELECT frecency FROM urls WHERE url = ?1", [url], |r| r.get(0))
+            .optional()?
+            .unwrap_or(0.0))
     }
 
     // ----- input history (0.35.0) -----
@@ -348,7 +354,10 @@ impl Store {
             else {
                 return Ok(());
             };
-            tx.execute("UPDATE input_history SET uses = uses * 0.9 WHERE input = ?1 AND url_id <> ?2", params![key, url_id])?;
+            tx.execute(
+                "UPDATE input_history SET uses = uses * 0.9 WHERE input = ?1 AND url_id <> ?2",
+                params![key, url_id],
+            )?;
             tx.execute(
                 "INSERT INTO input_history(input, url_id, uses, last) VALUES (?1, ?2, 1, ?3)
                  ON CONFLICT(input, url_id) DO UPDATE SET uses = uses + 1, last = excluded.last",
@@ -1111,7 +1120,8 @@ mod tests {
         assert_eq!(v, crate::storage::SCHEMA_VERSION_FOR_TESTS);
         let n: i64 = s.conn.query_row("SELECT count(*) FROM visits", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 5);
-        let devices: i64 = s.conn.query_row("SELECT count(*) FROM visits WHERE device IS NULL", [], |r| r.get(0)).unwrap();
+        let devices: i64 =
+            s.conn.query_row("SELECT count(*) FROM visits WHERE device IS NULL", [], |r| r.get(0)).unwrap();
         assert_eq!(devices, 1, "the visits keep their devices");
         assert!(s.frecency_of("https://new.example/").unwrap() > s.frecency_of("https://old.example/").unwrap());
         assert!(s.frecency_of("https://old.example/").unwrap() > 0.0);
@@ -1124,11 +1134,14 @@ mod tests {
         let s = Store::open_in_memory().unwrap();
         s.conn.execute("INSERT INTO sync_meta(key, value) VALUES ('track', '1')", []).unwrap();
         let id = s.record_visit("https://a.example/", "A", NOW).unwrap().unwrap();
-        let queued = |s: &Store| -> i64 { s.conn.query_row("SELECT count(*) FROM sync_queue", [], |r| r.get(0)).unwrap() };
+        let queued =
+            |s: &Store| -> i64 { s.conn.query_row("SELECT count(*) FROM sync_queue", [], |r| r.get(0)).unwrap() };
         assert_eq!(queued(&s), 1, "a new visit is queued as before");
         s.conn.execute("DELETE FROM sync_queue", []).unwrap();
-        let ctx = crate::sync::coll::Ctx { device_id: "dev", dev_short: 1, now_ms: NOW, device_name: "d", initial: false };
-        let record = |s: &Store| crate::sync::coll::local_data(&s.conn, "history", "https://a.example/", None, &ctx).unwrap();
+        let ctx =
+            crate::sync::coll::Ctx { device_id: "dev", dev_short: 1, now_ms: NOW, device_name: "d", initial: false };
+        let record =
+            |s: &Store| crate::sync::coll::local_data(&s.conn, "history", "https://a.example/", None, &ctx).unwrap();
         let before = record(&s);
         s.mark_visit_interesting(id).unwrap();
         s.mark_last_visit_redirect("https://a.example/").unwrap();
