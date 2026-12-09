@@ -591,6 +591,9 @@ impl Browser {
         if clear.downloads {
             self.downloads.borrow_mut().clear_finished();
         }
+        if clear.cookies {
+            self.https_first_clear();
+        }
         let kinds = ClearKinds { cookies: clear.cookies, cache: clear.cache, site_data: clear.cookies };
         w.set_timer(EXIT_TIMER, EXIT_TIMEOUT_MS);
         let weak = self.me.clone();

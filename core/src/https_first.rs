@@ -191,7 +191,8 @@ impl HttpsFirst {
                     self.state = State::Upgrading { http, https, started: true, response_started: false };
                     Output::Nothing
                 } else if https_first_enabled {
-                    self.state = State::Upgrading { http, https: https.clone(), started: false, response_started: false };
+                    self.state =
+                        State::Upgrading { http, https: https.clone(), started: false, response_started: false };
                     Output::Rewrite(https)
                 } else {
                     Output::Nothing
@@ -300,11 +301,9 @@ impl Store {
         self.https_first_table()?;
         let row: Option<(bool, String)> = self
             .conn
-            .query_row(
-                "SELECT permanent, last_session FROM https_first_exceptions WHERE host = ?1",
-                [host],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
+            .query_row("SELECT permanent, last_session FROM https_first_exceptions WHERE host = ?1", [host], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
         let permanent = row.is_some_and(|(p, last)| p || last != session_id);
         self.conn.execute(
@@ -471,7 +470,13 @@ mod tests {
         for schemeless in [false, true] {
             let url = if schemeless { "https://example.com/" } else { "http://example.com/" };
             let mut m = upgrading();
-            let i = Input::Start { url, schemeless_typed: schemeless, https_first_enabled: true, https_only: true, exceptions: &ex };
+            let i = Input::Start {
+                url,
+                schemeless_typed: schemeless,
+                https_first_enabled: true,
+                https_only: true,
+                exceptions: &ex,
+            };
             // A new navigation (not the upgrade arriving: a different host).
             let i2 = Input::Start {
                 url: "http://other.org/",
@@ -664,9 +669,11 @@ mod tests {
         assert_eq!(s.permanent_https_first_exceptions().unwrap(), vec!["example.com".to_string()]);
         let (fallbacks, last): (i64, String) = s
             .conn
-            .query_row("SELECT fallbacks, last_session FROM https_first_exceptions WHERE host = 'example.com'", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+            .query_row(
+                "SELECT fallbacks, last_session FROM https_first_exceptions WHERE host = 'example.com'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .unwrap();
         assert_eq!((fallbacks, last.as_str()), (4, "s2"));
         assert!(s.record_https_first_fallback("other.org", "s3").unwrap());

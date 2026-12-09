@@ -381,6 +381,10 @@ impl Browser {
                 warning!("clear permissions: {e}");
             }
         }
+        if data.cookies || data.site_data {
+            // 0.35.0: the hosts that needed HTTPS-First's fallback say where the user went.
+            self.https_first_clear();
+        }
         let kinds = ClearKinds { cookies: data.cookies, cache: data.cache, site_data: data.site_data };
         info!(
             "clearing browsing data (history {}, cookies {}, cache {}, site data {})",

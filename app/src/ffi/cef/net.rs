@@ -63,9 +63,9 @@ pub trait RequestPolicy: Send + Sync {
     /// A request was answered with a redirect to `new_url` (bounce-tracker bookkeeping).
     fn redirected(&self, _resource_type: i32, _from_url: &str, _new_url: &str) {}
 
-    /// 0.27.1: a top-level document arrived; `cf_challenge`: Cloudflare answered it with its
-    /// challenge (`cf-mitigated: challenge`).
-    fn main_frame_response(&self, _cf_challenge: bool) {}
+    /// 0.27.1: a top-level document arrived from `url` (0.35.0, for HTTPS-First); `cf_challenge`:
+    /// Cloudflare answered it with its challenge (`cf-mitigated: challenge`).
+    fn main_frame_response(&self, _url: &str, _cf_challenge: bool) {}
 
     /// Where the load trace counts this tab's filtering cost (0.26.0; read only while it is on).
     fn perf_cost(&self) -> Option<&crate::perf::NetCost> {
@@ -202,7 +202,8 @@ wrap_resource_request_handler! {
                             .to_string()
                             .eq_ignore_ascii_case("challenge")
                     });
-                    self.policy.main_frame_response(challenge);
+                    let url = CefString::from(&request.url()).to_string();
+                    self.policy.main_frame_response(&url, challenge);
                 }
             }
             0

@@ -1,5 +1,5 @@
 //! Ad and tracker blocking, privacy headers, tracking-parameter stripping,
-//! HTTPS-only mode and the filter-list updater.
+//! HTTPS-only mode, HTTPS-First (0.35.0) and the filter-list updater.
 //!
 //! Hot path: [`TabPolicy::check`] runs on the engine's IO thread for every
 //! request of a tab. It touches only in-memory state shared through
@@ -18,6 +18,7 @@ use lb_core::cookies;
 use lb_core::embeds::{self, EmbedAllows, EmbedDecision};
 use lb_core::filterlists::{self, Rebuilt, SourceSet, UpdateState, MAX_LIST_BYTES};
 use lb_core::headers::Headers;
+use lb_core::https_first::{self, HttpsFirst, Input as HfInput, Output as HfOutput, State as HfState};
 use lb_core::pages::Page;
 use lb_core::protection::{self, Protection, Referrer, ThirdPartyCookies, TrackerSet};
 use lb_core::protocol::{ContentMessage, Event, PopupContent, Request};
@@ -96,6 +97,10 @@ pub(super) struct FilterState {
     pub ext: RefCell<String>,
     /// Hosts the user allowed over plain HTTP this session (HTTPS-only).
     pub http_exceptions: RefCell<HashSet<String>>,
+    /// HTTPS-First (0.35.0): hosts not upgraded (this session's fallbacks and the stored
+    /// permanent ones), and this run's random session id the store remembers them by.
+    pub https_first: RefCell<HashSet<String>>,
+    pub https_first_session: String,
     /// Certificates the user continued past for this session, without "Remember" (default
     /// profile) and in private tabs (dropped with the last private tab).
     pub cert_session: RefCell<SessionExceptions>,
@@ -114,6 +119,8 @@ impl FilterState {
             user: RefCell::new(String::new()),
             ext: RefCell::new(String::new()),
             http_exceptions: RefCell::new(HashSet::new()),
+            https_first: RefCell::new(HashSet::new()),
+            https_first_session: https_first::new_session_id(),
             cert_session: RefCell::default(),
             cert_private: RefCell::default(),
         }
@@ -365,6 +372,9 @@ struct TabShared {
     /// 0.28.0: the embed placeholders' nonces and the embed sites loaded with "Load" on the
     /// page (forgotten when the tab goes to another page).
     embeds: Mutex<TabEmbeds>,
+    /// 0.35.0 HTTPS-First: a top-level response over HTTPS arrived since the upgrade started
+    /// (a server that answers is never downgraded).
+    https_response: AtomicBool,
 }
 
 #[derive(Default)]
@@ -557,7 +567,10 @@ impl RequestPolicy for TabPolicy {
         Some(&self.tab.cost)
     }
 
-    fn main_frame_response(&self, cf_challenge: bool) {
+    fn main_frame_response(&self, url: &str, cf_challenge: bool) {
+        if url.starts_with("https://") {
+            self.tab.https_response.store(true, Relaxed);
+        }
         if self.tab.challenge.swap(cf_challenge, Relaxed) != cf_challenge {
             if let Some(n) = self.net.notifier.get() {
                 n.notify(APP_CHALLENGE);
@@ -677,6 +690,13 @@ pub(super) struct TabNet {
     pub cert_problem: RefCell<Option<CertProblem>>,
     /// That error was just refused: the failed load shows the interstitial.
     pub cert_refused: Cell<bool>,
+    /// HTTPS-First (0.35.0): the decision for the tab's navigation.
+    https_first: RefCell<HttpsFirst>,
+    /// The `https://` address the address bar made of input typed without a scheme, until its
+    /// navigation starts.
+    typed_schemeless: RefCell<Option<String>>,
+    /// Counts the upgrades' timers: only the latest one may fall back.
+    https_first_timer: Cell<u32>,
 }
 
 impl TabNet {
@@ -706,12 +726,20 @@ impl TabNet {
             logged_blocked: Cell::new(0),
             cert_problem: RefCell::new(None),
             cert_refused: Cell::new(false),
+            https_first: RefCell::new(HttpsFirst::default()),
+            typed_schemeless: RefCell::new(None),
+            https_first_timer: Cell::new(0),
         }
     }
 
     /// 0.27.1: the tab shows a Cloudflare challenge (its last top-level response said so).
     pub fn challenge(&self) -> bool {
         self.io.challenge.load(Relaxed)
+    }
+
+    /// The tab the view belongs to (0 before it belongs to one).
+    pub fn tab_id(&self) -> TabId {
+        self.io.id.load(Relaxed)
     }
 
     /// The request policy for this tab's view.
@@ -780,6 +808,10 @@ impl Browser {
         self.net.set_headers(&self.settings.borrow().headers);
         self.load_trackers();
         *f.allowlist.borrow_mut() = Allowlist::new(self.store.borrow().allowlist().unwrap_or_default());
+        match self.store.borrow().permanent_https_first_exceptions() {
+            Ok(hosts) => f.https_first.borrow_mut().extend(hosts),
+            Err(e) => warning!("https-first exceptions: {e}"),
+        }
         *f.user.borrow_mut() =
             self.store.borrow().kv_get(filterlists::USER_FILTERS_KEY).ok().flatten().unwrap_or_default();
         if !enabled {
@@ -1140,6 +1172,9 @@ impl Browser {
                 return Some(rw.url);
             }
         }
+        if let Some(url) = self.https_first_starting(net, uri, redirected) {
+            return Some(url);
+        }
 
         // A real navigation: reset the shield and prepare cosmetic filters.
         if let Ok(mut top) = net.io.top_url.lock() {
@@ -1188,6 +1223,7 @@ impl Browser {
             *net.upgraded_from.borrow_mut() = None;
         }
         let cert_refused = net.cert_refused.replace(false);
+        self.https_first_completed(id, net, failure);
         if let Some(page) = urlclean::https_only_fallback(upgraded.as_deref(), failure) {
             *net.upgraded_from.borrow_mut() = None;
             self.defer(move |b| b.navigate_tab(id, &page));
@@ -1482,6 +1518,201 @@ impl Browser {
         if let Some(view) = view {
             crate::perf::load_url(id);
             view.navigate(url);
+        }
+    }
+}
+
+// ------------------------------------------------------------ HTTPS-First (0.35.0)
+
+impl Browser {
+    /// A top-level navigation (`redirected`: a server's redirect) after the other rewrites:
+    /// `Some(url)` to cancel it and go to `url` instead (the `https://` upgrade, or the
+    /// `http://` fallback after a redirect back to http).
+    fn https_first_starting(&self, net: &TabNet, uri: &str, redirected: bool) -> Option<String> {
+        if redirected {
+            return self.https_first_step(net, HfInput::Redirect { to: uri }, "redirect to http");
+        }
+        if net.rewrites.get() >= MAX_REWRITES {
+            net.https_first.borrow_mut().reset();
+            return None;
+        }
+        let schemeless =
+            net.typed_schemeless.borrow_mut().take().is_some_and(|typed| urlclean::same_origin(&typed, uri));
+        let (enabled, https_only) = {
+            let s = self.settings.borrow();
+            (s.https_first, s.https_only)
+        };
+        let (was_unstarted, host_before) = {
+            let m = net.https_first.borrow();
+            (matches!(m.state(), HfState::Upgrading { started: false, .. }), m.host())
+        };
+        let exceptions = self.filters.https_first.borrow().clone();
+        let start = HfInput::Start {
+            url: uri,
+            schemeless_typed: schemeless,
+            https_first_enabled: enabled,
+            https_only,
+            exceptions: &exceptions,
+        };
+        let target = self.https_first_step(net, start, "exception");
+        let (upgrading, host) = {
+            let m = net.https_first.borrow();
+            (m.is_upgrading(), m.host())
+        };
+        if upgrading {
+            net.io.https_response.store(false, Relaxed);
+            // A new upgrade (not ours arriving after the rewrite): its timer starts.
+            if !(was_unstarted && host_before == host) {
+                info!("https-first: upgrade host={}", host.unwrap_or_default());
+                self.https_first_arm(net);
+            }
+        }
+        if target.is_some() {
+            net.rewrites.set(net.rewrites.get() + 1);
+            net.rewriting.set(true);
+        }
+        target
+    }
+
+    /// The tab's load ended (`failure` `None`: it loaded): a failed upgrade falls back, a loaded
+    /// fallback makes an exception.
+    fn https_first_completed(&self, id: TabId, net: &TabNet, failure: Option<LoadFailure>) {
+        let target = match failure {
+            Some(f) => {
+                self.https_first_response(net);
+                let reason = format!("{f:?}").to_ascii_lowercase();
+                self.https_first_step(net, HfInput::Failed(f), &reason)
+            }
+            None => {
+                let url = net.committed.borrow().clone();
+                self.https_first_step(net, HfInput::Committed { url: &url }, "")
+            }
+        };
+        if let Some(http) = target {
+            self.defer(move |b| b.navigate_tab(id, &http));
+        }
+    }
+
+    /// The engine refused the certificate of tab `id`'s navigation: true when that was an
+    /// HTTPS-First upgrade, which then falls back to http instead of showing the certificate
+    /// interstitial (HTTPS-only and typed `https://` addresses keep it).
+    pub(super) fn https_first_cert_error(&self, id: TabId, net: &TabNet) -> bool {
+        if !net.https_first.borrow().is_upgrading() {
+            return false;
+        }
+        self.https_first_response(net);
+        match self.https_first_step(net, HfInput::CertError, "certificate") {
+            Some(http) => {
+                self.defer(move |b| b.navigate_tab(id, &http));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// What the user typed into the address bar becomes `url` in the active tab: remembered
+    /// when it had no scheme and became `https://` (it always gets the fallback).
+    pub(super) fn https_first_note_typed(&self, input: &str, url: &str) {
+        let Some(id) = self.active_id() else { return };
+        let typed =
+            (url.starts_with("https://") && urlclean::schemeless_http(input).is_some()).then(|| url.to_string());
+        if let Some(v) = self.views.borrow().get(&id) {
+            *v.net.typed_schemeless.borrow_mut() = typed;
+        }
+    }
+
+    /// Clearing cookies or site data: every exception goes.
+    pub(super) fn https_first_clear(&self) {
+        self.filters.https_first.borrow_mut().clear();
+        if let Err(e) = self.store.borrow().clear_https_first_exceptions() {
+            warning!("clearing https-first exceptions: {e}");
+        }
+    }
+
+    /// Feeds the tab's state machine; logs the decision (the host only, never a path) and
+    /// keeps an exception. Returns where the tab must go now (an upgrade or a fallback).
+    fn https_first_step(&self, net: &TabNet, input: HfInput<'_>, reason: &str) -> Option<String> {
+        let (out, host, settled) = {
+            let mut m = net.https_first.borrow_mut();
+            let falling_back = matches!(m.state(), HfState::FallingBack { .. });
+            let before = m.host();
+            let out = m.step(input);
+            let settled = falling_back && *m.state() == HfState::Settled;
+            (out, m.host().or(before), settled)
+        };
+        match out {
+            HfOutput::Rewrite(https) => Some(https),
+            HfOutput::FallBack(http) => {
+                info!("https-first: fallback({reason}) host={}", urlclean::host_of(&http).unwrap_or_default());
+                Some(http)
+            }
+            HfOutput::RecordException(h) => {
+                self.https_first_record(net, &h);
+                None
+            }
+            HfOutput::Nothing => {
+                if settled {
+                    info!("https-first: settled host={}", host.unwrap_or_default());
+                }
+                None
+            }
+        }
+    }
+
+    fn https_first_record(&self, net: &TabNet, host: &str) {
+        self.filters.https_first.borrow_mut().insert(host.to_string());
+        // Private tabs leave no trace in the store.
+        let kind = if net.io.private.load(Relaxed) {
+            "this session, private"
+        } else {
+            match self.store.borrow().record_https_first_fallback(host, &self.filters.https_first_session) {
+                Ok(true) => "permanent",
+                Ok(false) => "this session",
+                Err(e) => {
+                    warning!("https-first exceptions: {e}");
+                    "this session"
+                }
+            }
+        };
+        info!("https-first: exception host={host} ({kind})");
+    }
+
+    /// A response over HTTPS arrived on the IO thread since the upgrade started.
+    fn https_first_response(&self, net: &TabNet) {
+        if net.io.https_response.load(Relaxed) {
+            net.https_first.borrow_mut().step(HfInput::ResponseStarted);
+        }
+    }
+
+    /// Starts the upgrade's timer: no answer within 2.2 s falls back.
+    fn https_first_arm(&self, net: &TabNet) {
+        let id = net.tab_id();
+        if id == 0 {
+            return;
+        }
+        let n = net.https_first_timer.get().wrapping_add(1);
+        net.https_first_timer.set(n);
+        let weak = self.me.clone();
+        engine::post_ui_delayed(https_first::FALLBACK_DELAY_MS, move || {
+            if let Some(b) = weak.upgrade() {
+                b.https_first_timer_fired(id, n);
+            }
+        });
+    }
+
+    fn https_first_timer_fired(&self, id: TabId, n: u32) {
+        let Some((net, loading)) = self.views.borrow().get(&id).map(|v| (v.net.clone(), v.loading)) else { return };
+        if net.https_first_timer.get() != n || !net.https_first.borrow().is_upgrading() {
+            return;
+        }
+        // Stopped (by the user, say): nothing to fall back from.
+        if !loading {
+            net.https_first.borrow_mut().reset();
+            return;
+        }
+        self.https_first_response(&net);
+        if let Some(http) = self.https_first_step(&net, HfInput::Timer, "timeout") {
+            self.navigate_tab(id, &http);
         }
     }
 }

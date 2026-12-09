@@ -2542,6 +2542,7 @@ impl Browser {
         self.address_suggest_close();
         let template = self.settings.borrow().search_template().to_string();
         let url = urlclean::input_to_url(input, &template);
+        self.https_first_note_typed(input, &url);
         self.navigate_active(&url);
     }
 
@@ -3319,6 +3320,7 @@ impl Browser {
                     let template = self.settings.borrow().ntp_search_template().to_string();
                     self.address_suggest_close();
                     let url = urlclean::input_to_url(&input, &template);
+                    self.https_first_note_typed(&input, &url);
                     self.navigate_active(&url);
                 } else {
                     self.navigate_input(&input);
