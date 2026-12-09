@@ -5,6 +5,7 @@ use crate::ffi::cef::ClearKinds;
 use crate::ffi::dialogs;
 use crate::log::{info, warning};
 use lb_core::bookmarks::bookmarkable;
+use lb_core::frecency::VisitType;
 use lb_core::history;
 use lb_core::layout;
 use lb_core::netscape;
@@ -16,6 +17,10 @@ use serde::Serialize;
 
 /// Collected page titles are written this often (`Browser::record_title`).
 pub(super) const TITLE_TIMER: usize = 20;
+/// Timer: count how long pages are in front (0.35.0, interesting visits).
+pub(super) const INTEREST_TIMER: usize = 40;
+/// How often it ticks (ms).
+const INTEREST_TICK_MS: i64 = 15_000;
 const TITLE_FLUSH_MS: u32 = 2_000;
 
 impl Browser {
@@ -271,16 +276,80 @@ impl Browser {
             let Some(t) = self.tab(id) else { return };
             (t.url.clone(), t.title.clone(), t.private)
         };
+        // 0.35.0: how it was reached (typed or not), taken once; the front time starts over.
+        let vtype = self
+            .views
+            .borrow()
+            .get(&id)
+            .map(|v| {
+                v.visit_id.set(None);
+                v.front_ms.set(0);
+                v.visit_type.replace(VisitType::Link)
+            })
+            .unwrap_or_default();
         if let Some(clean) = history::visit_url(&url, private) {
             if let Ok(store) = self.store.try_borrow() {
                 // On the UI thread: the load trace shows what the write costs a navigation.
                 let _s = crate::perf::LoadSpan::step(id, "history_visit");
-                if let Err(e) = store.record_visit(&clean, &title, now_ms()) {
-                    warning!("history: {e}");
+                match store.record_visit_as(&clean, &title, now_ms(), vtype) {
+                    Ok(visit) => {
+                        if let Some(v) = self.views.borrow().get(&id) {
+                            v.visit_id.set(visit);
+                        }
+                    }
+                    Err(e) => warning!("history: {e}"),
                 }
             }
             let _s = crate::perf::LoadSpan::step(id, "sessionlog_visit");
             self.sessionlog_visit(id, &clean, &title);
+        }
+    }
+
+    /// The next visit of the active tab was typed in the address bar (or picked there).
+    pub(super) fn mark_next_visit_typed(&self) {
+        if let Some(id) = self.active_id() {
+            if let Some(v) = self.views.borrow().get(&id) {
+                v.visit_type.set(VisitType::Typed);
+            }
+        }
+    }
+
+    /// 0.35.0: starts the timer that counts how long pages are in front.
+    pub(super) fn start_interest_timer(&self) {
+        if let Some(w) = self.app() {
+            w.set_timer(INTEREST_TIMER, INTEREST_TICK_MS as u32);
+        }
+    }
+
+    /// Every tick, the page in front in each shown window gains the tick; a page in front for a
+    /// minute in all is an interesting visit (`Store::mark_visit_interesting`, once per visit).
+    pub(super) fn interest_tick(&self) {
+        let frames = self.all_frames();
+        let shown = |w| frames.iter().any(|f| f.id == w && f.window.is_visible() && !f.window.is_minimized());
+        let active = self.ws.borrow().visible_active_tabs(shown);
+        let mut due = Vec::new();
+        {
+            let views = self.views.borrow();
+            for id in active {
+                let Some(v) = views.get(&id) else { continue };
+                let Some(visit) = v.visit_id.get() else { continue };
+                let total = v.front_ms.get() + INTEREST_TICK_MS;
+                v.front_ms.set(total);
+                if total >= lb_core::frecency::INTERESTING_MS {
+                    v.visit_id.set(None);
+                    due.push(visit);
+                }
+            }
+        }
+        if due.is_empty() {
+            return;
+        }
+        if let Ok(store) = self.store.try_borrow() {
+            for visit in due {
+                if let Err(e) = store.mark_visit_interesting(visit) {
+                    warning!("history: {e}");
+                }
+            }
         }
     }
 

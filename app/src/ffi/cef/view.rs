@@ -165,6 +165,8 @@ pub enum OpenIn {
     PrivateTab,
     /// "Copy link address".
     CopyAddress,
+    /// "Copy clean link" (0.35.0).
+    CopyCleanLink,
 }
 
 /// A page asked for a new window (`window.open`, `target=_blank`).

@@ -100,6 +100,10 @@ html.fullscreen #caption, html.fullscreen #drag-space { display: none; }
    of reach (shell.js fitToolbar); Back, Forward, Reload and the ⋮ menu always stay. */
 #toolbar .ovf { display: none !important; }
 #downloads.off, #zoom.off { display: none !important; }
+/* 0.35.0: the address bar's mode chip (@tabs, @bookmarks, @history). */
+#address-chip { flex: none; margin-right: 6px; padding: 1px 8px; border-radius: 9px; font-size: 0.923rem; white-space: nowrap;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+#address-chip[hidden] { display: none; }
 #address-wrap { flex: 1; min-width: 0; position: relative; display: flex; align-items: center; align-self: stretch; }
 #address { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: none; color: var(--fg); font: inherit; font-size: 1.077rem;
   -webkit-user-drag: none; }

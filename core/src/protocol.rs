@@ -565,6 +565,9 @@ pub enum PopupContent {
         paste_is_url: bool,
         can_delete: bool,
         can_select_all: bool,
+        /// 0.35.0: the tab shows a web page whose clean link can be copied.
+        #[serde(default)]
+        can_copy_clean: bool,
     },
     /// A page on `origin` asks for permissions (`kinds`; Krunk 0.6.0: camera, microphone,
     /// location, notifications, clipboard, MIDI, screen sharing, local network — `loopback`
@@ -4476,7 +4479,7 @@ mod tests {
                 username: Some("bob@a.example".into()),
             },
             Request::PermissionReply { prompt_id: 7, allow: true, remember: true },
-            Request::AddressSuggest { text: "ru".into(), rect },
+            Request::AddressSuggest { text: "ru".into(), rect, mode: None },
             Request::ShowAddressMenu { x: 10.0, y: 40.0, selection: "ab".into(), has_text: true, dirty: false },
             Request::AddressMenuAction { action: AddressMenuAction::PasteAndGo },
             Request::TabMute { id: 3, muted: true },
@@ -4505,7 +4508,7 @@ mod tests {
                 state: crate::permissions::PermissionState::Block,
             },
             Request::AddressSuggestSelect { selected: Some(1) },
-            Request::AddressSuggestPick { url: "https://rust-lang.org/".into() },
+            Request::AddressSuggestPick { url: "https://rust-lang.org/".into(), index: None },
             Request::SitePermissionRemove { kind: "localNetwork".into() },
             Request::FillReply { tab_id: 1, origin: "https://a.example".into(), entry_id: None },
             Request::Quit,
@@ -5346,6 +5349,7 @@ mod tests {
             paste_is_url: true,
             can_delete: true,
             can_select_all: true,
+            can_copy_clean: true,
         };
         assert_eq!(content.kind(), PopupKind::AddressMenu);
         let ev = Event::AddressEdit { edit: AddressEdit::Insert { text: "x".into() } }.to_json();
@@ -5362,9 +5366,9 @@ mod tests {
     #[test]
     fn address_suggestions_are_shell_and_popup_only() {
         let rect = PopupRect { x: 100.0, y: 60.0, width: 500.0, height: 0.0 };
-        let ask = Request::AddressSuggest { text: "ru".into(), rect };
+        let ask = Request::AddressSuggest { text: "ru".into(), rect, mode: None };
         let select = Request::AddressSuggestSelect { selected: None };
-        let pick = Request::AddressSuggestPick { url: "https://rust-lang.org/".into() };
+        let pick = Request::AddressSuggestPick { url: "https://rust-lang.org/".into(), index: None };
         assert!(Sender::Shell.permits(&ask) && Sender::Shell.permits(&select) && Sender::Shell.permits(&pick));
         assert!(Sender::Popup.permits(&pick) && !Sender::Popup.permits(&ask) && !Sender::Popup.permits(&select));
         for p in Page::ALL {

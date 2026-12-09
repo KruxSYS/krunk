@@ -13,7 +13,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use lb_core::protocol::{AddressEdit, AddressMenuAction, AddressSuggestion, Event, PopupContent, PopupKind, PopupRect};
+use lb_core::protocol::{
+    AddressEdit, AddressMenuAction, AddressMode, AddressSuggestion, AddressSuggestionKind, Event, PopupContent,
+    PopupKind, PopupRect,
+};
 use lb_core::{omnibox, search_suggest, urlclean};
 
 use super::Browser;
@@ -47,6 +50,8 @@ pub(super) struct OmniboxHost {
     suggest_cache: RefCell<VecDeque<(String, Vec<String>)>>,
     /// 0.26.0: the origin last preconnected for the top row, and when.
     preconnected: RefCell<Option<(String, std::time::Instant)>>,
+    /// 0.35.0: the mode chip the shell showed with the last query.
+    mode: Cell<Option<AddressMode>>,
 }
 
 /// The same origin is not asked again within this time (the engine keeps an idle socket
@@ -55,20 +60,41 @@ const PRECONNECT_AGAIN_MS: u128 = 10_000;
 
 /// The context menu's size in shell CSS px (an upper bound; the popup fits itself).
 const ADDRESS_MENU_W: f64 = 230.0;
-const ADDRESS_MENU_H: f64 = 260.0;
+const ADDRESS_MENU_H: f64 = 300.0;
 
 impl Browser {
     /// What the shell typed; `rect` is the dropdown's place and width (shell CSS px).
-    pub(super) fn address_suggest(&self, text: String, rect: PopupRect) {
+    pub(super) fn address_suggest(&self, text: String, rect: PopupRect, mode: Option<AddressMode>) {
         let text = text.trim().to_string();
-        if text.is_empty() || text.chars().count() > 512 {
+        if (text.is_empty() && mode != Some(AddressMode::Tabs)) || text.chars().count() > 512 {
             self.address_suggest_close();
             return;
         }
+        self.omnibox.mode.set(mode);
         let started = std::time::Instant::now();
         let (entries, inline) = {
             let template = self.settings.borrow().search_template().to_string();
-            omnibox::query(&self.store.borrow(), &text, &template)
+            // 0.35.0: open tabs ("Switch to tab"), synced tabs and the @ modes.
+            let open: Vec<omnibox::OpenTab> = self
+                .ws
+                .borrow()
+                .tabs()
+                .map(|(_, t)| omnibox::OpenTab {
+                    id: t.id,
+                    url: t.url.clone(),
+                    title: t.title.clone(),
+                    private: t.private,
+                })
+                .collect();
+            let active = self.active_tab();
+            let ctx = omnibox::QueryCtx {
+                open_tabs: &open,
+                current_tab: active.as_ref().map(|t| t.id),
+                private: active.as_ref().is_some_and(|t| t.private),
+                mode,
+                parse_modes: true,
+            };
+            omnibox::query_with(&self.store.borrow(), &text, &template, &ctx)
         };
         let ms = started.elapsed().as_millis();
         if ms > 10 {
@@ -92,7 +118,10 @@ impl Browser {
         self.omnibox.rect.set(Some(popup_rect));
         self.omnibox.selected.set(selected);
         self.show_popup(PopupContent::AddressSuggest { entries, selected }, Some(popup_rect));
-        self.search_suggest_schedule(&text);
+        // No engine suggestions in a mode (only that source is listed).
+        if mode.is_none() && omnibox::parse_mode(&text).0.is_none() {
+            self.search_suggest_schedule(&text);
+        }
     }
 
     /// 0.26.0: an early connection to where the top row goes ("Preload pages", never for a
@@ -269,6 +298,7 @@ impl Browser {
             paste_is_url,
             can_delete: has_selection,
             can_select_all: has_text,
+            can_copy_clean: self.active_tab().is_some_and(|t| lb_core::bookmarks::bookmarkable(&t.url)),
         };
         let rect = PopupRect {
             x: x.clamp(0.0, 8192.0),
@@ -302,6 +332,13 @@ impl Browser {
             AddressMenuAction::Paste => {
                 crate::ffi::secure::clipboard_text(main.hwnd()).map(|text| AddressEdit::Insert { text })
             }
+            AddressMenuAction::CopyCleanLink => {
+                if let Some(t) = self.active_tab().filter(|t| lb_core::bookmarks::bookmarkable(&t.url)) {
+                    crate::ffi::secure::copy_text(main.hwnd(), &lb_core::cleanlink::clean_link(&t.url));
+                    info!("address bar: clean link copied");
+                }
+                None
+            }
             AddressMenuAction::PasteAndGo => {
                 if let Some(text) = crate::ffi::secure::clipboard_text(main.hwnd()).filter(|t| !t.trim().is_empty()) {
                     info!("address bar: paste and go");
@@ -329,17 +366,81 @@ impl Browser {
         self.show_popup(PopupContent::AddressSuggest { entries, selected }, None);
     }
 
-    /// A row was chosen: go there in the active tab.
-    pub(super) fn address_suggest_pick(&self, url: &str) {
+    /// A row was chosen: go there in the active tab, or (0.35.0) switch to the open tab it names.
+    pub(super) fn address_suggest_pick(&self, url: &str, index: Option<usize>) {
+        let row = index.and_then(|i| self.omnibox.entries.borrow().get(i).cloned()).filter(|r| r.url == url);
+        let typed = self.omnibox.text.borrow().clone();
         self.address_suggest_close();
+        if let Some(tab) = row.as_ref().filter(|r| r.kind == AddressSuggestionKind::OpenTab).and_then(|r| r.tab_id) {
+            self.switch_to_open_tab(tab, url);
+            return;
+        }
         if !lb_core::bookmarks::bookmarkable(url) && !url.starts_with("https://krunk.invalid/") {
             return;
         }
         info!("address bar: suggestion chosen");
+        // 0.35.0: the input history learns the pick (never in private tabs); the visit is typed.
+        if self.active_tab().is_some_and(|t| !t.private)
+            && row.as_ref().is_some_and(|r| r.kind != AddressSuggestionKind::Search)
+        {
+            let (_, rest) = omnibox::parse_mode(&typed);
+            if let Ok(store) = self.store.try_borrow() {
+                let _ = store.record_input_pick(rest, url, lb_core::storage::now_ms());
+            }
+        }
+        self.mark_next_visit_typed();
         self.navigate_active(url);
         self.post_shell(&Event::AddressNavigated);
         self.post_shell(&Event::BlurAddressBar);
         self.focus_page_after_navigation();
+    }
+
+    /// "Switch to tab" (0.35.0): bring up the tab (in whichever window), and close the tab the
+    /// address bar was in when that was an untouched new tab page.
+    fn switch_to_open_tab(&self, tab: lb_core::tabs::TabId, url: &str) {
+        let Some(win) = self.window_of(tab) else { return };
+        if self.tab(tab).is_none_or(|t| t.url != url) {
+            return;
+        }
+        let from = self.active_tab().filter(|t| t.id != tab).filter(|t| {
+            lb_core::pages::Page::from_url(&t.url) == Some(lb_core::pages::Page::NewTab)
+                && self.views.borrow().get(&t.id).is_none_or(|v| !v.can_go_back)
+        });
+        info!("address bar: switch to tab {tab}");
+        let ops = self
+            .ws
+            .borrow_mut()
+            .update(win, |m| ((), m.activate(tab, lb_core::storage::now_ms())))
+            .map(|(_, o)| o)
+            .unwrap_or_default();
+        self.apply(ops);
+        self.focus_window(win);
+        self.post_shell(&Event::AddressNavigated);
+        self.post_shell(&Event::BlurAddressBar);
+        if let Some(t) = from {
+            self.close_tab(t.id);
+        }
+        self.focus_page_after_navigation();
+    }
+
+    /// Shift+Delete or the row's "×" (0.35.0): a history row's page leaves the history (on every
+    /// synced device, as when it is deleted on the history page) and the rows are asked again.
+    pub(super) fn address_suggest_remove(&self, index: usize) {
+        let Some(row) = self.omnibox.entries.borrow().get(index).cloned() else { return };
+        if !omnibox::removable(&row) {
+            return;
+        }
+        if let Ok(store) = self.store.try_borrow() {
+            if let Err(e) = store.delete_url(&row.url) {
+                crate::log::warning!("history: {e}");
+                return;
+            }
+        }
+        info!("address bar: removed a page from the history");
+        let (text, rect, mode) = (self.omnibox.text.borrow().clone(), self.omnibox.rect.get(), self.omnibox.mode.get());
+        if let Some(rect) = rect {
+            self.address_suggest(text, PopupRect { height: 0.0, ..rect }, mode);
+        }
     }
 
     /// Hides the suggestions if they are what the popup shows.

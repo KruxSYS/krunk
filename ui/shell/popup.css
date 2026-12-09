@@ -216,6 +216,13 @@ body.pv-dark { --bg-raised: #202124; --bg-hover: #3c4043; --fg: #e8eaed; --fg-mu
 .suggest.addr.search-suggestion .title b { font-weight: 600; }
 .suggest.addr .url { color: var(--fg-muted); font-size: 0.923rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
 .suggest.addr .url:not(:empty)::before { content: "– "; }
+/* 0.35.0: "Switch to tab" / device badge, and the history row's remove button. */
+.suggest.addr .addr-badge { flex: none; font-size: 0.846rem; padding: 1px 7px; border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); white-space: nowrap; }
+.suggest.addr .addr-remove { flex: none; width: 22px; height: 22px; line-height: 20px; text-align: center; border-radius: 50%;
+  color: var(--fg-muted); font-size: 1.15rem; visibility: hidden; }
+.suggest.addr:hover .addr-remove, .suggest.addr.selected .addr-remove { visibility: visible; }
+.suggest.addr .addr-remove:hover { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 .suggest.generated .user { color: var(--link); }
 .suggest .host.mono { font-family: ui-monospace, Consolas, monospace; font-size: 0.923rem; color: var(--fg); letter-spacing: .02em; word-break: break-all; white-space: normal; }
 .panel.toast p { margin: 0 0 8px; }

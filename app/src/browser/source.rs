@@ -182,6 +182,12 @@ impl Browser {
                     crate::ffi::secure::copy_text(w.hwnd(), url);
                 }
             }
+            OpenIn::CopyCleanLink => {
+                if let Some(w) = self.window() {
+                    crate::ffi::secure::copy_text(w.hwnd(), &lb_core::cleanlink::clean_link(url));
+                    crate::log::info!("page menu: clean link copied");
+                }
+            }
         }
     }
 

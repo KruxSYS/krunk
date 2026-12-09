@@ -1039,7 +1039,24 @@
   // never takes the focus; the shell keeps the rows and the keyboard selection.
   // `inline`: the completion shown selected after the caret (0.6.0); `noInline`: the last
   // edit was a deletion, so the completion is not put back for that keystroke.
-  const suggest = { text: '', entries: [], selected: null, timer: null, open: false, inline: null, noInline: false, tail: false };
+  const suggest = { text: '', entries: [], selected: null, timer: null, open: false, inline: null, noInline: false, tail: false, mode: null };
+  // 0.35.0: `@tabs `, `@bookmarks ` or `@history ` typed first becomes a chip: only that source
+  // is listed until the chip goes (Backspace at the start, Esc, leaving the bar).
+  const MODES = { '@tabs': ['tabs', 'Tabs'], '@bookmarks': ['bookmarks', 'Bookmarks'], '@history': ['history', 'History'] };
+  const addressChip = $('address-chip');
+  function setMode(mode, label) {
+    suggest.mode = mode;
+    addressChip.textContent = label || '';
+    addressChip.hidden = !mode;
+  }
+  function takeModePrefix() {
+    const m = /^(@tabs|@bookmarks|@history) /.exec(address.value);
+    if (!m || suggest.mode) return false;
+    setMode(MODES[m[1]][0], MODES[m[1]][1]);
+    address.value = address.value.slice(m[0].length);
+    address.setSelectionRange(address.value.length, address.value.length);
+    return true;
+  }
   function suggestRect() {
     const r = address.getBoundingClientRect();
     return { x: r.left, y: r.bottom + 4, width: r.width, height: 0 };
@@ -1067,8 +1084,8 @@
     const text = typedText().trim();
     suggest.text = text;
     suggest.selected = null;
-    if (!text) { closeSuggestions(); return; }
-    LB.post('addressSuggest', { text: text, rect: suggestRect() });
+    if (!text && suggest.mode !== 'tabs') { closeSuggestions(); return; }
+    LB.post('addressSuggest', { text: text, rect: suggestRect(), mode: suggest.mode });
   }
   function closeSuggestions() {
     clearTimeout(suggest.timer);
@@ -1162,6 +1179,7 @@
   });
   address.addEventListener('blur', function () {
     if (state.dirty) saveDraft();
+    setMode(null);
     state.editing = false; state.dirty = false; press.pointer = false;
     // The selection goes with the focus (R5): the unfocused bar shows the formatted address.
     address.setSelectionRange(0, 0);
@@ -1178,6 +1196,7 @@
   }, true);
   address.addEventListener('input', function (e) {
     state.dirty = true;
+    if (takeModePrefix()) { suggest.inline = null; suggest.tail = false; askSuggestions(); return; }
     suggest.noInline = !!(e.inputType && e.inputType.indexOf('delete') === 0);
     // Typing the next letters of the inline completion keeps it in place in the same frame
     // (0.7.2, R3): the bar never shows the typed text alone while the host is asked again.
@@ -1228,6 +1247,24 @@
     askSuggestions();
   });
   address.addEventListener('keydown', function (e) {
+    // 0.35.0: Backspace at the start removes the mode chip; Shift+Delete removes the
+    // highlighted history row from the history.
+    if (e.key === 'Backspace' && suggest.mode && address.selectionStart === 0 && address.selectionEnd === 0) {
+      e.preventDefault();
+      setMode(null);
+      askSuggestions();
+      return;
+    }
+    if (e.key === 'Delete' && e.shiftKey && suggest.selected !== null) {
+      const row = suggest.entries[suggest.selected];
+      if (row && row.kind === 'history') {
+        e.preventDefault();
+        LB.post('addressSuggestRemove', { index: suggest.selected });
+        address.value = suggest.text;
+        suggest.selected = null;
+        return;
+      }
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (selectSuggestion(e.key === 'ArrowDown' ? 1 : -1)) e.preventDefault();
       return;
@@ -1235,6 +1272,7 @@
     if (e.key === 'Escape') {
       if (addressMenuOpen) { e.preventDefault(); addressMenuOpen = false; LB.post('hidePopup'); return; }
       if (suggest.open) { e.preventDefault(); address.value = suggest.text; closeSuggestions(); return; }
+      if (suggest.mode) { e.preventDefault(); setMode(null); return; }
       address.value = state.nav ? state.nav.url : '';
       state.dirty = false;
       drafts.delete(state.navTab);
@@ -1243,12 +1281,16 @@
   });
   $('omnibox').addEventListener('submit', function (e) {
     e.preventDefault();
-    const chosen = suggest.selected !== null ? suggest.entries[suggest.selected] : null;
+    // In a mode, Enter takes the first row when none is highlighted (0.35.0).
+    let index = suggest.selected;
+    if (index === null && suggest.mode && suggest.entries.length) index = 0;
+    const chosen = index !== null ? suggest.entries[index] : null;
     const input = address.value.trim();
-    if (!chosen && !input) return;
+    if (!chosen && (!input || suggest.mode)) return;
     closeSuggestions();
+    setMode(null);
     drafts.delete(state.navTab);
-    if (chosen) LB.post('addressSuggestPick', { url: chosen.url });
+    if (chosen) LB.post('addressSuggestPick', { url: chosen.url, index: index });
     else LB.post('navigate', { input: input });
     state.editing = false;
     state.dirty = false;

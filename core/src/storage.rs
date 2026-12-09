@@ -397,6 +397,7 @@ impl Store {
         if version < 13 && max >= 13 {
             let tx = self.conn.transaction()?;
             tx.execute_batch(crate::history::SCHEMA_V13)?;
+            tx.execute_batch(crate::https_first::SCHEMA)?;
             crate::history::recompute_all_frecency(&tx)?;
             tx.pragma_update(None, "user_version", 13)?;
             tx.commit()?;

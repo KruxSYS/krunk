@@ -821,6 +821,8 @@ const MENU_SEL_TAB: c_int = 26520;
 const MENU_SEL_WINDOW: c_int = 26521;
 const MENU_SEL_PRIVATE: c_int = 26522;
 const MENU_SEL_COPY: c_int = 26523;
+/// "Copy clean link" (0.35.0): the link without tracking parameters.
+const MENU_SEL_COPY_CLEAN: c_int = 26524;
 /// "Picture-in-picture" / "Exit picture-in-picture" on a video (0.22.0).
 const MENU_PIP: c_int = 26530;
 /// "Cast…" (0.30.0): the cast device picker for this tab.
@@ -943,6 +945,7 @@ wrap_context_menu_handler! {
                         (MENU_SEL_WINDOW, "Open link in new window".to_string()),
                         (MENU_SEL_PRIVATE, "Open link in private tab".to_string()),
                         (MENU_SEL_COPY, "Copy link address".to_string()),
+                        (MENU_SEL_COPY_CLEAN, "Copy clean link".to_string()),
                     ]
                 } else {
                     let shown = lb_core::urlclean::selection_url_label(&url);
@@ -1027,11 +1030,12 @@ wrap_context_menu_handler! {
                 }
                 return 1;
             }
-            if (MENU_SEL_TAB..=MENU_SEL_COPY).contains(&command_id) {
+            if (MENU_SEL_TAB..=MENU_SEL_COPY_CLEAN).contains(&command_id) {
                 let how = match command_id {
                     MENU_SEL_TAB => super::view::OpenIn::Tab,
                     MENU_SEL_WINDOW => super::view::OpenIn::Window,
                     MENU_SEL_PRIVATE => super::view::OpenIn::PrivateTab,
+                    MENU_SEL_COPY_CLEAN => super::view::OpenIn::CopyCleanLink,
                     _ => super::view::OpenIn::CopyAddress,
                 };
                 let target = params.as_ref().and_then(|p| open_target(p));

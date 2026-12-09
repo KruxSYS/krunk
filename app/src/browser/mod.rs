@@ -216,6 +216,12 @@ struct TabView {
     /// The last icon handled (its site and a hash of its bytes): an animated or re-announced
     /// icon with the same bytes is not encoded, stored and sent again (0.11.0).
     last_favicon: Cell<u64>,
+    /// 0.35.0: how the next recorded visit was made (typed in the address bar, else a link).
+    visit_type: Cell<lb_core::frecency::VisitType>,
+    /// 0.35.0: the history visit of the page shown, and how long it has been in front (ms):
+    /// at a minute it counts as an interesting visit (once).
+    visit_id: Cell<Option<i64>>,
+    front_ms: Cell<i64>,
 }
 
 /// The popup view in its popup window, shared by all frames: it is owned by the frame it
@@ -688,6 +694,7 @@ impl Browser {
         browser.start_hang_timer();
         browser.init_integrity();
         browser.start_power_timer();
+        browser.start_interest_timer();
         browser.init_sync();
         browser.sessionlog_init();
         if let Some(w) = browser.app() {
@@ -1345,6 +1352,9 @@ impl Browser {
                 started_blank: Cell::new(self.first_url.borrow().contains_key(&id)),
                 hang_quiet_until: Cell::new(0),
                 last_favicon: Cell::new(0),
+                visit_type: Cell::new(lb_core::frecency::VisitType::Link),
+                visit_id: Cell::new(None),
+                front_ms: Cell::new(0),
             },
         );
         if active {
@@ -2540,6 +2550,7 @@ impl Browser {
     /// What the user typed (or pasted) into the address bar: an address or a search.
     pub(super) fn navigate_input(&self, input: &str) {
         self.address_suggest_close();
+        self.mark_next_visit_typed();
         let template = self.settings.borrow().search_template().to_string();
         let url = urlclean::input_to_url(input, &template);
         self.https_first_note_typed(input, &url);
@@ -3341,6 +3352,7 @@ impl Browser {
                     self.address_suggest_close();
                     let url = urlclean::input_to_url(&input, &template);
                     self.https_first_note_typed(&input, &url);
+                    self.mark_next_visit_typed();
                     self.navigate_active(&url);
                 } else {
                     self.navigate_input(&input);
@@ -3704,9 +3716,10 @@ impl Browser {
             Request::PermissionReply { prompt_id, allow, remember } => {
                 self.permission_reply(prompt_id, allow, remember)
             }
-            Request::AddressSuggest { text, rect } => self.address_suggest(text, rect),
+            Request::AddressSuggest { text, rect, mode } => self.address_suggest(text, rect, mode),
             Request::AddressSuggestSelect { selected } => self.address_suggest_select(selected),
-            Request::AddressSuggestPick { url } => self.address_suggest_pick(&url),
+            Request::AddressSuggestPick { url, index } => self.address_suggest_pick(&url, index),
+            Request::AddressSuggestRemove { index } => self.address_suggest_remove(index),
             r @ (Request::SiteDataGet {}
             | Request::SitePermissionRemove { .. }
             | Request::SiteDataSet { .. }
@@ -4504,6 +4517,7 @@ impl WindowEvents for AppEvents {
             SHIELD_TIMER => b.shield_timer(),
             library::TITLE_TIMER => b.flush_titles(),
             POWER_TIMER => b.power_tick(),
+            library::INTEREST_TIMER => b.interest_tick(),
             MEMREPORT_TIMER => b.mem_report_line("tick"),
             pointer::HINT_TIMER => b.hint_tick(),
             status::STATUS_TIMER => b.status_tick(),

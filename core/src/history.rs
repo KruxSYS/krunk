@@ -278,6 +278,15 @@ impl Store {
                 params![url, title, ts],
             )?;
             let url_id: i64 = tx.query_row("SELECT id FROM urls WHERE url = ?1", [url], |r| r.get(0))?;
+            // As in Firefox, a visit to a bookmarked page weighs like one from a bookmark.
+            let vtype = if vtype == crate::frecency::VisitType::Link
+                && tx.query_row("SELECT EXISTS (SELECT 1 FROM bookmarks WHERE url = ?1)", [url], |r| {
+                    r.get::<_, bool>(0)
+                })? {
+                crate::frecency::VisitType::Bookmark
+            } else {
+                vtype
+            };
             tx.execute(
                 "INSERT INTO visits(url_id, ts, device, vtype) VALUES (?1, ?2, '', ?3)",
                 params![url_id, ts, vtype.code()],

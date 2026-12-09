@@ -405,6 +405,9 @@
       item('Delete', 'Del', () => act('delete'), !c.canDelete),
       sep(),
       item('Select all', 'Ctrl+A', () => act('selectAll'), !c.canSelectAll),
+      sep(),
+      // 0.35.0: the page's address without tracking parameters.
+      item('Copy clean link', '', () => act('copyCleanLink'), !c.canCopyClean),
     ];
   }
 
@@ -1055,7 +1058,7 @@
   // glyph; the words after the typed ones are bold, as in Firefox.
   function renderAddressSuggest(c) {
     // 0.32.0: line icons in a disc (were emoji), the kind in data-kind.
-    const glyph = { search: 'm-search', url: 'm-globe', history: 'm-history', bookmark: 'm-star', searchSuggestion: 'm-search' };
+    const glyph = { search: 'm-search', url: 'm-globe', history: 'm-history', bookmark: 'm-star', searchSuggestion: 'm-search', openTab: 'm-tab', syncedTab: 'm-window' };
     function glyphOf(kind) {
       const ns = 'http://www.w3.org/2000/svg';
       const svg = document.createElementNS(ns, 'svg');
@@ -1078,19 +1081,34 @@
       const title = s.kind === 'searchSuggestion'
         ? el('span', { class: 'title' }, suggestionTitle(s.title))
         : el('span', { class: 'title', text: (label[s.kind] ? label[s.kind] + ' ' : '') + s.title });
-      const btn = el('button', { class: 'suggest addr' + kindClass + (c.selected === i ? ' selected' : ''), 'data-index': String(i), title: s.url }, [
+      const parts = [
         glyphOf(s.kind),
         title,
         el('span', { class: 'url', text: s.kind === 'search' || s.kind === 'url' || s.kind === 'searchSuggestion' ? '' : s.url }),
-      ]);
+      ];
+      // 0.35.0: an open tab is switched to; a synced tab names its device; a history row can
+      // be removed (the "×", as Shift+Delete in the bar).
+      if (s.kind === 'openTab') parts.push(el('span', { class: 'addr-badge', text: 'Switch to tab' }));
+      if (s.kind === 'syncedTab') parts.push(el('span', { class: 'addr-badge', text: s.device || 'Other device' }));
+      let remove = null;
+      if (s.kind === 'history') {
+        remove = el('span', { class: 'addr-remove', role: 'button', title: 'Remove from history (Shift+Delete)', text: '\u00d7' });
+        remove.addEventListener('mousedown', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          LB.post('addressSuggestRemove', { index: i });
+        });
+        parts.push(remove);
+      }
+      const btn = el('button', { class: 'suggest addr' + kindClass + (c.selected === i ? ' selected' : ''), 'data-index': String(i), 'data-kind': s.kind, title: s.url }, parts);
       // Chosen on the press (0.11.4): the press takes the focus from the address bar, whose
       // blur closes this list before a click (on the release) could arrive.
       btn.addEventListener('mousedown', function (e) {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || (remove && remove.contains(e.target))) return;
         e.preventDefault();
-        LB.post('addressSuggestPick', { url: s.url });
+        LB.post('addressSuggestPick', { url: s.url, index: i });
       });
-      btn.addEventListener('click', function (e) { if (e.detail === 0) LB.post('addressSuggestPick', { url: s.url }); });
+      btn.addEventListener('click', function (e) { if (e.detail === 0) LB.post('addressSuggestPick', { url: s.url, index: i }); });
       return btn;
     });
     return [el('div', { class: 'suggest-list addr-list' }, rows)];

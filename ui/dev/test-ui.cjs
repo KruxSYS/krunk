@@ -5419,10 +5419,11 @@ async function testTabWindows(browser) {
   }
   await emit(page, { event: 'popup', content: { kind: 'addressMenu', canUndo: false, canCut: true, canCopy: true, canPaste: true, pasteIsUrl: true, canDelete: true, canSelectAll: true } });
   await page.waitForTimeout(50);
-  check(await page.locator('.item').count() === 7 && await page.locator('.item[disabled]').count() === 1 && (await page.textContent('#root')).includes('Paste and go'), 'address menu: 7 items, Undo disabled, "Paste and go" for an address in the clipboard');
+  // 0.35.0: "Copy clean link" is the eighth item (disabled here: no canCopyClean).
+  check(await page.locator('.item').count() === 8 && await page.locator('.item[disabled]').count() === 2 && (await page.textContent('#root')).includes('Paste and go'), 'address menu: 8 items, Undo and Copy clean link disabled, "Paste and go" for an address in the clipboard');
   {
     const fitMenu = await lastSent(page, 'popupResize');
-    check(fitMenu && fitMenu.height > 150 && fitMenu.height < 260, 'the address menu fits its content (' + (fitMenu && fitMenu.height) + ')');
+    check(fitMenu && fitMenu.height > 150 && fitMenu.height < 300, 'the address menu fits its content (' + (fitMenu && fitMenu.height) + ')');
   }
   await page.click('.item:has-text("Paste and go")');
   await page.waitForTimeout(20);
@@ -5430,7 +5431,7 @@ async function testTabWindows(browser) {
   check(am && am.action === 'pasteAndGo' && (await lastSent(page, 'hidePopup')) !== undefined, '"Paste and go" sends addressMenuAction{pasteAndGo} and closes');
   await emit(page, { event: 'popup', content: { kind: 'addressMenu', canUndo: true, canCut: false, canCopy: false, canPaste: true, pasteIsUrl: false, canDelete: false, canSelectAll: true } });
   await page.waitForTimeout(50);
-  check((await page.textContent('#root')).includes('Paste and search') && await page.locator('.item[disabled]').count() === 3, '"Paste and search" for words; Cut/Copy/Delete disabled without a selection');
+  check((await page.textContent('#root')).includes('Paste and search') && await page.locator('.item[disabled]').count() === 4, '"Paste and search" for words; Cut/Copy/Delete (and Copy clean link) disabled without a selection');
   await page.click('.item:has-text("Undo")');
   await page.waitForTimeout(20);
   am = await lastSent(page, 'addressMenuAction');
@@ -6076,7 +6077,9 @@ async function testHttpAuth(browser) {
       // 0.30.0: casting: the picker, the toolbar button, the menu item, Settings → Casting.
       'test-cast.cjs',
       // 0.31.0: the toolbar's buttons in Settings → Appearance and krunk://extensions.
-      'test-0310-pages.cjs', 'test-0310-toolbar.cjs']) {
+      'test-0310-pages.cjs', 'test-0310-toolbar.cjs',
+      // 0.35.0: switch-to-tab and synced rows, modes, removal, clean link (passwords: test-0350-passwords.cjs, standalone).
+      'test-0350-address.cjs']) {
       const file = path.join(__dirname, f);
       if (!fs.existsSync(file)) continue;
       const tests = require(file)({ openPage, check, sent, lastSent, emit, shot, acceptInPage, settleTabs, SHOTS, UI });
