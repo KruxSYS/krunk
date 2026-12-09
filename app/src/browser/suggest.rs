@@ -21,8 +21,13 @@ use zeroize::Zeroizing;
 
 /// Pages can fire focus events freely: the dropdown shows at most this often.
 const MIN_INTERVAL_MS: i64 = 250;
+/// A row with one line (a user name, "Unlock"), one with a second line under it (a host, a
+/// related site, a generated password, a card's name): measured in the popup (0.35.0, 47.6 px;
+/// the dropdown used to count every row as one line and cut the second off).
 const ROW_CSS: f64 = 38.0;
-const FOOT_CSS: f64 = 42.0;
+const ROW2_CSS: f64 = 48.0;
+/// The list's padding and the "Krunk passwords · site" foot.
+const FOOT_CSS: f64 = 56.0;
 /// Rows the dropdown shows before it scrolls (half a row more hints at the rest).
 const VISIBLE_ROWS: usize = 8;
 /// A sanity limit on the rows sent to the popup.
@@ -30,9 +35,17 @@ const MAX_CHOICES: usize = 500;
 
 /// The dropdown's height for `rows` rows (CSS px): at most `VISIBLE_ROWS` and a half, then it
 /// scrolls.
-fn list_height(rows: usize) -> f64 {
+fn list_height(one_line: usize, two_lines: usize) -> f64 {
+    let rows = one_line + two_lines;
+    let per_row = if rows == 0 { ROW_CSS } else { (one_line as f64 * ROW_CSS + two_lines as f64 * ROW2_CSS) / rows as f64 };
     let shown = if rows > VISIBLE_ROWS { VISIBLE_ROWS as f64 + 0.5 } else { rows as f64 };
-    shown * ROW_CSS + FOOT_CSS
+    shown * per_row + FOOT_CSS
+}
+
+/// One- and two-line rows of a login list (a host or a related site adds a line).
+fn login_rows(entries: &[SuggestChoice]) -> (usize, usize) {
+    let two = entries.iter().filter(|e| e.host.is_some() || e.related).count();
+    (entries.len() - two, two)
 }
 const WIDTH_CSS: f64 = 300.0;
 const KEY_KV: &str = "vault_hint_key";
@@ -130,12 +143,17 @@ impl Browser {
             return;
         }
         let Some(anchor) = self.suggest_anchor(tab, main_frame, rect) else { return };
-        let rows = if locked { 1 } else { entries.len() + usize::from(generated.is_some()) };
+        let (one, two) = if locked {
+            (1, 0)
+        } else {
+            let (one, two) = login_rows(&entries);
+            (one, two + usize::from(generated.is_some()))
+        };
         let popup_rect = PopupRect {
             x: anchor.x,
             y: anchor.y,
             width: WIDTH_CSS.max(anchor.width.min(420.0)),
-            height: list_height(rows),
+            height: list_height(one, two),
         };
         info!(
             "tab {tab}: login suggestions for a {} field ({}{})",
@@ -193,12 +211,12 @@ impl Browser {
             return;
         }
         let Some(anchor) = self.suggest_anchor(tab, main_frame, rect) else { return };
-        let rows = if locked { 1 } else { cards.len() };
+        let (one, two) = if locked { (1, 0) } else { (0, cards.len()) };
         let popup_rect = PopupRect {
             x: anchor.x,
             y: anchor.y,
             width: WIDTH_CSS.max(anchor.width.min(420.0)),
-            height: list_height(rows),
+            height: list_height(one, two),
         };
         info!("tab {tab}: saved cards for a card field ({})", if locked { "vault locked" } else { "choices" });
         self.suggest.shown_at.set(now);
@@ -456,7 +474,7 @@ impl Browser {
                 self.hide_popup();
                 return;
             }
-            let rect = PopupRect { height: list_height(cards.len()), ..o.rect };
+            let rect = PopupRect { height: list_height(0, cards.len()), ..o.rect };
             *self.suggest.open.borrow_mut() = Some(Open { rect, ..o.clone() });
             self.show_popup(
                 PopupContent::CardFill {
@@ -480,7 +498,8 @@ impl Browser {
                 self.fill_into_frame(&o, &entries[0].id);
             }
             _ => {
-                let rect = PopupRect { height: list_height(entries.len()), ..o.rect };
+                let (one, two) = login_rows(&entries);
+                let rect = PopupRect { height: list_height(one, two), ..o.rect };
                 *self.suggest.open.borrow_mut() = Some(Open { rect, ..o.clone() });
                 self.show_popup(
                     PopupContent::Suggest {
