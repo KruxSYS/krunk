@@ -466,7 +466,7 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
     repeats), the form's own `passwordrules` attribute and the field's length limit, whichever
     is stricter. Without rules it is the usual generator.
   - **Related sites (0.35.0):** sites that share one account (Apple's shared-credentials list,
-    such as the Envato sites or aa.com and americanairlines.com; https only) offer each other's
+    such as the Envato sites or the Albertsons and Safeway stores; https only) offer each other's
     logins when the page has none of its own, in a row marked "related site". They are filled
     only when you choose that row.
   - **Filling:** click into a username or password field and Krunk's dropdown offers the

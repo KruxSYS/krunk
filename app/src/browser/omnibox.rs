@@ -118,9 +118,12 @@ impl Browser {
         self.omnibox.rect.set(Some(popup_rect));
         self.omnibox.selected.set(selected);
         self.show_popup(PopupContent::AddressSuggest { entries, selected }, Some(popup_rect));
-        // No engine suggestions in a mode (only that source is listed).
+        // No engine suggestions in a mode (only that source is listed); one still on its way
+        // for the text before the mode (`@tabs`) is dropped too (found on the VM, 0.35.0).
         if mode.is_none() && omnibox::parse_mode(&text).0.is_none() {
             self.search_suggest_schedule(&text);
+        } else {
+            self.search_suggest_stop();
         }
     }
 

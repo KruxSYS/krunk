@@ -31,8 +31,8 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   (length, required characters, allowed symbols) for about 480 sites, and the rules a sign-up
   form states itself. A site that limits passwords to 12 characters gets one that fits.
 - **Logins of related sites.** A login saved for one site of a group that shares accounts (for
-  example the Envato sites, or aa.com and americanairlines.com) is offered on the others, in its
-  own row marked "related site". Krunk never fills it without your click.
+  example envato.com and themeforest.net, or the Albertsons and Safeway stores) is offered on the
+  others, in its own row marked "related site". Krunk never fills it without your click.
 
 ## 0.34.0 — 2026-12-08
 

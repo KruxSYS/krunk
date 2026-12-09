@@ -70,7 +70,8 @@ if (step === 'rect') {
 } else if (step === 'popup') {
   console.log(await evalIn(isPopup, popupState));
 } else if (step === 'pclick') {
-  console.log(await evalIn(isPopup, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(arg)})); if (!b) return 'missing'; b.click(); return 'clicked ' + b.textContent.trim(); })()`));
+  // 0.35.0: a substring of the text (rows start with an icon glyph).
+  console.log(await evalIn(isPopup, `(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.includes(${JSON.stringify(arg)})); if (!b) return 'missing'; b.click(); return 'clicked ' + b.textContent.trim().slice(0, 80); })()`));
 } else if (step === 'pclick-item') {
   console.log(await evalIn(isPopup, `(() => { const b = document.querySelector('[data-item=${JSON.stringify(arg)}]'); if (!b) return 'missing'; b.click(); return 'clicked'; })()`));
 } else if (step === 'ext-install') {
@@ -90,6 +91,9 @@ if (step === 'rect') {
   // A value in the page tab (the non-shell, non-popup target whose URL contains `arg`).
   const sel = process.argv[4];
   console.log(await evalIn((t) => !/shell\.krunk\.invalid/.test(t.url) && t.url.includes(arg), sel));
+} else if (step === 'shellh') {
+  // The shell's height in CSS px (toolbar, plus the bookmarks bar when shown): where pages start.
+  console.log(await evalIn(isShell, `String(innerHeight)`));
 } else if (step === 'hide') {
   console.log(await evalIn(isPopup, `(LB.post('hidePopup'), 'ok')`));
 } else {

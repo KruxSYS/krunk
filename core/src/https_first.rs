@@ -129,6 +129,11 @@ fn host(url: &str) -> Option<String> {
     urlclean::host_of(url).map(|h| h.trim_end_matches('.').to_string())
 }
 
+/// Same registrable domain (`www.example.com` and `example.com`).
+fn same_site(a: &str, b: &str) -> bool {
+    matches!((crate::protection::host_site(a), crate::protection::host_site(b)), (Some(x), Some(y)) if x == y)
+}
+
 fn same_host(a: &str, b: &str) -> bool {
     matches!((host(a), host(b)), (Some(x), Some(y)) if x == y)
 }
@@ -255,11 +260,18 @@ impl HttpsFirst {
                 }
                 _ => Output::Nothing,
             },
+            // Only a commit on the site being upgraded counts: when the host switches to the
+            // fallback, the engine reports the stopped https load as finished, with the tab's
+            // previous page (a new tab page, another site) as what is committed (found on the VM,
+            // 0.35.0: that settled the fallback and the exception was never recorded).
             Input::Committed { url } => match &self.state {
-                State::Upgrading { started: true, .. } => {
-                    self.state = State::Settled;
+                State::Upgrading { started: true, https, .. } => {
+                    if same_site(url, https) {
+                        self.state = State::Settled;
+                    }
                     Output::Nothing
                 }
+                State::FallingBack { http } if !same_site(url, http) => Output::Nothing,
                 State::FallingBack { http } => {
                     if url.starts_with("http://") {
                         let h = host(http);
@@ -635,6 +647,32 @@ mod tests {
         let mut m = falling_back();
         assert_eq!(m.step(start("http://other.org/", &ex)), Output::Rewrite("https://other.org/".into()));
         assert_eq!(m.host().as_deref(), Some("other.org"));
+    }
+
+    /// Found on the VM (0.35.0): when the host switches to the fallback, the engine reports
+    /// the stopped https load as finished with the tab's previous page committed (here the new
+    /// tab page). That must not settle the fallback: the http commit still records the
+    /// exception.
+    #[test]
+    fn a_stray_commit_of_the_previous_page_does_not_settle_the_fallback() {
+        let ex = HashSet::new();
+        let mut m = HttpsFirst::default();
+        assert_eq!(m.step(typed("https://neverssl.com/", &ex)), Output::Nothing);
+        assert_eq!(m.step(Input::Timer), Output::FallBack("http://neverssl.com/".into()));
+        assert_eq!(m.step(Input::Failed(LoadFailure::Cancelled)), Output::Nothing);
+        assert_eq!(m.step(Input::Committed { url: "https://krunk.invalid/newtab.html" }), Output::Nothing);
+        assert!(matches!(m.state(), State::FallingBack { .. }));
+        assert_eq!(m.step(start("http://neverssl.com/", &ex)), Output::Nothing);
+        assert_eq!(
+            m.step(Input::Committed { url: "http://neverssl.com/" }),
+            Output::RecordException("neverssl.com".into())
+        );
+        // Upgrading: a commit of another site's page does not settle it either.
+        let mut m = upgrading();
+        assert_eq!(m.step(Input::Committed { url: "https://krunk.invalid/newtab.html" }), Output::Nothing);
+        assert!(m.is_upgrading());
+        m.step(Input::Committed { url: "https://example.com/a" });
+        assert_eq!(m.state(), &State::Settled);
     }
 
     #[test]

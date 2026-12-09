@@ -48,22 +48,24 @@ run)
   log "(a) seeded history: a site visited daily this week vs an old one with 200 visits"
   R start.ps1 -App "$APP" -Prof t1 -Dev -Seed
   tunnel
+  # A new exe path gets Windows Firewall's prompt once; it covers the window (cancel it).
+  R shot.ps1 -Name fw0 -Esc
   A -Keys '^l' -Text "'site'" -Name a-ranking
   D rows
-  A -Keys "'{ESC}' '{ESC}'"
+  A -Keys "'{ESC} {ESC}'"
   log "(b) Switch to tab, and @tabs"
   A -Keys '^l' -Type "$U/a.html"
   A -Keys '^t' -Text "'Page A'" -Wait 1500 -Name b1-switch-to-tab
   D rows
-  A -Keys "'{ESC}' ^a" -Text "'@tabs page'" -Name b2-tabs-mode
+  A -Keys "'{ESC} ^a'" -Text "'@tabs page'" -Name b2-tabs-mode
   D address; D rows
-  A -Keys "'{ESC}' '{ESC}' '{ESC}'"
+  A -Keys "'{ESC} {ESC} {ESC}'"
   log "(c) Shift+Delete removes a history row"
   A -Keys '^l' -Text "'dailysite'" -Name c0-before
   D rows; D address
-  A -Keys '+{DEL}' -Wait 1500 -Name c1-after-shift-delete
+  A -Keys "'+{DEL}'" -Wait 1500 -Name c1-after-shift-delete
   D rows
-  A -Keys "'{ESC}' '{ESC}'"
+  A -Keys "'{ESC} {ESC}'"
   log "(d) input history: the pick for a prefix ranks first next time"
   A -Keys '^l' -Type "$U/b.html"
   A -Keys '^l' -Type "$U/a.html"
@@ -72,7 +74,7 @@ run)
   D pclick 'Page B'; sleep 3
   A -Keys '^t' -Text "'127'" -Wait 1500 -Name d1-next-time
   D rows; D address
-  A -Keys "'{ESC}' '{ESC}'"
+  A -Keys "'{ESC} {ESC}'"
   log "(e) HTTPS-First: neverssl.com falls back to http, http://example.com loads over https"
   A -Keys '^l' -Type 'neverssl.com' -Wait 6000 -Name e1-neverssl
   D address; D tabs
@@ -84,9 +86,9 @@ run)
   # shellcheck disable=SC2046
   A $(at '#address') -Right -Wait 1200 -Name f0-menu
   D popup; D pclick 'Copy clean link'; sleep 1
-  A -Keys '^l ^v' -Name f1-pasted
+  A -Keys "'^l ^v'" -Name f1-pasted
   D address
-  A -Keys "'{ESC}' '{ESC}'"
+  A -Keys "'{ESC} {ESC}'"
   log "(g) a generated password on a page with passwordrules and maxlength"
   A -Keys '^l' -Type "$U/pw.html" -Wait 2500
   D pval pw.html "(document.getElementById('pw').focus(), 'focused')"; sleep 2
@@ -94,10 +96,53 @@ run)
   D popup; D pclick 'Use a strong password'; sleep 2
   A -Name g1-filled
   D pval pw.html "document.getElementById('check').textContent + ' | value ' + document.getElementById('pw').value.replace(/./g, (c) => /[0-9]/.test(c) ? '9' : /[-!]/.test(c) ? c : 'a')"
+  log "(h) related site: a login saved for envato.com is offered on themeforest.net (Apple's shared list)"
+  A -Keys '^l' -Type 'krunk://passwords' -Wait 3000
+  D pval passwords.html "LB.request('vaultSetup', { password: 'vm-Test-Passw0rd-35' }).catch(() => 'exists').then(() => LB.request('vaultSave', { entry: { id: null, origin: 'https://envato.com', username: 'related-user@example.test', password: 'Rel4ted-Secret!' } })).then(() => 'seeded', (e) => 'ERR ' + ((e && e.message) || e))"
+  A -Keys '^l' -Type 'https://themeforest.net/' -Wait 8000 -Name h0-themeforest
+  R shot.ps1 -Name fw1 -Esc
+  p=$(D pval themeforest "(() => { const f = document.createElement('form'); f.innerHTML = '<input id=krunk-ru name=username autocomplete=username placeholder=email><input type=password name=password>'; f.style.cssText = 'position:fixed;top:40px;left:40px;z-index:2147483647;background:#fff;padding:24px;border:2px solid #333'; document.body.appendChild(f); const r = document.getElementById('krunk-ru').getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2); })()")
+  sh=$(D shellh); echo "field at $p, shell height $sh"
+  # The page starts under the shell (and the bookmarks bar): click the injected field like a user.
+  A -Cx "${p% *}" -Cy "$(( ${p#* } + sh ))" -Wait 2500 -Name h1-related-row
+  D popup
   log "krunk.log"
   ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t1/Krunk/krunk.log -Pattern 'https-first|address bar|clean link|password gen|passgen|rules' | Select-Object -Last 30 | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-lines.txt"
   scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
   ls "$ev"
+  ;;
+rerun)
+  # The steps that failed in the first full pass (fixes in 0.35.0): (b) @tabs without engine
+  # suggestions, (c) Shift+Delete, (e) the neverssl.com fallback and its exception.
+  APP=${2:-app350f}
+  U=http://127.0.0.1:18115
+  ssh windows "Get-Process firefox -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+  R start.ps1 -App "$APP" -Prof t2 -Dev -Seed
+  tunnel
+  R shot.ps1 -Name fw2 -Esc
+  log "(b) @tabs lists open tabs only"
+  A -Keys '^l' -Type "$U/a.html"
+  A -Keys '^t' -Text "'@tabs page'" -Wait 2500 -Name rb2-tabs-mode
+  D address; D rows
+  A -Keys "'{ESC} {ESC} {ESC}'"
+  log "(c) Shift+Delete removes a history row"
+  A -Keys '^l' -Text "'dailysite'" -Name rc0-before
+  D rows; D address
+  A -Keys "'+{DEL}'" -Wait 1500 -Name rc1-after-shift-delete
+  D rows
+  A -Keys "'{ESC} {ESC}'"
+  A -Keys '^l' -Text "'dailysite'" -Wait 1500 -Name rc2-typed-again
+  D rows
+  A -Keys "'{ESC} {ESC}'"
+  log "(e) neverssl.com: falls back to http and keeps the site as an exception"
+  A -Keys '^l' -Type 'neverssl.com' -Wait 12000 -Name re1-neverssl
+  D address; D tabs
+  A -Keys '^l' -Type 'http://example.com' -Wait 5000 -Name re2-example
+  D address; D tabs
+  A -Keys '^l' -Type 'neverssl.com' -Wait 8000 -Name re3-neverssl-again
+  D address
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t2/Krunk/krunk.log -Pattern 'https-first|address bar: removed' | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-rerun.txt"
+  scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
   ;;
 release)
   R start.ps1 -App "${2:-app350r}" -Prof r1 -Url http://127.0.0.1:18115/a.html
