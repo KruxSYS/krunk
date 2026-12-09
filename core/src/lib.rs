@@ -32,6 +32,7 @@ pub mod frecency;
 pub mod headers;
 pub mod history;
 pub mod http_auth;
+pub mod https_first;
 pub mod image_menu;
 pub mod import;
 pub mod inflight;

@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub const AK: [&str; 7] = ["device_meta", "settings", "allowlist", "pins", "bookmarks", "history", "tabs"];
 
 /// The settings that travel (PLAN §5.5, with 0.9.0's names). Everything else is per device.
-pub const SYNCED_SETTINGS: [&str; 20] = [
+pub const SYNCED_SETTINGS: [&str; 21] = [
     "searchEngine",
     "customSearchUrl",
     "startup",
@@ -38,6 +38,8 @@ pub const SYNCED_SETTINGS: [&str; 20] = [
     // 0.9.0: the protection level (blockThirdPartyCookies is derived from it on each device).
     "protection",
     "httpsOnly",
+    // 0.35.0 (Krunk for Android keeps it as stored: Gecko has its own HTTPS-First).
+    "httpsFirst",
     "sendDnt",
     "sendGpc",
     "stripTrackingParams",
