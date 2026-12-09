@@ -11,10 +11,11 @@ use super::Browser;
 use crate::ffi::cursor;
 use crate::ffi::secure::Dpapi;
 use crate::log::{info, warning};
+use lb_core::passgen::FieldAttrs;
 use lb_core::protocol::{FieldKind, FieldRect, PopupContent, PopupKind, PopupRect, SuggestChoice, UnlockPurpose};
 use lb_core::storage::now_ms;
 use lb_core::tabs::TabId;
-use lb_core::vault::{match_kind, HintIndex, KeyWrapper, MatchKind};
+use lb_core::vault::{fill_allowed, HintIndex, KeyWrapper, MatchKind};
 use std::cell::{Cell, RefCell};
 use zeroize::Zeroizing;
 
@@ -69,7 +70,9 @@ pub(super) struct SuggestHost {
 
 impl Browser {
     /// A login field got the focus in frame `frame_id` of tab `tab` (`origin`: the frame's
-    /// browser-reported origin). Shows the matching logins, or the unlock entry.
+    /// browser-reported origin). Shows the matching logins, or the unlock entry. `attrs`: what a
+    /// password field says about its rules (0.35.0), for the generated password.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn field_focus(
         &self,
         tab: TabId,
@@ -78,6 +81,7 @@ impl Browser {
         main_frame: bool,
         field: FieldKind,
         rect: FieldRect,
+        attrs: &FieldAttrs,
     ) {
         if self.active_id() != Some(tab) || !rect.is_sane() {
             return;
@@ -96,12 +100,20 @@ impl Browser {
         drop(just_filled);
         let url = format!("{origin}/");
         let entries = if self.vault_unlocked() { self.suggest_choices(&url) } else { Vec::new() };
-        let locked = !self.vault_unlocked() && self.vault_exists() && self.site_has_logins(&url);
+        let locked = !self.vault_unlocked()
+            && self.vault_exists()
+            && (self.site_has_logins(&url) || self.site_has_related_logins(&url));
         // A new password is being chosen: offer a generated one (never in private tabs; the
         // page gets it only when the user picks it).
         let generated = if field == FieldKind::NewPassword && !self.tab(tab).is_some_and(|t| t.private) {
             let p = self.settings.borrow().passgen.clone();
-            match lb_core::passgen::generate(p.length, p.symbols) {
+            // 0.35.0: the site's password rules (Apple's list), the field's own and its limits.
+            let host = lb_core::urlclean::host_of(origin).unwrap_or_default();
+            let chosen = lb_core::passgen::rules_for(&host, attrs);
+            if let Some(why) = &chosen.fallback {
+                info!("tab {tab}: password rules for {host}: {why}");
+            }
+            match lb_core::passgen::generate_for(&chosen.rules, &p) {
                 Ok(pw) => Some(pw),
                 Err(e) => {
                     warning!("password generator: {e}");
@@ -399,7 +411,8 @@ impl Browser {
         let message = {
             let vault = self.vaults.vault.borrow();
             let Some(e) = vault.as_ref().and_then(|v| v.entry(entry_id)) else { return };
-            if match_kind(&e.origin, &frame_url).is_none() {
+            // A related site's login gets here only from a row the user picked.
+            if !fill_allowed(&e.origin, &frame_url) {
                 warning!("fill refused: entry origin does not match the frame");
                 return;
             }
@@ -461,7 +474,8 @@ impl Browser {
         let entries = self.suggest_choices(&format!("{origin}/"));
         match entries.len() {
             0 => self.hide_popup(),
-            1 => {
+            // A related site's login is never filled without its row being picked.
+            1 if !entries[0].related => {
                 self.hide_popup();
                 self.fill_into_frame(&o, &entries[0].id);
             }
@@ -484,7 +498,7 @@ impl Browser {
     }
 
     /// The dropdown's rows for a page at `url` (see `Vault::matches_for`): logins of a sister
-    /// subdomain show their host.
+    /// subdomain show their host, those of a related site (0.35.0) also their kind.
     fn suggest_choices(&self, url: &str) -> Vec<SuggestChoice> {
         let vault = self.vaults.vault.borrow();
         let Some(v) = vault.as_ref() else { return Vec::new() };
@@ -493,7 +507,8 @@ impl Browser {
             .map(|(e, k)| SuggestChoice {
                 id: e.id.clone(),
                 username: e.username.clone(),
-                host: (k == MatchKind::Domain).then(|| lb_core::urlclean::host_of(&e.origin).unwrap_or_default()),
+                host: (k != MatchKind::Exact).then(|| lb_core::urlclean::host_of(&e.origin).unwrap_or_default()),
+                related: k == MatchKind::Related,
             })
             // Every login of the site (0.11.3: it used to stop at 8); the list scrolls.
             .take(MAX_CHOICES)
@@ -598,6 +613,16 @@ impl Browser {
 
     /// Does the (locked) vault have logins for `url`, by the index?
     pub(super) fn site_has_logins(&self, url: &str) -> bool {
+        self.with_hint_tags(|index, tags| index.has_logins(url, tags))
+    }
+
+    /// 0.35.0: does the (locked) vault have logins of a related site of `url` (offered in the
+    /// dropdown only)?
+    fn site_has_related_logins(&self, url: &str) -> bool {
+        self.with_hint_tags(|index, tags| index.has_related_logins(url, tags))
+    }
+
+    fn with_hint_tags(&self, f: impl FnOnce(&HintIndex, &[String]) -> bool) -> bool {
         let Some(index) = self.hint_index() else { return false };
         if self.suggest.tags.borrow().is_none() {
             let tags: Vec<String> = self
@@ -610,7 +635,7 @@ impl Browser {
                 .unwrap_or_default();
             *self.suggest.tags.borrow_mut() = Some(tags);
         }
-        self.suggest.tags.borrow().as_ref().is_some_and(|t| index.has_logins(url, t))
+        self.suggest.tags.borrow().as_ref().is_some_and(|t| f(&index, t))
     }
 
     /// The vault is open: the index follows its entries (written only when it changed).

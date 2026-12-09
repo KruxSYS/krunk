@@ -129,6 +129,12 @@ pub(super) fn secret_reply(req_id: Option<u32>, secret: &str, note: Option<&str>
     out
 }
 
+/// The logins of the site at `url` itself (`Vault::matches_for` without related sites', 0.35.0):
+/// what saving a login there compares with.
+fn own_matches<'a>(v: &'a Vault, url: &str) -> Vec<(&'a core_vault::Entry, core_vault::MatchKind)> {
+    v.matches_for(url).into_iter().filter(|(_, k)| *k != core_vault::MatchKind::Related).collect()
+}
+
 /// Appends `s` as a JSON string literal without intermediate allocations.
 pub(super) fn push_json_string(out: &mut String, s: &str) {
     out.push('"');
@@ -774,7 +780,8 @@ impl Browser {
         // Already saved with this password: nothing to ask (0.25.3: any login of the same
         // site, the username trimmed and in any case, or no username on a password step).
         let known = self.vaults.vault.borrow().as_ref().map(|v| {
-            let m = v.matches_for(origin);
+            // The site's own logins (a related site's are another site's).
+            let m = own_matches(v, origin);
             let saved = m.iter().map(|(e, _)| (e.username.as_str(), e.password.as_str()));
             let unchanged = login_memory::unchanged(saved, &username, &password);
             let u = login_memory::norm_user(&username);
@@ -1150,7 +1157,7 @@ impl Browser {
         let (mut same, mut changed) = (0, 0);
         for p in held {
             let unchanged = self.vaults.vault.borrow().as_ref().is_some_and(|v| {
-                let m = v.matches_for(&p.origin);
+                let m = own_matches(v, &p.origin);
                 login_memory::unchanged(
                     m.iter().map(|(e, _)| (e.username.as_str(), e.password.as_str())),
                     &p.username,
@@ -1185,7 +1192,7 @@ impl Browser {
         }
         let update = self.vaults.vault.borrow().as_ref().is_some_and(|v| {
             let u = login_memory::norm_user(&p.username);
-            v.matches_for(&p.origin).iter().any(|(e, _)| login_memory::norm_user(&e.username) == u)
+            own_matches(v, &p.origin).iter().any(|(e, _)| login_memory::norm_user(&e.username) == u)
         });
         *self.vaults.pending_save.borrow_mut() = Some(PendingSave {
             tab_id,

@@ -964,7 +964,18 @@ impl Browser {
                         );
                     }
                     let settings = b.settings.borrow().passgen.clone();
-                    match lb_core::passgen::generate(settings.length, settings.symbols) {
+                    // 0.35.0: the site's password rules, the field's own and its limits.
+                    let attrs = lb_core::passgen::FieldAttrs {
+                        rules: v["passwordRules"].as_str().unwrap_or_default().to_string(),
+                        min_length: v["minLength"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+                        max_length: v["maxLength"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+                    };
+                    let host = lb_core::urlclean::host_of(&c.url).unwrap_or_default();
+                    let chosen = lb_core::passgen::rules_for(&host, &attrs);
+                    if let Some(why) = &chosen.fallback {
+                        info!("window {}: agent step {}: password rules: {why}", c.win, c.step);
+                    }
+                    match lb_core::passgen::generate_for(&chosen.rules, &settings) {
                         Ok(pw) => b.fill_password_fields(c, pw, selector, Some(site)),
                         Err(_) => {
                             warning!("window {}: agent step {}: no password generated", c.win, c.step);

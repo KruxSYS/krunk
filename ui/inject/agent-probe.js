@@ -816,6 +816,10 @@
         autocomplete: lead ? (lead.getAttribute('autocomplete') || '').slice(0, 32) : '',
         passwords: fields.length,
         formText: text.replace(/\s+/g, ' ').trim().slice(0, 300),
+        // 0.35.0: the field's password rules and length limits, as login.js reports them.
+        passwordRules: lead ? (lead.getAttribute('passwordrules') || '').slice(0, 512) : '',
+        maxLength: lead && lead.maxLength > 0 ? lead.maxLength : 0,
+        minLength: lead && lead.minLength > 0 ? lead.minLength : 0,
       };
     } else {
       start.forEach(function (el) {
