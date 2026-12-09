@@ -761,6 +761,8 @@ pub enum AddressMenuAction {
     Paste,
     /// "Paste and go" (an address) or "Paste and search" (words).
     PasteAndGo,
+    /// "Copy clean link" (0.35.0): the page's address without tracking parameters.
+    CopyCleanLink,
     Delete,
     SelectAll,
 }
@@ -1401,6 +1403,9 @@ pub enum Request {
     AddressSuggest {
         text: String,
         rect: PopupRect,
+        /// The mode chip the bar shows (0.35.0: `@tabs`, `@bookmarks`, `@history`).
+        #[serde(default)]
+        mode: Option<AddressMode>,
     },
     /// The shell: right-click in the address bar at (`x`, `y`) (shell CSS px); `selection`
     /// is the selected text, `has_text` whether the bar is non-empty, `dirty` whether it
@@ -1488,6 +1493,13 @@ pub enum Request {
     /// A suggestion was chosen (a click in the popup, Enter in the shell): go there.
     AddressSuggestPick {
         url: String,
+        /// The row that was chosen (0.35.0: a "Switch to tab" row switches instead of loading).
+        #[serde(default)]
+        index: Option<usize>,
+    },
+    /// Shift+Delete or the row's "×" (0.35.0): remove that history row's page from the history.
+    AddressSuggestRemove {
+        index: usize,
     },
     /// The answer to a local-network permission prompt (`remember`: keep it for the site).
     PermissionReply {
@@ -2384,6 +2396,7 @@ impl Sender {
                     | R::AddressSuggest { .. }
                     | R::AddressSuggestSelect { .. }
                     | R::AddressSuggestPick { .. }
+                    | R::AddressSuggestRemove { .. }
                     | R::ShowAddressMenu { .. }
                     | R::TabMute { .. }
                     | R::HidePopup
@@ -2448,6 +2461,7 @@ impl Sender {
                     | R::PasswordSavedEdit { .. }
                     | R::PermissionReply { .. }
                     | R::AddressSuggestPick { .. }
+                    | R::AddressSuggestRemove { .. }
                     | R::AddressMenuAction { .. }
                     | R::PermissionSet { .. }
                     | R::BookmarkAllTabs
