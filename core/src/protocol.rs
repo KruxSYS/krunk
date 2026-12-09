@@ -790,6 +790,33 @@ pub struct AddressSuggestion {
     pub kind: AddressSuggestionKind,
     /// What the address bar shows while the row is selected with the keyboard.
     pub fill: String,
+    /// `OpenTab` rows (0.35.0): the tab a pick switches to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_id: Option<u32>,
+    /// `SyncedTab` rows (0.35.0): the name of the device the tab is open on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+impl AddressSuggestion {
+    /// A row that goes to `url` (no tab, no device).
+    pub fn new(
+        url: impl Into<String>,
+        title: impl Into<String>,
+        kind: AddressSuggestionKind,
+        fill: impl Into<String>,
+    ) -> Self {
+        AddressSuggestion { url: url.into(), title: title.into(), kind, fill: fill.into(), tab_id: None, device: None }
+    }
+}
+
+/// What the address bar lists while a mode chip is set (`@tabs`, `@bookmarks`, `@history`, 0.35.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AddressMode {
+    Tabs,
+    Bookmarks,
+    History,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -803,6 +830,10 @@ pub enum AddressSuggestionKind {
     Bookmark,
     /// A completion from the search engine's suggest endpoint (0.15.0): searches `title`.
     SearchSuggestion,
+    /// An open tab of this window's kind (0.35.0): a pick switches to it ("Switch to tab").
+    OpenTab,
+    /// A tab open on another synced device (0.35.0): a pick opens its address here.
+    SyncedTab,
 }
 
 /// Why the vault must be unlocked.
@@ -5302,12 +5333,12 @@ mod tests {
         }
         assert!(!PopupKind::AddressSuggest.takes_focus() && !PopupKind::AddressSuggest.shell_may_open());
         let content = PopupContent::AddressSuggest {
-            entries: vec![AddressSuggestion {
-                url: "https://duckduckgo.com/?q=ru".into(),
-                title: "ru".into(),
-                kind: AddressSuggestionKind::Search,
-                fill: "ru".into(),
-            }],
+            entries: vec![AddressSuggestion::new(
+                "https://duckduckgo.com/?q=ru",
+                "ru",
+                AddressSuggestionKind::Search,
+                "ru",
+            )],
             selected: Some(0),
         };
         assert_eq!(content.kind(), PopupKind::AddressSuggest);
@@ -5327,12 +5358,12 @@ mod tests {
         let ev = Event::AddressSuggestions { text: "ru".into(), entries: vec![], inline: None }.to_json();
         assert!(ev.contains(r#""event":"addressSuggestions""#), "{ev}");
         // 0.15.0: the engine's suggestions follow in their own event.
-        let row = AddressSuggestion {
-            url: "https://duckduckgo.com/?q=why+do+we+yawn".into(),
-            title: "why do we yawn".into(),
-            kind: AddressSuggestionKind::SearchSuggestion,
-            fill: "why do we yawn".into(),
-        };
+        let row = AddressSuggestion::new(
+            "https://duckduckgo.com/?q=why+do+we+yawn",
+            "why do we yawn",
+            AddressSuggestionKind::SearchSuggestion,
+            "why do we yawn",
+        );
         let ev = Event::AddressSearchSuggestions { text: "why do".into(), entries: vec![row] }.to_json();
         assert!(
             ev.contains(r#""event":"addressSearchSuggestions""#) && ev.contains(r#""kind":"searchSuggestion""#),

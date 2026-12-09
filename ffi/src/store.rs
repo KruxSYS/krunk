@@ -145,6 +145,26 @@ pub enum SuggestionKind {
     SearchSuggestion,
 }
 
+/// How a visit was made (0.17.0), for the address bar's frecency ranking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum VisitKind {
+    Link,
+    Typed,
+    Bookmark,
+    Redirect,
+}
+
+impl From<VisitKind> for lb_core::frecency::VisitType {
+    fn from(k: VisitKind) -> Self {
+        match k {
+            VisitKind::Link => lb_core::frecency::VisitType::Link,
+            VisitKind::Typed => lb_core::frecency::VisitType::Typed,
+            VisitKind::Bookmark => lb_core::frecency::VisitType::Bookmark,
+            VisitKind::Redirect => lb_core::frecency::VisitType::Redirect,
+        }
+    }
+}
+
 impl From<protocol::AddressSuggestion> for AddressSuggestion {
     fn from(s: protocol::AddressSuggestion) -> Self {
         AddressSuggestion {
@@ -156,6 +176,10 @@ impl From<protocol::AddressSuggestion> for AddressSuggestion {
                 protocol::AddressSuggestionKind::History => SuggestionKind::History,
                 protocol::AddressSuggestionKind::Bookmark => SuggestionKind::Bookmark,
                 protocol::AddressSuggestionKind::SearchSuggestion => SuggestionKind::SearchSuggestion,
+                // Only Windows asks for open-tab and synced-tab rows (0.35.0); as plain pages here.
+                protocol::AddressSuggestionKind::OpenTab | protocol::AddressSuggestionKind::SyncedTab => {
+                    SuggestionKind::History
+                }
             },
             fill: s.fill,
         }
@@ -164,18 +188,14 @@ impl From<protocol::AddressSuggestion> for AddressSuggestion {
 
 impl From<AddressSuggestion> for protocol::AddressSuggestion {
     fn from(s: AddressSuggestion) -> Self {
-        protocol::AddressSuggestion {
-            url: s.url,
-            title: s.title,
-            kind: match s.kind {
-                SuggestionKind::Search => protocol::AddressSuggestionKind::Search,
-                SuggestionKind::Url => protocol::AddressSuggestionKind::Url,
-                SuggestionKind::History => protocol::AddressSuggestionKind::History,
-                SuggestionKind::Bookmark => protocol::AddressSuggestionKind::Bookmark,
-                SuggestionKind::SearchSuggestion => protocol::AddressSuggestionKind::SearchSuggestion,
-            },
-            fill: s.fill,
-        }
+        let kind = match s.kind {
+            SuggestionKind::Search => protocol::AddressSuggestionKind::Search,
+            SuggestionKind::Url => protocol::AddressSuggestionKind::Url,
+            SuggestionKind::History => protocol::AddressSuggestionKind::History,
+            SuggestionKind::Bookmark => protocol::AddressSuggestionKind::Bookmark,
+            SuggestionKind::SearchSuggestion => protocol::AddressSuggestionKind::SearchSuggestion,
+        };
+        protocol::AddressSuggestion::new(s.url, s.title, kind, s.fill)
     }
 }
 
@@ -315,6 +335,29 @@ impl KrunkStore {
     /// The title is cleaned and bounded ([`clean_title`]); an empty one keeps the stored title.
     pub fn record_visit(&self, url: String, title: String, ts: i64) -> Result<Option<i64>, FfiError> {
         Ok(self.lock().record_visit(&url, &clean_title(&title), ts)?)
+    }
+
+    /// [`Self::record_visit`] with how the user got there (0.17.0: weighs the page in the
+    /// address bar's ranking): typed in the address bar, opened from a bookmark, or a link.
+    pub fn record_visit_as(
+        &self,
+        url: String,
+        title: String,
+        ts: i64,
+        kind: VisitKind,
+    ) -> Result<Option<i64>, FfiError> {
+        Ok(self.lock().record_visit_as(&url, &clean_title(&title), ts, kind.into())?)
+    }
+
+    /// The visit stayed in front for a minute (0.17.0): it counts more in the ranking.
+    pub fn mark_visit_interesting(&self, visit_id: i64) -> Result<(), FfiError> {
+        Ok(self.lock().mark_visit_interesting(visit_id)?)
+    }
+
+    /// The user picked `url` in the address bar after typing `typed` (0.17.0): it ranks first
+    /// the next time. Never called for private tabs.
+    pub fn omnibox_pick(&self, typed: String, url: String) -> Result<(), FfiError> {
+        Ok(self.lock().record_input_pick(&typed, &url, lb_core::storage::now_ms())?)
     }
 
     pub fn set_title(&self, url: String, title: String) -> Result<(), FfiError> {

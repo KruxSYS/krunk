@@ -6,7 +6,7 @@
 //! first (see [`query`]). Pure logic over the store; the shell and the popup only display and
 //! pick.
 
-use crate::protocol::{AddressSuggestion, AddressSuggestionKind, InlineCompletion};
+use crate::protocol::{AddressMode, AddressSuggestion, AddressSuggestionKind, InlineCompletion};
 use crate::storage::Store;
 use crate::urlclean;
 
@@ -42,6 +42,176 @@ pub fn query(store: &Store, text: &str, search_template: &str) -> (Vec<AddressSu
     (entries, inline)
 }
 
+// ---------------------------------------------------------------- tabs and modes (0.35.0)
+
+/// An open tab the host offers to the address bar ("Switch to tab").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTab {
+    pub id: u32,
+    pub url: String,
+    pub title: String,
+    pub private: bool,
+}
+
+/// What the host knows besides the store (Windows 0.35.0; Android uses [`query`]).
+#[derive(Debug, Clone, Default)]
+pub struct QueryCtx<'a> {
+    /// Every open tab of the window's kind and of the others (filtered here by `private`).
+    pub open_tabs: &'a [OpenTab],
+    /// The tab the address bar belongs to (never offered to itself).
+    pub current_tab: Option<u32>,
+    /// The window is private: only private tabs, no synced tabs.
+    pub private: bool,
+    /// The mode chip the shell set, if any.
+    pub mode: Option<AddressMode>,
+    /// `@tabs ` / `@bookmarks ` / `@history ` typed at the start set a mode too.
+    pub parse_modes: bool,
+}
+
+/// Open-tab and synced-tab rows added to an ordinary query (each at most).
+pub const MAX_TAB_ROWS: usize = 2;
+
+/// The mode a typed prefix asks for, and the text after it: `@tabs news` → (Tabs, "news").
+/// Only the whole word followed by a space (or the end) counts.
+pub fn parse_mode(text: &str) -> (Option<AddressMode>, &str) {
+    let t = text.trim_start();
+    for (word, mode) in
+        [("@tabs", AddressMode::Tabs), ("@bookmarks", AddressMode::Bookmarks), ("@history", AddressMode::History)]
+    {
+        if let Some(rest) = t.strip_prefix(word) {
+            if rest.is_empty() || rest.starts_with(' ') {
+                return (Some(mode), rest.trim_start());
+            }
+        }
+    }
+    (None, text)
+}
+
+/// Does `title` or `url` contain every word of `text` (case-insensitive)?
+fn matches_words(text: &str, title: &str, url: &str) -> bool {
+    let hay = format!("{} {}", title.to_lowercase(), url.to_lowercase());
+    let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+    !words.is_empty() && words.iter().all(|w| hay.contains(w.as_str()))
+}
+
+/// The open tabs that match `text` (empty text: all of them, in tab order).
+fn open_tab_rows(ctx: &QueryCtx<'_>, text: &str, limit: usize) -> Vec<AddressSuggestion> {
+    ctx.open_tabs
+        .iter()
+        .filter(|t| t.private == ctx.private && Some(t.id) != ctx.current_tab)
+        .filter(|t| crate::bookmarks::bookmarkable(&t.url) && !crate::blocker::is_internal(&t.url))
+        .filter(|t| text.trim().is_empty() || matches_words(text, &t.title, &t.url))
+        .take(limit)
+        .map(|t| {
+            let title =
+                if t.title.trim().is_empty() { urlclean::host_of(&t.url).unwrap_or_default() } else { t.title.clone() };
+            let mut row = AddressSuggestion::new(t.url.clone(), title, AddressSuggestionKind::OpenTab, t.url.clone());
+            row.tab_id = Some(t.id);
+            row
+        })
+        .collect()
+}
+
+/// Tabs open on the other synced devices that match `text`, from what the last sync stored
+/// (no request is made). Never for a private window.
+fn synced_tab_rows(store: &Store, ctx: &QueryCtx<'_>, text: &str, limit: usize) -> Vec<AddressSuggestion> {
+    if ctx.private || limit == 0 {
+        return Vec::new();
+    }
+    let Ok(all) = crate::sync::coll::remote_tabs(&store.conn) else { return Vec::new() };
+    let names = crate::sync::coll::device_names(&store.conn).unwrap_or_default();
+    let mut out = Vec::new();
+    for (device, data) in all {
+        let name = names.get(&device).cloned().unwrap_or_else(|| "another device".to_string());
+        let windows = data.get("windows").and_then(|w| w.as_array()).cloned().unwrap_or_default();
+        for w in windows {
+            for t in w.get("tabs").and_then(|t| t.as_array()).cloned().unwrap_or_default() {
+                let url = t.get("url").and_then(|u| u.as_str()).unwrap_or("");
+                let title = t.get("title").and_then(|u| u.as_str()).unwrap_or("");
+                if !crate::bookmarks::bookmarkable(url) || out.iter().any(|r: &AddressSuggestion| r.url == url) {
+                    continue;
+                }
+                if text.trim().is_empty() || matches_words(text, title, url) {
+                    let shown = if title.trim().is_empty() {
+                        urlclean::host_of(url).unwrap_or_default()
+                    } else {
+                        title.to_string()
+                    };
+                    let mut row = AddressSuggestion::new(url, shown, AddressSuggestionKind::SyncedTab, url);
+                    row.device = Some(name.clone());
+                    out.push(row);
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The address bar's rows on Windows (0.35.0): [`query`] plus up to [`MAX_TAB_ROWS`] open tabs
+/// of the window's kind ("Switch to tab") and as many synced tabs, which take the place of the
+/// last history rows. With a mode (a chip, or `@tabs` etc. typed first) only that source is
+/// listed, with no search row and no inline completion.
+pub fn query_with(
+    store: &Store,
+    text: &str,
+    search_template: &str,
+    ctx: &QueryCtx<'_>,
+) -> (Vec<AddressSuggestion>, Option<InlineCompletion>) {
+    let (parsed, rest) = if ctx.parse_modes { parse_mode(text) } else { (None, text) };
+    let mode = ctx.mode.or(parsed);
+    let rest = rest.trim();
+    if let Some(mode) = mode {
+        let rows: Vec<AddressSuggestion> = match mode {
+            AddressMode::Tabs => {
+                let mut rows = open_tab_rows(ctx, rest, MAX_ROWS);
+                let room = MAX_ROWS - rows.len();
+                rows.extend(synced_tab_rows(store, ctx, rest, room));
+                rows
+            }
+            AddressMode::Bookmarks if !rest.is_empty() => store
+                .search_bookmarks_ranked(rest)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|b| {
+                    b.url.map(|u| AddressSuggestion::new(u.clone(), b.title, AddressSuggestionKind::Bookmark, u))
+                })
+                .take(MAX_ROWS)
+                .collect(),
+            AddressMode::History if !rest.is_empty() => store
+                .suggest(rest, MAX_ROWS as u32)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(u, t)| {
+                    let t = if t.trim().is_empty() { urlclean::host_of(&u).unwrap_or_default() } else { t };
+                    AddressSuggestion::new(u.clone(), t, AddressSuggestionKind::History, u)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        return (rows, None);
+    }
+    let (mut entries, inline) = query(store, text, search_template);
+    if entries.is_empty() {
+        return (entries, inline);
+    }
+    let tabs = open_tab_rows(ctx, text, MAX_TAB_ROWS);
+    let synced = synced_tab_rows(store, ctx, text, MAX_TAB_ROWS);
+    let keep =
+        MAX_ROWS.saturating_sub(tabs.len() + synced.len()).max(3).max(inline.as_ref().map_or(0, |i| i.index + 1));
+    entries.truncate(keep);
+    entries.extend(tabs);
+    entries.extend(synced);
+    (entries, inline)
+}
+
+/// May the user remove this row from the history (Shift+Delete, "×")? History rows only.
+pub fn removable(row: &AddressSuggestion) -> bool {
+    row.kind == AddressSuggestionKind::History
+}
+
 /// The suggestions for `text` (`search_template`: the settings' search URL template).
 /// Nothing for blank input.
 pub fn suggestions(store: &Store, text: &str, search_template: &str) -> Vec<AddressSuggestion> {
@@ -63,12 +233,12 @@ fn suggestions_with(
     let mut out = Vec::with_capacity(MAX_ROWS);
     let url = urlclean::input_to_url(text, search_template);
     let is_search = url == urlclean::search_url(text, search_template);
-    out.push(AddressSuggestion {
-        url: url.clone(),
-        title: text.to_string(),
-        kind: if is_search { AddressSuggestionKind::Search } else { AddressSuggestionKind::Url },
-        fill: text.to_string(),
-    });
+    out.push(AddressSuggestion::new(
+        url.clone(),
+        text.to_string(),
+        if is_search { AddressSuggestionKind::Search } else { AddressSuggestionKind::Url },
+        text.to_string(),
+    ));
     let mut seen: Vec<String> = vec![url];
     let mut push = |url: String, title: String, kind: AddressSuggestionKind, out: &mut Vec<AddressSuggestion>| {
         if out.len() >= MAX_ROWS || seen.contains(&url) {
@@ -76,7 +246,7 @@ fn suggestions_with(
         }
         seen.push(url.clone());
         let title = if title.trim().is_empty() { urlclean::host_of(&url).unwrap_or_default() } else { title };
-        out.push(AddressSuggestion { fill: url.clone(), url, title, kind });
+        out.push(AddressSuggestion::new(url.clone(), title, kind, url));
     };
     let now = crate::storage::now_ms();
     // 0.35.0: bookmarks by frecency too (a never visited one as one visit on the day it was
@@ -145,12 +315,7 @@ pub fn with_search_suggestions(
         if s.is_empty() || dup {
             continue;
         }
-        out.push(AddressSuggestion {
-            url,
-            title: s.to_string(),
-            kind: AddressSuggestionKind::SearchSuggestion,
-            fill: s.to_string(),
-        });
+        out.push(AddressSuggestion::new(url, s, AddressSuggestionKind::SearchSuggestion, s));
     }
     (out.len() > entries.len()).then_some(out)
 }
@@ -327,7 +492,7 @@ mod tests {
     use crate::storage::BOOKMARKS_BAR;
 
     fn row(url: &str, kind: AddressSuggestionKind) -> AddressSuggestion {
-        AddressSuggestion { url: url.into(), title: String::new(), kind, fill: url.into() }
+        AddressSuggestion::new(url, String::new(), kind, url)
     }
 
     #[test]
@@ -509,19 +674,14 @@ mod tests {
     fn search_suggestions_go_under_the_local_rows() {
         use AddressSuggestionKind::*;
         let local = vec![
-            AddressSuggestion {
-                url: "https://duckduckgo.com/?q=why+do".into(),
-                title: "why do".into(),
-                kind: Search,
-                fill: "why do".into(),
-            },
+            AddressSuggestion::new("https://duckduckgo.com/?q=why+do", "why do", Search, "why do"),
             row("https://whydo.example/", History),
-            AddressSuggestion {
-                url: "https://duckduckgo.com/?q=why+do+cats+purr".into(),
-                title: "why do cats purr - DuckDuckGo".into(),
-                kind: History,
-                fill: "https://duckduckgo.com/?q=why+do+cats+purr".into(),
-            },
+            AddressSuggestion::new(
+                "https://duckduckgo.com/?q=why+do+cats+purr",
+                "why do cats purr - DuckDuckGo",
+                History,
+                "https://duckduckgo.com/?q=why+do+cats+purr",
+            ),
         ];
         let got: Vec<String> = ["Why Do", "why do cats purr", "why do we yawn", "WHY DO WE YAWN", "  ", "why don't we"]
             .map(String::from)
@@ -605,5 +765,104 @@ mod tests {
         let (rows, inline) = query(&s, "news", T);
         assert_eq!(inline.unwrap().url, "https://news-daily.example/");
         assert_eq!(rows[0].url, "https://news-daily.example/");
+    }
+
+    fn tabs() -> Vec<OpenTab> {
+        vec![
+            OpenTab { id: 1, url: "https://news.example/today".into(), title: "Today's news".into(), private: false },
+            OpenTab { id: 2, url: "https://mail.example/".into(), title: "Inbox".into(), private: false },
+            OpenTab { id: 3, url: "https://news.example/secret".into(), title: "Private news".into(), private: true },
+            OpenTab { id: 4, url: "https://krunk.invalid/newtab".into(), title: "New tab".into(), private: false },
+        ]
+    }
+
+    #[test]
+    fn switch_to_tab_rows_follow_the_window_kind() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_visit("https://news.example/", "News", crate::storage::now_ms()).unwrap();
+        let t = tabs();
+        let ctx = QueryCtx { open_tabs: &t, current_tab: Some(2), ..Default::default() };
+        let (rows, _) = query_with(&s, "news", T, &ctx);
+        let open: Vec<(Option<u32>, &str)> = rows
+            .iter()
+            .filter(|r| r.kind == AddressSuggestionKind::OpenTab)
+            .map(|r| (r.tab_id, r.url.as_str()))
+            .collect();
+        assert_eq!(open, [(Some(1), "https://news.example/today")]);
+        let first_tab = rows.iter().position(|r| r.kind == AddressSuggestionKind::OpenTab).unwrap();
+        assert!(
+            rows[..first_tab].iter().any(|r| r.kind == AddressSuggestionKind::Search),
+            "the ordinary rows come first"
+        );
+        // A private window gets only its private tabs.
+        let ctx = QueryCtx { open_tabs: &t, private: true, ..Default::default() };
+        let (rows, _) = query_with(&s, "news", T, &ctx);
+        let open: Vec<Option<u32>> =
+            rows.iter().filter(|r| r.kind == AddressSuggestionKind::OpenTab).map(|r| r.tab_id).collect();
+        assert_eq!(open, [Some(3)]);
+        // The tab the bar belongs to is never offered to itself.
+        let ctx = QueryCtx { open_tabs: &t, current_tab: Some(1), ..Default::default() };
+        let (rows, _) = query_with(&s, "news", T, &ctx);
+        assert!(rows.iter().all(|r| r.tab_id.is_none()));
+    }
+
+    #[test]
+    fn modes_list_one_source_without_a_search_row() {
+        let s = Store::open_in_memory().unwrap();
+        let now = crate::storage::now_ms();
+        s.record_visit("https://news.example/archive", "News archive", now).unwrap();
+        s.add_bookmark(crate::storage::BOOKMARKS_BAR, "News bookmark", "https://news.example/bm").unwrap();
+        let t = tabs();
+        let ctx = QueryCtx { open_tabs: &t, parse_modes: true, ..Default::default() };
+        assert_eq!(parse_mode("@tabs news"), (Some(AddressMode::Tabs), "news"));
+        assert_eq!(parse_mode("@bookmarks"), (Some(AddressMode::Bookmarks), ""));
+        assert_eq!(parse_mode("@tabsy x"), (None, "@tabsy x"));
+        assert_eq!(parse_mode("news @tabs"), (None, "news @tabs"));
+        let (rows, inline) = query_with(&s, "@tabs news", T, &ctx);
+        assert!(inline.is_none());
+        assert_eq!(rows.iter().map(|r| r.tab_id).collect::<Vec<_>>(), [Some(1)]);
+        // Empty @tabs: every tab of the window's kind (not krunk:// pages).
+        let (rows, _) = query_with(&s, "@tabs ", T, &ctx);
+        assert_eq!(rows.iter().map(|r| r.tab_id).collect::<Vec<_>>(), [Some(1), Some(2)]);
+        let (rows, _) = query_with(&s, "@bookmarks news", T, &ctx);
+        assert_eq!(
+            rows.iter().map(|r| (r.kind, r.url.as_str())).collect::<Vec<_>>(),
+            [(AddressSuggestionKind::Bookmark, "https://news.example/bm")]
+        );
+        let (rows, _) = query_with(&s, "@history news", T, &ctx);
+        assert_eq!(rows.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(), ["https://news.example/archive"]);
+        // A chip set by the shell works without the prefix; without parse_modes the prefix is text.
+        let chip = QueryCtx { open_tabs: &t, mode: Some(AddressMode::Tabs), ..Default::default() };
+        assert_eq!(query_with(&s, "inbox", T, &chip).0.iter().map(|r| r.tab_id).collect::<Vec<_>>(), [Some(2)]);
+        let plain = QueryCtx { open_tabs: &t, ..Default::default() };
+        assert_eq!(query_with(&s, "@tabs news", T, &plain).0[0].kind, AddressSuggestionKind::Search);
+    }
+
+    #[test]
+    fn synced_tabs_come_from_the_last_sync_only() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_visit("https://recipes.example/", "Recipes", crate::storage::now_ms()).unwrap();
+        let none = QueryCtx::default();
+        assert!(query_with(&s, "recipe", T, &none).0.iter().all(|r| r.kind != AddressSuggestionKind::SyncedTab));
+        crate::sync::local::meta_set(
+            &s.conn,
+            "remote_tabs",
+            r#"{"phone1":{"device":"phone1","updated":1,"windows":[{"active":0,"tabs":[{"url":"https://recipes.example/soup","title":"Soup recipe"},{"url":"krunk://settings","title":"Settings"}]}]}}"#,
+        )
+        .unwrap();
+        crate::sync::local::meta_set(&s.conn, "device_names", r#"{"phone1":"Pixel"}"#).unwrap();
+        let (rows, _) = query_with(&s, "recipe", T, &none);
+        let synced: Vec<(&str, Option<&str>)> = rows
+            .iter()
+            .filter(|r| r.kind == AddressSuggestionKind::SyncedTab)
+            .map(|r| (r.url.as_str(), r.device.as_deref()))
+            .collect();
+        assert_eq!(synced, [("https://recipes.example/soup", Some("Pixel"))]);
+        let private = QueryCtx { private: true, ..Default::default() };
+        assert!(query_with(&s, "recipe", T, &private).0.iter().all(|r| r.kind != AddressSuggestionKind::SyncedTab));
+        // Only history rows can be removed.
+        assert!(removable(&row("https://a.example/", AddressSuggestionKind::History)));
+        assert!(!removable(&row("https://a.example/", AddressSuggestionKind::Bookmark)));
+        assert!(!removable(rows.iter().find(|r| r.kind == AddressSuggestionKind::Search).unwrap()));
     }
 }
