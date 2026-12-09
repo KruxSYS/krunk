@@ -35,6 +35,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod related;
+
 const FORMAT: u32 = 1;
 /// Format 2 (Krunk 0.6.0): the same file plus sealed payment cards. Written only once a
 /// card exists, so vaults without cards stay byte-identical to 0.5.2's.
@@ -634,6 +636,10 @@ pub enum MatchKind {
     /// for a login saved on `example.com`. An http page only ever gets exact matches, and
     /// an https entry is never offered to an http page.
     Domain,
+    /// 0.35.0: a related site's login (both https; see [`related`], e.g. a login saved on
+    /// `envato.com` on `themeforest.net`). Offered only when the page's origin has no logins,
+    /// as its own labelled row, and filled only when the user picks that row.
+    Related,
 }
 
 /// The registrable domain of an origin or URL (`login.bank.example` → `bank.example`),
@@ -666,12 +672,31 @@ pub fn match_kind(entry_origin: &str, sender_url: &str) -> Option<MatchKind> {
     }
 }
 
+/// Is the login for `entry_origin` a related site's for a page at `sender_url` (both https,
+/// different registrable domains that share logins; see [`related`])?
+pub fn is_related(entry_origin: &str, sender_url: &str) -> bool {
+    let (Some(a), Some(b)) = (origin_of(entry_origin), origin_of(sender_url)) else { return false };
+    if !a.starts_with("https://") || !b.starts_with("https://") {
+        return false;
+    }
+    match (registrable_domain(&a), registrable_domain(&b)) {
+        (Some(x), Some(y)) => x != y && related::related(&x, &y),
+        _ => false,
+    }
+}
+
+/// [`match_kind`], or [`MatchKind::Related`] for a related site's login.
+pub fn offer_kind(entry_origin: &str, sender_url: &str) -> Option<MatchKind> {
+    match_kind(entry_origin, sender_url).or_else(|| is_related(entry_origin, sender_url).then_some(MatchKind::Related))
+}
+
 /// May the stored login for `entry_origin` be filled into a page whose document is
-/// `sender_url`? Exact origin, or (https only) the same registrable domain; see
-/// [`match_kind`]. Hosts are compared after IDNA normalization, so a look-alike
-/// Unicode host never matches the ASCII one.
+/// `sender_url`? Exact origin, (https only) the same registrable domain, or (https only, 0.35.0)
+/// a related site; see [`offer_kind`]. Only ever asked for an entry the user picked: a related
+/// site's login is never filled on its own. Hosts are compared after IDNA normalization, so a
+/// look-alike Unicode host never matches the ASCII one.
 pub fn fill_allowed(entry_origin: &str, sender_url: &str) -> bool {
-    match_kind(entry_origin, sender_url).is_some()
+    offer_kind(entry_origin, sender_url).is_some()
 }
 
 /// The locked-vault index (Krunk 0.5.0): which sites have logins, without the vault's
@@ -734,13 +759,22 @@ impl HintIndex {
         origin.starts_with("https://")
             && registrable_domain(&origin).is_some_and(|d| tags.contains(&self.tag("domain", &d)))
     }
+
+    /// 0.35.0: does a related site of the https page at `url` have logins (the registrable
+    /// domains whose logins may be offered there, by their domain tags)?
+    pub fn has_related_logins(&self, url: &str, tags: &[String]) -> bool {
+        let Some(origin) = origin_of(url).filter(|o| o.starts_with("https://")) else { return false };
+        let Some(d) = registrable_domain(&origin) else { return false };
+        related::sources_for(&d).iter().any(|s| tags.contains(&self.tag("domain", s)))
+    }
 }
 
 /// Is a password prompt raised for (`prompt_tab`, `prompt_origin`) still
 /// valid now that the user answered? Only if that tab is still the active
 /// tab and still shows the same origin.
 pub fn prompt_still_valid(prompt_tab: u32, prompt_origin: &str, active_tab: Option<u32>, active_url: &str) -> bool {
-    active_tab == Some(prompt_tab) && fill_allowed(prompt_origin, active_url)
+    // The same site only: a related site is another site.
+    active_tab == Some(prompt_tab) && match_kind(prompt_origin, active_url).is_some()
 }
 
 /// Is there a vault at `path`?
@@ -1102,16 +1136,21 @@ impl Vault {
         }
     }
 
-    /// Logins for a page, sorted by username: the page's own origin's, or (only when it has
-    /// none) the same registrable domain's (https only). A vault with logins for many
-    /// subdomains of one domain must not offer all of them on each of those sites (0.10.1).
+    /// Logins for a page: the page's own origin's, or (only when it has none) the same
+    /// registrable domain's (https only) and, after them, related sites' (0.35.0, https only,
+    /// marked [`MatchKind::Related`]). Sorted by kind, then username. A vault with logins for
+    /// many subdomains of one domain must not offer all of them on each of those sites
+    /// (0.10.1). Both sister-subdomain and related-site logins are shown when there is no
+    /// exact one: each row names its site, and the user picks.
     pub fn matches_for(&self, url: &str) -> Vec<(&Entry, MatchKind)> {
         let mut v: Vec<(&Entry, MatchKind)> =
-            self.entries.iter().filter_map(|e| match_kind(&e.origin, url).map(|k| (e, k))).collect();
+            self.entries.iter().filter_map(|e| offer_kind(&e.origin, url).map(|k| (e, k))).collect();
         if v.iter().any(|(_, k)| *k == MatchKind::Exact) {
             v.retain(|(_, k)| *k == MatchKind::Exact);
         }
-        v.sort_by(|a, b| a.0.username.cmp(&b.0.username).then_with(|| a.0.origin.cmp(&b.0.origin)));
+        v.sort_by(|a, b| {
+            a.1.cmp(&b.1).then_with(|| a.0.username.cmp(&b.0.username)).then_with(|| a.0.origin.cmp(&b.0.origin))
+        });
         v
     }
 
@@ -2133,6 +2172,51 @@ mod tests {
             v.matches_for("http://example.com/").into_iter().map(|(e, _)| e.username.clone()).collect();
         assert_eq!(http, vec!["plain"], "an http page gets only its exact http entry");
         assert!(v.matches_for("https://evil.example/").is_empty());
+    }
+
+    #[test]
+    fn related_sites_share_logins() {
+        // A `shared` group: both ways, https only.
+        assert_eq!(match_kind("https://account.envato.com", "https://themeforest.net/"), None);
+        assert_eq!(offer_kind("https://account.envato.com", "https://themeforest.net/"), Some(MatchKind::Related));
+        assert_eq!(offer_kind("https://themeforest.net", "https://www.envato.com/"), Some(MatchKind::Related));
+        assert_eq!(offer_kind("http://envato.com", "https://themeforest.net/"), None, "http entry");
+        assert_eq!(offer_kind("https://envato.com", "http://themeforest.net/"), None, "http page");
+        // `from`→`to`: forwards only.
+        assert_eq!(offer_kind("https://www.6play.fr", "https://www.m6.fr/"), Some(MatchKind::Related));
+        assert_eq!(offer_kind("https://www.m6.fr", "https://www.6play.fr/"), None);
+        // A picked related row may be filled; a prompt never carries over to a related site.
+        assert!(fill_allowed("https://envato.com", "https://themeforest.net/login"));
+        assert!(!prompt_still_valid(1, "https://envato.com", Some(1), "https://themeforest.net/"));
+        assert!(!fill_allowed("https://envato.com", "https://themeforest.net.evil.example/"));
+
+        let dir = TestDir::new("related");
+        let mut v = Vault::create(&dir.file(), PW, KdfParams::insecure_for_tests(), &NoWrap).unwrap();
+        v.save_login("https://envato.com/", "env-user", z("p"), 1, &NoWrap).unwrap();
+        v.save_login("https://forum.themeforest.net/", "forum-user", z("p"), 2, &NoWrap).unwrap();
+        fn rows(v: &Vault, url: &str) -> Vec<(String, MatchKind)> {
+            v.matches_for(url).into_iter().map(|(e, k)| (e.username.clone(), k)).collect()
+        }
+        assert_eq!(
+            rows(&v, "https://themeforest.net/"),
+            vec![("forum-user".into(), MatchKind::Domain), ("env-user".into(), MatchKind::Related)],
+            "the site's own domain first, then the related site's"
+        );
+        v.save_login("https://themeforest.net/", "own", z("p"), 3, &NoWrap).unwrap();
+        assert_eq!(
+            rows(&v, "https://themeforest.net/"),
+            vec![("own".into(), MatchKind::Exact)],
+            "an exact login hides both"
+        );
+        assert!(rows(&v, "http://themeforest.net/").is_empty());
+
+        // The locked-vault index answers for related sites separately.
+        let idx = HintIndex::new([7u8; 32]);
+        let tags = idx.tags_for(["https://envato.com"]);
+        assert!(!idx.has_logins("https://themeforest.net/", &tags));
+        assert!(idx.has_related_logins("https://themeforest.net/", &tags));
+        assert!(!idx.has_related_logins("http://themeforest.net/", &tags));
+        assert!(!idx.has_related_logins("https://example.com/", &tags));
     }
 
     #[test]
