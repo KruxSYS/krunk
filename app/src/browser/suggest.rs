@@ -37,7 +37,8 @@ const MAX_CHOICES: usize = 500;
 /// scrolls.
 fn list_height(one_line: usize, two_lines: usize) -> f64 {
     let rows = one_line + two_lines;
-    let per_row = if rows == 0 { ROW_CSS } else { (one_line as f64 * ROW_CSS + two_lines as f64 * ROW2_CSS) / rows as f64 };
+    let per_row =
+        if rows == 0 { ROW_CSS } else { (one_line as f64 * ROW_CSS + two_lines as f64 * ROW2_CSS) / rows as f64 };
     let shown = if rows > VISIBLE_ROWS { VISIBLE_ROWS as f64 + 0.5 } else { rows as f64 };
     shown * per_row + FOOT_CSS
 }
