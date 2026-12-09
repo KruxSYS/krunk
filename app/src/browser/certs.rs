@@ -20,6 +20,10 @@ use lb_core::tabs::TabId;
 impl Browser {
     /// The engine refused a certificate in tab `id`: true to continue past it.
     pub(super) fn cert_error_seen(&self, id: TabId, net: &TabNet, seen: &CertErrorSeen) -> bool {
+        // 0.35.0: an HTTPS-First upgrade falls back to http instead (refused, no interstitial).
+        if self.https_first_cert_error(id, net) {
+            return false;
+        }
         let private = self.tab(id).is_some_and(|t| t.private);
         let Some(problem) = CertProblem::new(&seen.url, seen.sha256.clone(), seen.error, seen.overridable) else {
             return false;

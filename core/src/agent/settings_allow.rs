@@ -197,6 +197,11 @@ static KEYS: &[Key] = &[
     Key { path: "tabHoverPreview", kind: Kind::Bool, note: "a preview card when the pointer rests on a tab (0.15.0)" },
     Key { path: "autoPip", kind: Kind::Bool, note: "picture-in-picture when leaving a tab that plays video" },
     Key { path: "adblockEnabled", kind: Kind::Bool, note: "" },
+    Key {
+        path: "httpsFirst",
+        kind: Kind::Bool,
+        note: "try HTTPS first and fall back to HTTP when a site has no working HTTPS (0.35.0)",
+    },
     Key { path: "sendDnt", kind: Kind::Bool, note: "Do Not Track header" },
     Key { path: "sendGpc", kind: Kind::Bool, note: "Global Privacy Control" },
     Key { path: "protection.level", kind: Kind::Choice(protection_levels), note: "tracking protection" },

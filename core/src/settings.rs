@@ -528,6 +528,10 @@ pub struct Settings {
     /// (`document.cookie`) through Chromium's switch (needs a restart).
     pub block_third_party_cookies: bool,
     pub https_only: bool,
+    /// HTTPS-First (0.35.0): `http://` links and addresses to public sites try HTTPS first and
+    /// fall back to HTTP when the site has none (`lb_core::https_first`). Addresses typed
+    /// without a scheme always get that fallback; HTTPS-only mode, when on, wins.
+    pub https_first: bool,
     pub send_dnt: bool,
     pub send_gpc: bool,
     pub strip_tracking_params: bool,
@@ -1044,6 +1048,7 @@ impl Default for Settings {
             headers: crate::headers::Headers::default(),
             dns: crate::dns::Dns::default(),
             https_only: false,
+            https_first: true,
             send_dnt: true,
             // 0.28.0: off by default. No Chrome sends Sec-GPC, so the signal marks Krunk out
             // to bot defences; when on, the engine's native feature sends and exposes it.
@@ -2590,6 +2595,7 @@ mod tests {
             user_agent: "UA/1".into(),
             default_zoom: 1.5,
             https_only: true,
+            https_first: false,
             adblock_enabled: false,
             ..Settings::default()
         };

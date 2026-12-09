@@ -174,6 +174,64 @@ pub fn search_url(query: &str, search_template: &str) -> String {
 /// defaults): typed without a scheme they are addresses although they are no public suffix.
 const LOCAL_SUFFIXES: &[&str] = &[".local", ".lan", ".internal", ".home.arpa", ".localhost"];
 
+/// `localhost` or a name under a local-network suffix (lower case, no final dot).
+fn is_local_name(name: &str) -> bool {
+    name == "localhost" || LOCAL_SUFFIXES.iter().any(|s| name.ends_with(s))
+}
+
+/// Is `host` on the public internet? Private, loopback, link-local and unspecified addresses,
+/// `localhost`, local-network names and names without a public suffix (single labels such as
+/// `intranet`, made-up ones such as `site.test`) are not. The address bar opens public
+/// addresses over HTTPS and HTTPS-First (0.35.0) upgrades only them.
+pub fn is_public_host(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()),
+        url::Host::Ipv6(ip) => {
+            let seg = ip.segments()[0];
+            let local = ip.is_loopback()
+                || ip.is_unspecified()
+                || (seg & 0xfe00) == 0xfc00
+                || (seg & 0xffc0) == 0xfe80
+                || ip.to_ipv4_mapped().is_some_and(|v4| !is_public_host(&url::Host::Ipv4(v4)));
+            !local
+        }
+        url::Host::Domain(d) => {
+            let name = d.strip_suffix('.').unwrap_or(d).to_ascii_lowercase();
+            let labels_ok = !name.is_empty() && name.split('.').all(|l| !l.is_empty());
+            // The parser lowercases and punycodes the name (`пример.рф` → `xn--e1afmkfd.xn--p1ai`).
+            labels_ok
+                && name.contains('.')
+                && !is_local_name(&name)
+                && psl::suffix(name.as_bytes()).is_some_and(|s| s.is_known())
+        }
+    }
+}
+
+/// Is the host of `url` on the public internet ([`is_public_host`])? `false` for URLs without
+/// a host or that do not parse.
+pub fn url_host_is_public(url: &str) -> bool {
+    Url::parse(url).ok().is_some_and(|u| u.host().is_some_and(|h| is_public_host(&h)))
+}
+
+/// What the user typed without a scheme and the address bar opens over `https://` (a public
+/// address, see [`input_to_url`]): the same address over plain `http://`, where HTTPS-First
+/// falls back to when the site has no working HTTPS (0.35.0). `None` for anything else
+/// (searches, explicit schemes, local names, Krunk's pages).
+pub fn schemeless_http(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.is_empty() || input.contains(char::is_whitespace) {
+        return None;
+    }
+    if pages::Page::from_display_with_section(input).is_some() {
+        return None;
+    }
+    if Url::parse(input).is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "file" | "about")) {
+        return None;
+    }
+    let https = as_url(input)?;
+    https.strip_prefix("https://").map(|rest| format!("http://{rest}"))
+}
+
 /// An address typed without a scheme (0.15.0): an IP literal, `localhost`, a host with a
 /// port, or a name ending in a real top-level domain (the public suffix list) or a
 /// local-network suffix. `test.test`, `notes.txt` and `user@example.com` are searched.
@@ -198,24 +256,16 @@ fn as_url(input: &str) -> Option<String> {
     let has_port = !typed_host.ends_with(']')
         && typed_host.rsplit_once(':').is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     // (public: HTTPS by default; local names and addresses keep HTTP)
-    let (looks_like_host, public) = match u.host()? {
-        url::Host::Ipv4(ip) => {
-            // Only the full dotted form: `1.5` or `3.14` are words.
-            let quad = typed_host.split(':').next().unwrap_or("").trim_end_matches('.').split('.').count() == 4;
-            (quad, !(ip.is_private() || ip.is_loopback() || ip.is_link_local()))
-        }
-        url::Host::Ipv6(ip) => {
-            let seg = ip.segments()[0];
-            let local = ip.is_loopback() || (seg & 0xfe00) == 0xfc00 || (seg & 0xffc0) == 0xfe80;
-            (true, !local)
-        }
+    let host = u.host()?;
+    let public = is_public_host(&host);
+    let looks_like_host = match host {
+        // Only the full dotted form: `1.5` or `3.14` are words.
+        url::Host::Ipv4(_) => typed_host.split(':').next().unwrap_or("").trim_end_matches('.').split('.').count() == 4,
+        url::Host::Ipv6(_) => true,
         url::Host::Domain(d) => {
             let name = d.strip_suffix('.').unwrap_or(d);
             let labels_ok = !name.is_empty() && name.split('.').all(|l| !l.is_empty());
-            let local = name == "localhost" || LOCAL_SUFFIXES.iter().any(|s| name.ends_with(s));
-            // The parser lowercases and punycodes the name (`пример.рф` → `xn--e1afmkfd.xn--p1ai`).
-            let known = labels_ok && name.contains('.') && psl::suffix(name.as_bytes()).is_some_and(|s| s.is_known());
-            (labels_ok && (local || known || has_port), known && !local)
+            labels_ok && (is_local_name(name) || public || has_port)
         }
     };
     if !looks_like_host {
@@ -711,5 +761,71 @@ mod tests {
             selection_url_label("https://example.com/a/very/long/path/that/goes/on"),
             "example.com/a/very/long/path/tha…"
         );
+    }
+
+    #[test]
+    fn public_hosts() {
+        for yes in [
+            "http://example.com/",
+            "http://www.example.co.uk/a",
+            "http://EXAMPLE.com./",
+            "http://8.8.8.8/",
+            "http://[2001:4860:4860::8888]/",
+            "http://xn--e1afmkfd.xn--p1ai/",
+        ] {
+            assert!(url_host_is_public(yes), "{yes}");
+        }
+        for no in [
+            "http://localhost/",
+            "http://app.localhost/",
+            "http://printer.local/",
+            "http://nas.lan/",
+            "http://git.corp.internal/",
+            "http://router.home.arpa/",
+            "http://intranet/",
+            "http://site.test/",
+            "http://10.0.0.1/",
+            "http://172.16.5.4/",
+            "http://192.168.1.1/",
+            "http://127.0.0.1/",
+            "http://169.254.1.1/",
+            "http://0.0.0.0/",
+            "http://[::1]/",
+            "http://[::]/",
+            "http://[fd00::1]/",
+            "http://[fe80::1]/",
+            "http://[::ffff:192.168.1.1]/",
+            "file:///C:/x",
+            "about:blank",
+            "not a url",
+        ] {
+            assert!(!url_host_is_public(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn schemeless_inputs_and_their_http_form() {
+        assert_eq!(schemeless_http("example.com").as_deref(), Some("http://example.com/"));
+        assert_eq!(schemeless_http("  example.com/a?b=1 ").as_deref(), Some("http://example.com/a?b=1"));
+        assert_eq!(schemeless_http("example.com:8443/x").as_deref(), Some("http://example.com:8443/x"));
+        assert_eq!(schemeless_http("8.8.8.8").as_deref(), Some("http://8.8.8.8/"));
+        // The https:// form is what the address bar opens.
+        assert_eq!(input_to_url("example.com", DDG), "https://example.com/");
+        for no in [
+            "",
+            "https://example.com",
+            "http://example.com",
+            "HTTP://example.com",
+            "krunk browser",
+            "localhost:8080",
+            "192.168.1.1",
+            "nas.lan",
+            "test.test",
+            "user@example.com",
+            "view-source:example.com",
+            "about:blank",
+        ] {
+            assert_eq!(schemeless_http(no), None, "{no}");
+        }
     }
 }

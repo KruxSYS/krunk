@@ -26,6 +26,7 @@
   "filterListsRev": 1,
   "blockThirdPartyCookies": false,
   "httpsOnly": false,
+  "httpsFirst": true,
   "sendDnt": true,
   "sendGpc": false,
   "stripTrackingParams": true,
