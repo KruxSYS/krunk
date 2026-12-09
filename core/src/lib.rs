@@ -47,6 +47,8 @@ pub mod migrate;
 pub mod navmenu;
 pub mod netscape;
 pub mod omnibox;
+#[cfg(test)]
+mod omnibox_bench;
 pub mod overlay;
 pub mod page_menu;
 pub mod pages;
