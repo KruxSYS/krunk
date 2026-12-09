@@ -171,11 +171,20 @@
   function formDetails(el) {
     var scope = el.form || document;
     var text = (scope.textContent || '') + ' ' + Array.prototype.map.call(scope.querySelectorAll('button, input[type="submit"]'), function (b) { return b.value || b.textContent || ''; }).join(' ');
-    return {
+    var d = {
       autocomplete: (el.getAttribute('autocomplete') || '').slice(0, 32),
       passwords: passwordFields(scope).length,
       formText: text.replace(/\s+/g, ' ').trim().slice(0, 300),
     };
+    // 0.35.0: the field's own password rules (Apple's `passwordrules` attribute) and length
+    // limits, so a generated password fits the site.
+    if ((el.type || '').toLowerCase() === 'password') {
+      var rules = el.getAttribute('passwordrules');
+      if (rules) d.passwordRules = rules.slice(0, 512);
+      if (el.maxLength > 0) d.maxLength = el.maxLength;
+      if (el.minLength > 0) d.minLength = el.minLength;
+    }
+    return d;
   }
   function report(el, kind) {
     var r = el.getBoundingClientRect();
@@ -183,6 +192,9 @@
     if (kind !== 'username') {
       var d = formDetails(el);
       m.autocomplete = d.autocomplete; m.passwords = d.passwords; m.formText = d.formText;
+      if (d.passwordRules) m.passwordRules = d.passwordRules;
+      if (d.maxLength) m.maxLength = d.maxLength;
+      if (d.minLength) m.minLength = d.minLength;
     }
     host.postMessage(m);
   }

@@ -3169,18 +3169,38 @@ impl Browser {
                 Ok(ContentMessage::CardSubmit { number, exp_month, exp_year, name }) => {
                     self.card_submitted(id, &origin, &number, exp_month, exp_year, name)
                 }
-                Ok(ContentMessage::FieldFocus { field, rect, autocomplete, passwords, form_text }) => {
+                Ok(ContentMessage::FieldFocus {
+                    field,
+                    rect,
+                    autocomplete,
+                    passwords,
+                    form_text,
+                    password_rules,
+                    min_length,
+                    max_length,
+                }) => {
                     let field = self.resolve_field_kind(field, &autocomplete, passwords, &form_text);
-                    self.field_focus(id, &source.frame_id, &origin, true, field, rect)
+                    let attrs = lb_core::passgen::FieldAttrs { rules: password_rules, min_length, max_length };
+                    self.field_focus(id, &source.frame_id, &origin, true, field, rect, &attrs)
                 }
                 Ok(ContentMessage::FieldBlur {}) => self.field_blur(id, &source.frame_id),
                 Err(_) => {}
             },
             // An http(s) iframe: only its login fields, for its own origin.
             Ok(Source::WebFrame { origin }) => match protocol::parse_content_frame(json) {
-                Ok(ContentMessage::FieldFocus { field, rect, autocomplete, passwords, form_text }) => {
+                Ok(ContentMessage::FieldFocus {
+                    field,
+                    rect,
+                    autocomplete,
+                    passwords,
+                    form_text,
+                    password_rules,
+                    min_length,
+                    max_length,
+                }) => {
                     let field = self.resolve_field_kind(field, &autocomplete, passwords, &form_text);
-                    self.field_focus(id, &source.frame_id, &origin, false, field, rect)
+                    let attrs = lb_core::passgen::FieldAttrs { rules: password_rules, min_length, max_length };
+                    self.field_focus(id, &source.frame_id, &origin, false, field, rect, &attrs)
                 }
                 Ok(ContentMessage::FieldBlur {}) => self.field_blur(id, &source.frame_id),
                 _ => {}

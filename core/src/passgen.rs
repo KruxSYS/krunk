@@ -1,6 +1,11 @@
-//! Strong password generator (OS randomness, unbiased sampling).
+//! Strong password generator (OS randomness, unbiased sampling). Since 0.35.0 sites' password
+//! rules shape it (see [`rules`]).
 
 use zeroize::Zeroizing;
+
+pub mod rules;
+
+pub use rules::{generate_for, rules_for, FieldAttrs, Rules};
 
 const LOWER: &[u8] = b"abcdefghijkmnopqrstuvwxyz";
 const UPPER: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";

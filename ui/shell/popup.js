@@ -885,9 +885,15 @@
         el('span', { class: 'key-glyph', text: '🔒' }), el('span', { class: 'label', text: 'Unlock Krunk passwords' }),
       ]));
     } else {
-      c.entries.forEach((e) => rows.push(el('button', { class: 'suggest', onclick: () => pick(e.id) }, [
+      // 0.35.0: a related site's login (Apple's shared-credentials list) is its own labelled
+      // row; the host fills it only when this row is picked.
+      c.entries.forEach((e) => rows.push(el('button', { class: e.related ? 'suggest related' : 'suggest', onclick: () => pick(e.id) }, [
         el('span', { class: 'key-glyph', text: '🔑' }),
-        el('span', { class: 'label' }, [el('span', { class: 'user', text: e.username || '(no username)' }), e.host ? el('span', { class: 'host', text: e.host }) : null]),
+        el('span', { class: 'label' }, [
+          el('span', { class: 'user', text: e.username || '(no username)' }),
+          e.related ? el('span', { class: 'host', text: 'Saved for ' + (e.host || 'another site') + ' · related site' })
+            : e.host ? el('span', { class: 'host', text: e.host }) : null,
+        ]),
       ])));
       // 0.6.0: a generated password for a new-password field; the host fills what it offered.
       if (c.generated) {

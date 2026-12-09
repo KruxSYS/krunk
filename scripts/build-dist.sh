@@ -129,6 +129,14 @@ cp "$CEF_PATH/CREDITS.html" "$out/licenses/Chromium-CREDITS.html"
   echo "7. In-browser VPN (OpenVPN 3 Core, Asio, LZ4, boringtun, smoltcp)"
   echo "-----------------------------------------------------------------"
   cat vpn/THIRD-PARTY-NOTICES.txt
+  echo
+  echo "8. Password rules and shared-credential lists (Apple password-manager-resources, MIT)"
+  echo "-------------------------------------------------------------------------------------"
+  echo "The per-site password rules and the lists of sites that share logins (Krunk.dll, from"
+  echo "quirks/password-rules.json and quirks/shared-credentials.json of"
+  echo "https://github.com/apple/password-manager-resources, commit $(sed -n 's/^commit=//p' assets/password-rules/password-rules.lock))."
+  echo
+  cat assets/password-rules/LICENSE.md
 } > "$out/THIRD-PARTY-NOTICES.txt"
 
 # The engine files must be the ones Krunk checks itself against (engine-files.sha256, built into

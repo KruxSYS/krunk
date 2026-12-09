@@ -893,9 +893,14 @@ impl FieldRect {
 pub struct SuggestChoice {
     pub id: String,
     pub username: String,
-    /// The entry's host when it is a registrable-domain match (another host of the site).
+    /// The entry's host when it is a registrable-domain match (another host of the site) or a
+    /// related site's login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// 0.35.0: a related site's login (`vault::MatchKind::Related`): its own labelled row,
+    /// never filled without being picked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub related: bool,
 }
 
 /// An entry of the bookmarks bar or of a folder dropdown.
@@ -2883,6 +2888,14 @@ pub enum ContentMessage {
         passwords: u32,
         #[serde(default, rename = "formText")]
         form_text: String,
+        /// 0.35.0: a password field's `passwordrules` attribute (cut to 512 characters by the
+        /// page; longer ones are ignored) and its `minlength`/`maxlength` (0: none).
+        #[serde(default, rename = "passwordRules")]
+        password_rules: String,
+        #[serde(default, rename = "minLength")]
+        min_length: u32,
+        #[serde(default, rename = "maxLength")]
+        max_length: u32,
     },
     /// The field lost the focus, or the user typed or pressed Esc.
     FieldBlur {},
@@ -5107,6 +5120,21 @@ mod tests {
             parse_content(r#"{"lb":"fieldFocus","field":"password","rect":{"x":1,"y":2,"width":30,"height":10}}"#)
                 .unwrap();
         assert!(matches!(old, ContentMessage::FieldFocus { passwords: 0, .. }), "0.5 pages send no extras");
+        let rules = parse_content(r#"{"lb":"fieldFocus","field":"newPassword","rect":{"x":1,"y":2,"width":30,"height":10},"passwordRules":"minlength: 8; required: digit;","maxLength":16,"minLength":8}"#).unwrap();
+        match rules {
+            ContentMessage::FieldFocus { password_rules, min_length, max_length, .. } => {
+                assert_eq!(
+                    (password_rules.as_str(), min_length, max_length),
+                    ("minlength: 8; required: digit;", 8, 16)
+                );
+            }
+            m => panic!("{m:?}"),
+        }
+        let row =
+            SuggestChoice { id: "e".into(), username: "u".into(), host: Some("envato.com".into()), related: true };
+        assert!(serde_json::to_string(&row).unwrap().contains(r#""related":true"#));
+        let plain = SuggestChoice { related: false, ..row };
+        assert!(!serde_json::to_string(&plain).unwrap().contains("related"));
         let toast = PopupContent::PasswordSaved {
             tab_id: 1,
             entry_id: "e1".into(),

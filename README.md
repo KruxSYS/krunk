@@ -232,6 +232,8 @@ The main ones; the full list is in [`docs/KNOWN-LIMITATIONS.md`](docs/KNOWN-LIMI
   - uBlock Origin uAssets: GPL-3.0.
   - Attribution and licences are in `assets/filters/` and `THIRD-PARTY-NOTICES.txt`. The lists
     are used unmodified, as data.
+- Password rules and shared-credential lists (0.35.0): Apple's password-manager-resources
+  (MIT), vendored unmodified in `assets/password-rules/` and pinned in `password-rules.lock`.
 - Rust crates: see `Cargo.lock`. The main ones are `cef` / `cef-dll-sys` (Apache-2.0 OR MIT),
   `windows` (MIT/Apache-2.0), `adblock` (MPL-2.0), `psl` (MIT/Apache-2.0), `rusqlite` with
   bundled SQLite (MIT, public domain), and RustCrypto `argon2`/`chacha20poly1305`

@@ -746,8 +746,10 @@ impl KrunkVault {
     /// https only) those of the same registrable domain. Sorted by user name.
     pub fn matches_for(&self, url: String) -> VaultResult<Vec<VaultMatch>> {
         self.peek(|v| {
+            // 0.35.0: related sites' logins are a Windows feature for now.
             Ok(v.matches_for(&url)
                 .into_iter()
+                .filter(|(_, kind)| *kind != core_vault::MatchKind::Related)
                 .map(|(e, kind)| VaultMatch {
                     id: e.id.clone(),
                     origin: e.origin.clone(),
