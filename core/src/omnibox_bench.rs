@@ -88,7 +88,9 @@ pub(crate) fn seed(store: &Store) -> Vec<String> {
 }
 
 /// Hook for schema versions that keep derived data (frecency): recomputed after seeding.
-pub(crate) fn after_seed(_store: &Store) {}
+pub(crate) fn after_seed(store: &Store) {
+    store.recompute_all_frecency().unwrap();
+}
 
 /// The typed texts: host prefixes (1–6 letters), title words and a few misses.
 fn prefixes(hosts: &[String]) -> Vec<String> {

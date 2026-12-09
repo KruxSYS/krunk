@@ -868,6 +868,8 @@ fn apply_history(
                 title = CASE WHEN ?4 THEN ?5 ELSE title END WHERE id = ?1",
         params![id, count, last, last > local_last || local_last == 0, title],
     )?;
+    // 0.35.0: the page's frecency follows its visits (synced ones count as link visits).
+    crate::history::recompute_frecency(conn, &[id])?;
     // Every visit of the page went (its devices deleted theirs): the page goes here too.
     for x in &ids {
         if conn.query_row("SELECT NOT EXISTS (SELECT 1 FROM visits WHERE url_id = ?1)", [x], |r| r.get::<_, bool>(0))? {

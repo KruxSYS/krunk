@@ -16,7 +16,9 @@ pub const BOOKMARKS_BAR: i64 = 1;
 /// Id of the "Other bookmarks" root folder.
 pub const OTHER_BOOKMARKS: i64 = 2;
 
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
+#[cfg(test)]
+pub(crate) const SCHEMA_VERSION_FOR_TESTS: i64 = SCHEMA_VERSION;
 
 /// Fixed sync guids of the two root folders (PROTOCOL §9.5): "bar" and "other".
 pub const ROOT_GUID_BAR: [u8; 16] = [0x01; 16];
@@ -388,6 +390,15 @@ impl Store {
             let tx = self.conn.transaction()?;
             tx.execute_batch(crate::history::SCHEMA_V12)?;
             tx.pragma_update(None, "user_version", 12)?;
+            tx.commit()?;
+        }
+        // 0.35.0: visit types, frecency, input history (local only, no sync triggers) and the
+        // HTTPS-First exceptions. Every page gets its frecency from its visits once here.
+        if version < 13 && max >= 13 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(crate::history::SCHEMA_V13)?;
+            crate::history::recompute_all_frecency(&tx)?;
+            tx.pragma_update(None, "user_version", 13)?;
             tx.commit()?;
         }
         Ok(())

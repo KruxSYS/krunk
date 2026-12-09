@@ -80,6 +80,117 @@ pub fn rank(candidates: &[Candidate], now: i64, n: usize) -> Vec<Tile> {
     tiles
 }
 
+// ---------------------------------------------------------------- address-bar frecency (0.35.0)
+//
+// Firefox's page frecency (`toolkit/components/places/SQLFunctions.cpp`,
+// `CalculateFrecencyFunction::BuildFrecencySQL`, Firefox 164): every one of the 10 most recent
+// visits scores a weight by how the user got there, decayed exponentially (30-day half-life)
+// from the newest of them; their mean times `max(visit_count, samples)` is the page's score at
+// the time of its newest visit. What is stored (`urls.frecency`) is the day on which that score,
+// decaying further at the same rate, reaches 1: `ref_day + ln(score) / λ`. Every page decays at
+// the same rate, so ordering by the stored number is ordering by today's score, with no
+// periodic recompute; a page is recomputed only when its visits change.
+
+/// How the user reached a page (`visits.vtype`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VisitType {
+    /// A link, a reload, a restored tab, a synced visit: anything not below.
+    #[default]
+    Link,
+    /// Typed into the address bar (an address, or a suggestion picked there).
+    Typed,
+    /// Opened from a bookmark.
+    Bookmark,
+    /// A page that only passed the user on (a client-side bounce) or an embed.
+    Redirect,
+}
+
+impl VisitType {
+    /// The value stored in `visits.vtype`.
+    pub fn code(self) -> i64 {
+        match self {
+            VisitType::Link => 0,
+            VisitType::Typed => 1,
+            VisitType::Bookmark => 2,
+            VisitType::Redirect => 3,
+        }
+    }
+
+    pub fn from_code(code: i64) -> VisitType {
+        match code {
+            1 => VisitType::Typed,
+            2 => VisitType::Bookmark,
+            3 => VisitType::Redirect,
+            _ => VisitType::Link,
+        }
+    }
+}
+
+/// Half-life of a visit's weight, in days.
+pub const HALF_LIFE_DAYS: f64 = 30.0;
+/// Visits sampled per page.
+pub const PAGE_SAMPLES: u32 = 10;
+/// A visit counts as "interesting" after this long in front (ms).
+pub const INTERESTING_MS: i64 = 60_000;
+
+/// The decay rate per day.
+pub fn lambda() -> f64 {
+    std::f64::consts::LN_2 / HALF_LIFE_DAYS
+}
+
+/// The weight of one visit (Firefox's very high / high / medium / low).
+pub fn visit_weight(t: VisitType, interesting: bool) -> f64 {
+    match (t, interesting) {
+        (VisitType::Typed | VisitType::Bookmark, true) => 200.0,
+        (VisitType::Typed | VisitType::Bookmark, false) => 100.0,
+        (VisitType::Link, true) => 100.0,
+        (VisitType::Link, false) => 50.0,
+        (VisitType::Redirect, _) => 20.0,
+    }
+}
+
+fn day_of(ts_ms: i64) -> f64 {
+    ts_ms as f64 / DAY_MS as f64
+}
+
+/// One sampled visit: when (Unix ms), how, and whether it was interesting.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sample {
+    pub ts: i64,
+    pub vtype: VisitType,
+    pub interesting: bool,
+}
+
+/// The stored frecency of a page from its most recent visits (any order, at most
+/// [`PAGE_SAMPLES`] are used) and its total visit count. `0.0` for a page without visits.
+pub fn page_frecency(samples: &[Sample], visit_count: i64) -> f64 {
+    let mut s: Vec<&Sample> = samples.iter().collect();
+    s.sort_by(|a, b| b.ts.cmp(&a.ts));
+    s.truncate(PAGE_SAMPLES as usize);
+    let Some(newest) = s.first() else { return 0.0 };
+    let reference = day_of(newest.ts);
+    let l = lambda();
+    let sum: f64 =
+        s.iter().map(|v| visit_weight(v.vtype, v.interesting) * (-l * (reference - day_of(v.ts))).exp()).sum();
+    let n = s.len() as f64;
+    let score = sum / n * (visit_count.max(1) as f64).max(n);
+    reference + score.ln() / l
+}
+
+/// The stored frecency of a bookmark nobody visited yet: one high-weight visit on the day it
+/// was added.
+pub fn bookmark_frecency(added_ms: i64) -> f64 {
+    day_of(added_ms) + visit_weight(VisitType::Typed, false).ln() / lambda()
+}
+
+/// A stored frecency as today's score (for summing pages of one site, and for tests).
+pub fn score_at(frecency: f64, now_ms: i64) -> f64 {
+    if frecency == 0.0 {
+        return 0.0;
+    }
+    (lambda() * (frecency - day_of(now_ms))).exp()
+}
+
 const TILE_PINNED: i64 = 1;
 const TILE_HIDDEN: i64 = 2;
 
@@ -329,5 +440,48 @@ mod tests {
             urls(s.top_sites(8, NOW).unwrap()),
             ["https://a.example/", "https://c.example/", "https://d.example/"]
         );
+    }
+
+    fn sample(days_ago: f64, vtype: VisitType, interesting: bool) -> Sample {
+        Sample { ts: NOW - (days_ago * DAY_MS as f64) as i64, vtype, interesting }
+    }
+
+    #[test]
+    fn page_frecency_matches_firefox_formula() {
+        // One link visit today: score 50 at today, stored = today + ln(50)/λ.
+        let one = page_frecency(&[sample(0.0, VisitType::Link, false)], 1);
+        let today = NOW as f64 / DAY_MS as f64;
+        assert!((one - (today + 50f64.ln() / lambda())).abs() < 1e-9);
+        assert!((score_at(one, NOW) - 50.0).abs() < 1e-6);
+        // 30 days later the same page scores half.
+        assert!((score_at(one, NOW + 30 * DAY_MS) - 25.0).abs() < 1e-6);
+        // Two samples: typed today (100), link 30 days ago (50 → 25); mean 62.5 × max(4, 2).
+        let two = page_frecency(&[sample(0.0, VisitType::Typed, false), sample(30.0, VisitType::Link, false)], 4);
+        assert!((score_at(two, NOW) - 250.0).abs() < 1e-6);
+        // Weights.
+        assert_eq!(visit_weight(VisitType::Typed, true), 200.0);
+        assert_eq!(visit_weight(VisitType::Bookmark, false), 100.0);
+        assert_eq!(visit_weight(VisitType::Link, true), 100.0);
+        assert_eq!(visit_weight(VisitType::Link, false), 50.0);
+        assert_eq!(visit_weight(VisitType::Redirect, true), 20.0);
+        assert_eq!(page_frecency(&[], 3), 0.0);
+        assert_eq!(VisitType::from_code(VisitType::Bookmark.code()), VisitType::Bookmark);
+        assert_eq!(VisitType::from_code(42), VisitType::Link);
+    }
+
+    #[test]
+    fn daily_this_week_beats_old_and_heavy() {
+        // Visited every day this week.
+        let week: Vec<Sample> = (0..7).map(|d| sample(d as f64, VisitType::Link, false)).collect();
+        let fresh = page_frecency(&week, 7);
+        // 300 visits, the last of them eight months ago.
+        let old: Vec<Sample> = (0..10).map(|d| sample(240.0 + d as f64, VisitType::Typed, true)).collect();
+        let heavy = page_frecency(&old, 300);
+        assert!(fresh > heavy, "fresh {} heavy {}", score_at(fresh, NOW), score_at(heavy, NOW));
+        // Only the 10 newest visits are sampled.
+        let many: Vec<Sample> = (0..30).map(|d| sample(d as f64, VisitType::Link, false)).collect();
+        assert_eq!(page_frecency(&many, 30), page_frecency(&many[..10], 30));
+        // A never visited bookmark counts as one high-weight visit on its day.
+        assert!((score_at(bookmark_frecency(NOW), NOW) - 100.0).abs() < 1e-6);
     }
 }

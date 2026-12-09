@@ -36,6 +36,104 @@ CREATE INDEX IF NOT EXISTS urls_rank ON urls(visit_count DESC, last_visit DESC);
 CREATE INDEX IF NOT EXISTS urls_url_rank ON urls(url, visit_count, last_visit);
 ";
 
+/// Schema v13 (Windows 0.35.0 / Android 0.17.0): how each visit was made and whether it was
+/// "interesting" (long enough in front), each page's frecency (see `crate::frecency`), and
+/// what the user picked in the address bar for what they typed (input history). All of it
+/// stays on this device: the sync triggers watch only visit inserts and deletes and title
+/// changes, so none of these columns reaches a sync record.
+pub(crate) const SCHEMA_V13: &str = "
+ALTER TABLE visits ADD COLUMN vtype INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE visits ADD COLUMN interesting INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE urls ADD COLUMN frecency REAL NOT NULL DEFAULT 0;
+CREATE INDEX urls_frecency ON urls(frecency DESC);
+CREATE INDEX urls_url_frec ON urls(url, frecency);
+CREATE TABLE input_history (
+    input  TEXT NOT NULL,
+    url_id INTEGER NOT NULL REFERENCES urls(id) ON DELETE CASCADE,
+    uses   REAL NOT NULL,
+    last   INTEGER NOT NULL,
+    PRIMARY KEY (input, url_id)
+) WITHOUT ROWID;
+CREATE INDEX input_history_url ON input_history(url_id);
+";
+
+/// The longest typed text kept in the input history.
+pub const INPUT_MAX_CHARS: usize = 64;
+
+/// Recomputes the stored frecency of the given URL rows from their visits.
+pub(crate) fn recompute_frecency(conn: &rusqlite::Connection, url_ids: &[i64]) -> DbResult<()> {
+    let mut visits = conn.prepare_cached(
+        "SELECT ts, vtype, interesting FROM visits WHERE url_id = ?1 ORDER BY ts DESC LIMIT ?2",
+    )?;
+    let mut count = conn.prepare_cached("SELECT visit_count FROM urls WHERE id = ?1")?;
+    let mut set = conn.prepare_cached("UPDATE urls SET frecency = ?2 WHERE id = ?1")?;
+    for id in url_ids {
+        let samples: Vec<crate::frecency::Sample> = visits
+            .query_map(params![id, crate::frecency::PAGE_SAMPLES], |r| {
+                Ok(crate::frecency::Sample {
+                    ts: r.get(0)?,
+                    vtype: crate::frecency::VisitType::from_code(r.get(1)?),
+                    interesting: r.get::<_, i64>(2)? != 0,
+                })
+            })?
+            .collect::<DbResult<_>>()?;
+        let Some(n) = count.query_row([id], |r| r.get::<_, i64>(0)).optional()? else { continue };
+        set.execute(params![id, crate::frecency::page_frecency(&samples, n)])?;
+    }
+    Ok(())
+}
+
+/// Computes every page's frecency in one pass over the visits (the v13 migration, and tools).
+pub(crate) fn recompute_all_frecency(conn: &rusqlite::Connection) -> DbResult<usize> {
+    use crate::frecency::{page_frecency, Sample, VisitType, PAGE_SAMPLES};
+    let counts: std::collections::HashMap<i64, i64> = {
+        let mut st = conn.prepare("SELECT id, visit_count FROM urls")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<DbResult<_>>()?
+    };
+    let mut scores: Vec<(i64, f64)> = Vec::with_capacity(counts.len());
+    {
+        let mut st = conn.prepare("SELECT url_id, ts, vtype, interesting FROM visits ORDER BY url_id, ts DESC")?;
+        let mut rows = st.query([])?;
+        let mut current: Option<i64> = None;
+        let mut samples: Vec<Sample> = Vec::new();
+        let flush = |id: i64, samples: &mut Vec<Sample>, scores: &mut Vec<(i64, f64)>| {
+            let n = counts.get(&id).copied().unwrap_or(samples.len() as i64);
+            scores.push((id, page_frecency(samples, n)));
+            samples.clear();
+        };
+        while let Some(r) = rows.next()? {
+            let id: i64 = r.get(0)?;
+            if current != Some(id) {
+                if let Some(prev) = current {
+                    flush(prev, &mut samples, &mut scores);
+                }
+                current = Some(id);
+            }
+            if samples.len() < PAGE_SAMPLES as usize {
+                samples.push(Sample {
+                    ts: r.get(1)?,
+                    vtype: VisitType::from_code(r.get(2)?),
+                    interesting: r.get::<_, i64>(3)? != 0,
+                });
+            }
+        }
+        if let Some(prev) = current {
+            flush(prev, &mut samples, &mut scores);
+        }
+    }
+    let mut set = conn.prepare_cached("UPDATE urls SET frecency = ?2 WHERE id = ?1")?;
+    for (id, f) in &scores {
+        set.execute(params![id, f])?;
+    }
+    Ok(scores.len())
+}
+
+/// The typed text as the input history keeps it.
+pub fn input_key(typed: &str) -> String {
+    typed.trim().to_lowercase().chars().take(INPUT_MAX_CHARS).collect()
+}
+
 pub(crate) const SCHEMA_V11: &str = "
 ALTER TABLE visits ADD COLUMN device TEXT DEFAULT '';
 CREATE INDEX visits_device_ts ON visits(device, ts);
@@ -155,6 +253,18 @@ impl Store {
     /// Records a navigation to `url` at `ts`. Returns the visit id, or `None`
     /// if the URL is not recorded at all.
     pub fn record_visit(&self, url: &str, title: &str, ts: i64) -> DbResult<Option<i64>> {
+        self.record_visit_as(url, title, ts, crate::frecency::VisitType::Link)
+    }
+
+    /// [`Store::record_visit`] with how the user got there (0.35.0: weighs the page's
+    /// frecency, see `crate::frecency`).
+    pub fn record_visit_as(
+        &self,
+        url: &str,
+        title: &str,
+        ts: i64,
+        vtype: crate::frecency::VisitType,
+    ) -> DbResult<Option<i64>> {
         if !should_record(url) {
             return Ok(None);
         }
@@ -169,9 +279,99 @@ impl Store {
                 params![url, title, ts],
             )?;
             let url_id: i64 = tx.query_row("SELECT id FROM urls WHERE url = ?1", [url], |r| r.get(0))?;
-            tx.execute("INSERT INTO visits(url_id, ts, device) VALUES (?1, ?2, '')", params![url_id, ts])?;
-            Ok(Some(tx.last_insert_rowid()))
+            tx.execute(
+                "INSERT INTO visits(url_id, ts, device, vtype) VALUES (?1, ?2, '', ?3)",
+                params![url_id, ts, vtype.code()],
+            )?;
+            let visit = tx.last_insert_rowid();
+            recompute_frecency(tx, &[url_id])?;
+            Ok(Some(visit))
         })
+    }
+
+    /// The visit `visit_id` kept the page in front long enough to count as interesting
+    /// (0.35.0): its weight rises and the page's frecency is recomputed. Nothing if it is gone.
+    pub fn mark_visit_interesting(&self, visit_id: i64) -> DbResult<()> {
+        crate::storage::atomic(&self.conn, |tx| {
+            let url_id: Option<i64> = tx
+                .query_row("SELECT url_id FROM visits WHERE id = ?1 AND interesting = 0", [visit_id], |r| r.get(0))
+                .optional()?;
+            if let Some(url_id) = url_id {
+                tx.execute("UPDATE visits SET interesting = 1 WHERE id = ?1", [visit_id])?;
+                recompute_frecency(tx, &[url_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Marks the newest visit to `url` as a redirect (a page that only passed the user on).
+    pub fn mark_last_visit_redirect(&self, url: &str) -> DbResult<()> {
+        crate::storage::atomic(&self.conn, |tx| {
+            let row: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT v.id, v.url_id FROM visits v JOIN urls u ON u.id = v.url_id
+                     WHERE u.url = ?1 AND v.device = '' ORDER BY v.ts DESC LIMIT 1",
+                    [url],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            if let Some((visit, url_id)) = row {
+                tx.execute("UPDATE visits SET vtype = ?2 WHERE id = ?1", params![visit, crate::frecency::VisitType::Redirect.code()])?;
+                recompute_frecency(tx, &[url_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Recomputes every page's frecency (after a bulk import or for tests).
+    pub fn recompute_all_frecency(&self) -> DbResult<usize> {
+        crate::storage::atomic(&self.conn, recompute_all_frecency)
+    }
+
+    /// The stored frecency of `url` (0.0 when it is not in the history).
+    pub fn frecency_of(&self, url: &str) -> DbResult<f64> {
+        Ok(self.conn.query_row("SELECT frecency FROM urls WHERE url = ?1", [url], |r| r.get(0)).optional()?.unwrap_or(0.0))
+    }
+
+    // ----- input history (0.35.0) -----
+
+    /// The user picked `url` in the address bar after typing `typed`: that pick ranks first
+    /// the next time. Earlier picks for the same text fade (×0.9) so a new habit wins soon.
+    pub fn record_input_pick(&self, typed: &str, url: &str, now: i64) -> DbResult<()> {
+        let key = input_key(typed);
+        if key.is_empty() {
+            return Ok(());
+        }
+        crate::storage::atomic(&self.conn, |tx| {
+            let Some(url_id) =
+                tx.query_row("SELECT id FROM urls WHERE url = ?1", [url], |r| r.get::<_, i64>(0)).optional()?
+            else {
+                return Ok(());
+            };
+            tx.execute("UPDATE input_history SET uses = uses * 0.9 WHERE input = ?1 AND url_id <> ?2", params![key, url_id])?;
+            tx.execute(
+                "INSERT INTO input_history(input, url_id, uses, last) VALUES (?1, ?2, 1, ?3)
+                 ON CONFLICT(input, url_id) DO UPDATE SET uses = uses + 1, last = excluded.last",
+                params![key, url_id, now],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Pages the user picked before for text that starts with `typed` (best first): `(url, title)`.
+    pub fn input_history_matches(&self, typed: &str, limit: u32) -> DbResult<Vec<(String, String)>> {
+        let key = input_key(typed);
+        if key.is_empty() {
+            return Ok(Vec::new());
+        }
+        let hi = format!("{key}\u{10FFFF}");
+        let mut st = self.conn.prepare_cached(
+            "SELECT u.url, u.title FROM input_history i JOIN urls u ON u.id = i.url_id
+             WHERE i.input >= ?1 AND i.input < ?2
+             GROUP BY i.url_id ORDER BY max(i.uses) DESC, max(i.last) DESC LIMIT ?3",
+        )?;
+        let rows = st.query_map(params![key, hi, limit], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
     }
 
     /// Updates the title once the page has reported it.
@@ -320,6 +520,9 @@ impl Store {
         let tx = self.conn.transaction()?;
         let n = tx.execute("DELETE FROM visits WHERE ts >= ?1 AND ts < ?2", params![from, to])?;
         recount(&tx)?;
+        // 0.35.0: what was picked in the address bar in that time goes too.
+        tx.execute("DELETE FROM input_history WHERE last >= ?1 AND last < ?2", params![from, to])?;
+        recompute_all_frecency(&tx)?;
         tx.commit()?;
         Ok(n)
     }
@@ -418,21 +621,23 @@ impl Store {
         // 0.25.5: among the most visited pages only (in rank order, `urls_rank`), so text that
         // matches little no longer reads the whole history on every keystroke. Rarer pages
         // still come up by their site (`pages_starting_with`).
+        // 0.35.0: in frecency order (recent, typed and bookmarked visits first), the top rows of
+        // the `urls_frecency` index.
         let mut stmt = self.conn.prepare_cached(
             "SELECT url, title FROM
-               (SELECT url, title, visit_count, last_visit FROM urls
-                ORDER BY visit_count DESC, last_visit DESC LIMIT ?3)
+               (SELECT url, title, frecency FROM urls INDEXED BY urls_frecency
+                ORDER BY frecency DESC LIMIT ?3)
              WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
-             ORDER BY visit_count DESC, last_visit DESC LIMIT ?2",
+             ORDER BY frecency DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![pattern, limit.min(20), SUGGEST_SCAN], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect()
     }
 
     /// History pages whose address starts with `start` once its scheme and `www.` are ignored
-    /// (`start`: lowercase, no scheme), most visited first: `(url, title, visit_count)`. The
-    /// address bar finds the site the user is typing with it (0.10.2).
-    pub fn pages_starting_with(&self, start: &str, limit: u32) -> DbResult<Vec<(String, String, i64)>> {
+    /// (`start`: lowercase, no scheme), highest frecency first: `(url, title, frecency)`. The
+    /// address bar finds the site the user is typing with it (0.10.2; by frecency since 0.35.0).
+    pub fn pages_starting_with(&self, start: &str, limit: u32) -> DbResult<Vec<(String, String, f64)>> {
         if start.is_empty() {
             return Ok(Vec::new());
         }
@@ -442,13 +647,13 @@ impl Store {
             ["https://", "http://", "https://www.", "http://www."].iter().map(|p| format!("{p}{start}")).collect();
         let hi: Vec<String> = lo.iter().map(|l| format!("{l}\u{10FFFF}")).collect();
         let mut stmt = self.conn.prepare_cached(
-            "SELECT u.url, u.title, u.visit_count FROM
-               (SELECT id FROM urls INDEXED BY urls_url_rank
+            "SELECT u.url, u.title, u.frecency FROM
+               (SELECT id FROM urls INDEXED BY urls_url_frec
                 WHERE (url >= ?1 AND url < ?2) OR (url >= ?3 AND url < ?4)
                    OR (url >= ?5 AND url < ?6) OR (url >= ?7 AND url < ?8)
-                ORDER BY visit_count DESC, last_visit DESC LIMIT ?9) t
+                ORDER BY frecency DESC LIMIT ?9) t
              JOIN urls u ON u.id = t.id
-             ORDER BY u.visit_count DESC, u.last_visit DESC",
+             ORDER BY u.frecency DESC",
         )?;
         let rows = stmt
             .query_map(params![lo[0], hi[0], lo[1], hi[1], lo[2], hi[2], lo[3], hi[3], limit.min(500)], |r| {
@@ -538,6 +743,8 @@ fn delete_rows(tx: &rusqlite::Transaction<'_>, rows: &[VisitRow], everywhere: bo
         }
     }
     recount(tx)?;
+    let ids: Vec<i64> = urls.into_iter().collect();
+    recompute_frecency(tx, &ids)?;
     Ok(n)
 }
 
@@ -793,5 +1000,141 @@ mod tests {
                 Some("")
             );
         }
+    }
+
+    // ---------------------------------------------------------------- 0.35.0: frecency, input history
+
+    const NOW: i64 = 1_765_000_000_000;
+
+    #[test]
+    fn suggestions_rank_by_frecency_not_visit_count() {
+        let s = Store::open_in_memory().unwrap();
+        // 200 visits, all of them eight months ago.
+        for i in 0..200 {
+            s.record_visit("https://oldsite.example/", "Old site", NOW - 240 * DAY - i * 3_600_000).unwrap();
+        }
+        // Once a day this week.
+        for d in 0..7 {
+            s.record_visit("https://dailysite.example/", "Daily site", NOW - d * DAY).unwrap();
+        }
+        let urls: Vec<String> = s.suggest("site", 5).unwrap().into_iter().map(|r| r.0).collect();
+        assert_eq!(urls, ["https://dailysite.example/", "https://oldsite.example/"]);
+        let pages: Vec<String> = s.pages_starting_with("", 5).unwrap().into_iter().map(|r| r.0).collect();
+        assert!(pages.is_empty(), "an empty start matches nothing");
+        let old = s.pages_starting_with("old", 5).unwrap();
+        assert_eq!(old.len(), 1);
+        assert!((old[0].2 - s.frecency_of("https://oldsite.example/").unwrap()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn typed_bookmark_and_interesting_visits_weigh_more() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_visit_as("https://a.example/", "A", NOW, crate::frecency::VisitType::Link).unwrap();
+        s.record_visit_as("https://b.example/", "B", NOW, crate::frecency::VisitType::Typed).unwrap();
+        let fa = s.frecency_of("https://a.example/").unwrap();
+        let fb = s.frecency_of("https://b.example/").unwrap();
+        assert!((crate::frecency::score_at(fa, NOW) - 50.0).abs() < 1e-6);
+        assert!((crate::frecency::score_at(fb, NOW) - 100.0).abs() < 1e-6);
+        // Interesting: a link visit counts as much as a typed one.
+        let id = s.record_visit("https://c.example/", "C", NOW).unwrap().unwrap();
+        s.mark_visit_interesting(id).unwrap();
+        s.mark_visit_interesting(id).unwrap();
+        assert!((crate::frecency::score_at(s.frecency_of("https://c.example/").unwrap(), NOW) - 100.0).abs() < 1e-6);
+        // A page that only passed the user on drops to the low weight.
+        s.mark_last_visit_redirect("https://a.example/").unwrap();
+        assert!((crate::frecency::score_at(s.frecency_of("https://a.example/").unwrap(), NOW) - 20.0).abs() < 1e-6);
+        assert_eq!(s.frecency_of("https://nowhere.example/").unwrap(), 0.0);
+    }
+
+    #[test]
+    fn deleting_visits_recomputes_frecency() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.record_visit_as("https://a.example/", "A", NOW - DAY, crate::frecency::VisitType::Typed).unwrap();
+        s.record_visit("https://a.example/", "A", NOW).unwrap();
+        let before = s.frecency_of("https://a.example/").unwrap();
+        s.delete_history_range(NOW - 2 * DAY, NOW - DAY / 2).unwrap();
+        let after = s.frecency_of("https://a.example/").unwrap();
+        assert!(after < before);
+        assert!((crate::frecency::score_at(after, NOW) - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn input_history_ranks_the_pick_and_fades_old_ones() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_visit("https://github.com/krunk/browser", "Krunk", NOW).unwrap();
+        s.record_visit("https://gitlab.com/", "GitLab", NOW).unwrap();
+        assert!(s.input_history_matches("gi", 3).unwrap().is_empty());
+        s.record_input_pick("Gi", "https://github.com/krunk/browser", NOW).unwrap();
+        // The same and a shorter text find it; a different one doesn't.
+        assert_eq!(s.input_history_matches("gi", 3).unwrap()[0].0, "https://github.com/krunk/browser");
+        assert_eq!(s.input_history_matches("g", 3).unwrap()[0].0, "https://github.com/krunk/browser");
+        assert!(s.input_history_matches("gl", 3).unwrap().is_empty());
+        // A page not in the history is not recorded.
+        s.record_input_pick("gi", "https://unknown.example/", NOW).unwrap();
+        assert_eq!(s.input_history_matches("gi", 3).unwrap().len(), 1);
+        // A new habit: two picks of GitLab beat one (faded) pick of GitHub.
+        s.record_input_pick("gi", "https://gitlab.com/", NOW + 1).unwrap();
+        s.record_input_pick("gi", "https://gitlab.com/", NOW + 2).unwrap();
+        let got: Vec<String> = s.input_history_matches("gi", 3).unwrap().into_iter().map(|r| r.0).collect();
+        assert_eq!(got, ["https://gitlab.com/", "https://github.com/krunk/browser"]);
+        // Gone with the page, and with a cleared time range.
+        s.delete_url("https://gitlab.com/").unwrap();
+        assert_eq!(s.input_history_matches("gi", 3).unwrap().len(), 1);
+        let mut s = s;
+        s.delete_history_range(NOW - DAY, NOW + DAY).unwrap();
+        assert!(s.input_history_matches("gi", 3).unwrap().is_empty());
+        assert_eq!(input_key("  AbC "), "abc");
+        assert_eq!(input_key(&"x".repeat(100)).len(), INPUT_MAX_CHARS);
+    }
+
+    #[test]
+    fn v12_history_migrates_to_v13_with_scores() {
+        let dir = std::env::temp_dir().join(format!("lb-v12-frecency-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("browser.db");
+        {
+            let s = Store::open_at_version(&path, 12).unwrap();
+            s.conn
+                .execute_batch(&format!(
+                    "INSERT INTO urls(id, url, title, visit_count, last_visit) VALUES
+                       (1, 'https://old.example/', 'Old', 3, {o}), (2, 'https://new.example/', 'New', 2, {n});
+                     INSERT INTO visits(url_id, ts, device) VALUES (1, {o}, ''), (1, {o}, ''), (1, {o}, ''),
+                       (2, {n}, ''), (2, {n}, NULL);",
+                    o = NOW - 300 * DAY,
+                    n = NOW - DAY
+                ))
+                .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let v: i64 = s.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, crate::storage::SCHEMA_VERSION_FOR_TESTS);
+        let n: i64 = s.conn.query_row("SELECT count(*) FROM visits", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 5);
+        let devices: i64 = s.conn.query_row("SELECT count(*) FROM visits WHERE device IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(devices, 1, "the visits keep their devices");
+        assert!(s.frecency_of("https://new.example/").unwrap() > s.frecency_of("https://old.example/").unwrap());
+        assert!(s.frecency_of("https://old.example/").unwrap() > 0.0);
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frecency_and_picks_never_reach_sync() {
+        let s = Store::open_in_memory().unwrap();
+        s.conn.execute("INSERT INTO sync_meta(key, value) VALUES ('track', '1')", []).unwrap();
+        let id = s.record_visit("https://a.example/", "A", NOW).unwrap().unwrap();
+        let queued = |s: &Store| -> i64 { s.conn.query_row("SELECT count(*) FROM sync_queue", [], |r| r.get(0)).unwrap() };
+        assert_eq!(queued(&s), 1, "a new visit is queued as before");
+        s.conn.execute("DELETE FROM sync_queue", []).unwrap();
+        let ctx = crate::sync::coll::Ctx { device_id: "dev", dev_short: 1, now_ms: NOW, device_name: "d", initial: false };
+        let record = |s: &Store| crate::sync::coll::local_data(&s.conn, "history", "https://a.example/", None, &ctx).unwrap();
+        let before = record(&s);
+        s.mark_visit_interesting(id).unwrap();
+        s.mark_last_visit_redirect("https://a.example/").unwrap();
+        s.record_input_pick("a", "https://a.example/", NOW).unwrap();
+        s.recompute_all_frecency().unwrap();
+        assert_eq!(queued(&s), 0, "nothing of it is queued for sync");
+        assert_eq!(record(&s), before, "the history record is byte for byte the same");
     }
 }

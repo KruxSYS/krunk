@@ -28,7 +28,8 @@ const SITE_PAGES: usize = 3;
 /// row moves to the top (it is what Enter does), the search/address row comes next.
 pub fn query(store: &Store, text: &str, search_template: &str) -> (Vec<AddressSuggestion>, Option<InlineCompletion>) {
     let mut entries = suggestions(store, text, search_template);
-    let mut inline = inline_completion(text, &entries);
+    // 0.35.0: what the user picked before for this text completes first, also a deeper page.
+    let mut inline = adaptive_completion(store, text, &entries).or_else(|| inline_completion(text, &entries));
     if let Some(i) = inline.as_mut().filter(|i| i.index > 0) {
         let row = entries.remove(i.index);
         entries.insert(0, row);
@@ -62,15 +63,32 @@ pub fn suggestions(store: &Store, text: &str, search_template: &str) -> Vec<Addr
         let title = if title.trim().is_empty() { urlclean::host_of(&url).unwrap_or_default() } else { title };
         out.push(AddressSuggestion { fill: url.clone(), url, title, kind });
     };
-    let bookmarks = store.search_bookmarks(text).unwrap_or_default();
-    // The site being typed: its home page, then its most visited pages.
-    if let Some(site) = typed_site(store, text, &bookmarks) {
+    let now = crate::storage::now_ms();
+    let mut bookmarks = store.search_bookmarks(text).unwrap_or_default();
+    // 0.35.0: bookmarks by frecency too (a never visited one as one visit on the day it was
+    // added); the store's order breaks ties.
+    let scores: Vec<f64> = bookmarks.iter().map(|b| bookmark_score(store, b, now)).collect();
+    let mut order: Vec<usize> = (0..bookmarks.len()).collect();
+    order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));
+    bookmarks = order.into_iter().map(|i| bookmarks[i].clone()).collect();
+    // 0.35.0: pages the user picked before for this text (input history), right after the
+    // search row.
+    for (url, title) in store.input_history_matches(text, 2).unwrap_or_default() {
+        let kind = if bookmarks.iter().any(|b| b.url.as_deref() == Some(url.as_str())) {
+            AddressSuggestionKind::Bookmark
+        } else {
+            AddressSuggestionKind::History
+        };
+        push(url, title, kind, &mut out);
+    }
+    // The site being typed: its home page, then its best pages.
+    if let Some(site) = typed_site(store, text, &bookmarks, now) {
         push(site.root, site.title, site.kind, &mut out);
         for (url, title) in site.pages.into_iter().take(SITE_PAGES) {
             push(url, title, AddressSuggestionKind::History, &mut out);
         }
     }
-    // Bookmarks (a few), then history by visits.
+    // Bookmarks (a few), then history by frecency.
     for b in bookmarks.into_iter().take(3) {
         if let Some(url) = b.url {
             push(url, b.title, AddressSuggestionKind::Bookmark, &mut out);
@@ -131,14 +149,15 @@ struct Site {
     root: String,
     title: String,
     kind: AddressSuggestionKind,
-    /// Its other history pages, most visited first.
+    /// Its other history pages, highest frecency first.
     pages: Vec<(String, String)>,
 }
 
 /// The site whose host the typed text begins (scheme and `www.` as in [`inline_completion`]):
-/// of the history pages and bookmarks on such hosts, the origin with the most visits (a
-/// bookmark counts as one). Nothing once the text goes past the host.
-fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmark]) -> Option<Site> {
+/// of the history pages and bookmarks on such hosts, the origin with the highest frecency (0.35.0;
+/// a bookmark counts as one visit on the day it was added). Nothing once the text goes past the
+/// host.
+fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmark], now: i64) -> Option<Site> {
     let typed_l = typed.trim().to_lowercase();
     if typed_l.is_empty() || typed_l.chars().any(char::is_whitespace) {
         return None;
@@ -150,13 +169,13 @@ fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmar
     }
     struct Origin {
         root: String,
-        visits: i64,
+        score: f64,
         title: Option<String>,
         bookmarked: Option<String>,
         pages: Vec<(String, String)>,
     }
     let mut origins: Vec<Origin> = Vec::new();
-    let mut add = |url: &str, title: &str, visits: i64, bookmark: bool| {
+    let mut add = |url: &str, title: &str, score: f64, bookmark: bool| {
         let Some(origin) = urlclean::origin_of(url) else { return };
         let root = format!("{origin}/");
         if completion_rest(&typed_l, &root.to_lowercase()).is_none() {
@@ -167,7 +186,7 @@ fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmar
             None => {
                 origins.push(Origin {
                     root: root.clone(),
-                    visits: 0,
+                    score: 0.0,
                     title: None,
                     bookmarked: None,
                     pages: Vec::new(),
@@ -176,7 +195,7 @@ fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmar
             }
         };
         let o = &mut origins[i];
-        o.visits += visits.max(1);
+        o.score += score;
         if url == root {
             if bookmark {
                 o.bookmarked.get_or_insert_with(|| title.to_string());
@@ -187,19 +206,54 @@ fn typed_site(store: &Store, typed: &str, bookmarks: &[crate::bookmarks::Bookmar
             o.pages.push((url.to_string(), title.to_string()));
         }
     };
-    for (url, title, visits) in store.pages_starting_with(start, 200).unwrap_or_default() {
-        add(&url, &title, visits, false);
+    for (url, title, frecency) in store.pages_starting_with(start, 200).unwrap_or_default() {
+        add(&url, &title, crate::frecency::score_at(frecency, now), false);
     }
     for b in bookmarks {
         if let Some(url) = &b.url {
-            add(url, &b.title, 1, true);
+            add(url, &b.title, crate::frecency::score_at(crate::frecency::bookmark_frecency(b.added), now), true);
         }
     }
-    // The most visited origin; on a tie the one met first (history is sorted by visits).
-    let best = origins.into_iter().reduce(|a, b| if b.visits > a.visits { b } else { a })?;
+    // The origin with the highest frecency (the sum of its pages' scores today); on a tie the
+    // one met first (history is sorted by frecency).
+    let best = origins.into_iter().reduce(|a, b| if b.score > a.score { b } else { a })?;
     let kind = if best.bookmarked.is_some() { AddressSuggestionKind::Bookmark } else { AddressSuggestionKind::History };
     let title = best.title.or(best.bookmarked).filter(|t| !t.trim().is_empty()).unwrap_or_default();
     Some(Site { root: best.root, title, kind, pages: best.pages })
+}
+
+/// Today's score of a bookmark row: its page's frecency, or one visit on the day it was added
+/// when that is higher (a bookmark nobody opened yet).
+fn bookmark_score(store: &Store, b: &crate::bookmarks::Bookmark, now: i64) -> f64 {
+    let page = b.url.as_deref().and_then(|u| store.frecency_of(u).ok()).unwrap_or(0.0);
+    let own = crate::frecency::bookmark_frecency(b.added);
+    crate::frecency::score_at(page.max(own), now)
+}
+
+/// The inline completion from the input history (0.35.0): the page the user picked most often
+/// for text that starts like this one completes the address bar, a deeper page too (the user
+/// chose it for this text), when its address begins with the typed text. The row moves first.
+fn adaptive_completion(store: &Store, typed: &str, entries: &[AddressSuggestion]) -> Option<InlineCompletion> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (url, _) = store.input_history_matches(typed, 1).ok()?.into_iter().next()?;
+    let index = entries.iter().position(|e| e.url == url)?;
+    let typed_l = typed.to_lowercase();
+    let url_l = url.to_lowercase();
+    let rest = completion_rest(&typed_l, &url_l)?;
+    let rest = match url.len() == url_l.len() {
+        true => url.get(url.len() - rest.len()..).unwrap_or(rest),
+        false => rest,
+    };
+    let no_scheme = url_l.split_once("://").map_or("", |(_, r)| r);
+    let root = !no_scheme.trim_end_matches('/').contains('/');
+    let rest = if root { rest.strip_suffix('/').unwrap_or(rest) } else { rest };
+    if rest.is_empty() {
+        return None;
+    }
+    Some(InlineCompletion { text: format!("{typed}{rest}"), url, index })
 }
 
 /// What follows `typed_l` in `url_l` (both lowercase) when the typed text begins the URL: a
@@ -503,5 +557,50 @@ mod tests {
         s.record_visit("https://notitle.example/page", "", 1_700_000_000_000).unwrap();
         let got = suggestions(&s, "notitle", DDG);
         assert_eq!(got[1].title, "notitle.example");
+    }
+
+    const T: &str = "https://search.example/?q={searchTerms}";
+
+    #[test]
+    fn a_picked_page_ranks_first_the_next_time() {
+        let s = Store::open_in_memory().unwrap();
+        let now = crate::storage::now_ms();
+        for i in 0..20 {
+            s.record_visit("https://github.com/", "GitHub", now - i * 1000).unwrap();
+        }
+        s.record_visit("https://github.com/krunk/browser/issues", "Issues", now).unwrap();
+        // Before: the site itself completes.
+        let (_, inline) = query(&s, "gi", T);
+        assert_eq!(inline.unwrap().url, "https://github.com/");
+        // The user picks the issues page for "gi"; next time it completes and comes first.
+        s.record_input_pick("gi", "https://github.com/krunk/browser/issues", now).unwrap();
+        let (rows, inline) = query(&s, "gi", T);
+        let inline = inline.unwrap();
+        assert_eq!(inline.url, "https://github.com/krunk/browser/issues");
+        assert_eq!(inline.text, "github.com/krunk/browser/issues");
+        assert_eq!(inline.index, 0);
+        assert_eq!(rows[0].url, "https://github.com/krunk/browser/issues");
+        // Text that doesn't begin its address: listed right after the search row, no completion.
+        s.record_input_pick("bugs", "https://github.com/krunk/browser/issues", now).unwrap();
+        let (rows, inline) = query(&s, "bugs", T);
+        assert!(inline.is_none());
+        assert_eq!(rows[0].kind, AddressSuggestionKind::Search);
+        assert_eq!(rows[1].url, "https://github.com/krunk/browser/issues");
+    }
+
+    #[test]
+    fn the_typed_site_is_the_one_with_the_highest_frecency() {
+        let s = Store::open_in_memory().unwrap();
+        let now = crate::storage::now_ms();
+        let day = 86_400_000;
+        for i in 0..100 {
+            s.record_visit("https://news-old.example/", "Old news", now - 200 * day - i).unwrap();
+        }
+        for d in 0..5 {
+            s.record_visit("https://news-daily.example/", "Daily news", now - d * day).unwrap();
+        }
+        let (rows, inline) = query(&s, "news", T);
+        assert_eq!(inline.unwrap().url, "https://news-daily.example/");
+        assert_eq!(rows[0].url, "https://news-daily.example/");
     }
 }
