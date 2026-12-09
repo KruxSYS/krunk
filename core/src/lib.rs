@@ -14,6 +14,7 @@ pub mod cast;
 pub mod cert_exceptions;
 pub mod certinfo;
 pub mod challenge;
+pub mod cleanlink;
 pub mod color;
 pub mod cookies;
 pub mod default_browser;

@@ -1,0 +1,7 @@
+# Firefox "strip on share" list used by core::cleanlink ("Copy clean link", Krunk 0.35.0).
+# Source: https://github.com/mozilla-firefox/firefox, toolkit/components/antitracking/StripOnShareLists/MPL2/StripOnShare.json
+# Licence: MPL-2.0 (this file only; https://mozilla.org/MPL/2.0/). Used unmodified, as data.
+# The LGPL list next to it upstream (StripOnShareLGPL.json) is not used.
+FIREFOX_COMMIT=d4770ba4a1c5fedf3e5c7b6c508ceb442aa17104
+FIREFOX_VERSION=164.0a1
+SHA256=b7ab018fa90d3d452b6cf8dc01e1f752ec00cf2629125a5260d7a8f062c8381e
