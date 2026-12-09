@@ -2,6 +2,15 @@
 
 What is not done, not verified or different from Chrome, release by release. Part of the [Krunk README](../README.md); the other pages are listed there under *Documentation*.
 
+- **HTTPS-First (0.35.0):** a site that answers https slowly (no response within 2.2 s) is
+  loaded over http instead and remembered for the session; with HTTPS-only mode off nothing
+  warns about it beyond the "Not secure" label. `http://` addresses with an explicit port are
+  not upgraded. Private tabs keep their exceptions in memory only.
+- **Address-bar ranking (0.35.0):** visits synced from other devices count as link visits (the
+  visit type stays on the device it was made on). "Interesting" visits are counted in 15-second
+  steps of time in front; Firefox's keypress rule is not used.
+- **Related-site logins (0.35.0)** are offered on Windows only; Krunk for Android fills the exact
+  site's logins as before.
 - **Casting (0.30.0):**
   - **Never cast to a real device in testing.** No Cast or DIAL device was reachable from the
     test machines. The Windows VM showed the picker (menu, page menu, a site's request), the

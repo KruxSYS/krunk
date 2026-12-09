@@ -93,6 +93,7 @@ import org.krunk.browser.ui.tv.TvSafeArea
 import org.krunk.browser.ui.tv.TvToolbarMargins
 import org.krunk.browser.update.UpdateChannel
 import org.krunk.ffi.ToolbarPosition
+import org.krunk.ffi.cleanLink
 
 /**
  * The browser: the page (GeckoView, or the native new-tab page), the toolbar at the top (the
@@ -610,6 +611,8 @@ fun BrowserScreen(vm: BrowserViewModel) {
                     )
 
                     ContextAction.COPY_LINK -> if (!Share.copy(context, "URL", link, private)) toast(copied)
+
+                    ContextAction.COPY_CLEAN_LINK -> if (!Share.copy(context, "URL", cleanLink(link), private)) toast(copied)
 
                     ContextAction.SHARE_LINK -> Share.text(context, link, target.copyableText, shareTitle)
 

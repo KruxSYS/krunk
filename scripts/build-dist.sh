@@ -137,6 +137,14 @@ cp "$CEF_PATH/CREDITS.html" "$out/licenses/Chromium-CREDITS.html"
   echo "https://github.com/apple/password-manager-resources, commit $(sed -n 's/^commit=//p' assets/password-rules/password-rules.lock))."
   echo
   cat assets/password-rules/LICENSE.md
+  echo
+  echo "9. Firefox strip-on-share list (Mozilla, MPL-2.0)"
+  echo "-------------------------------------------------"
+  echo "\"Copy clean link\" uses Firefox's list of tracking parameters to strip from shared links"
+  echo "(Krunk.dll, assets/strip-on-share/StripOnShare.json in Krunk's source: Firefox's"
+  echo "toolkit/components/antitracking/StripOnShareLists/MPL2/StripOnShare.json, commit"
+  echo "$(sed -n 's/^FIREFOX_COMMIT=//p' assets/strip-on-share/strip-on-share.lock)), unmodified. That file is under the Mozilla Public"
+  echo "License 2.0: https://mozilla.org/MPL/2.0/ . Its source form is the file named above."
 } > "$out/THIRD-PARTY-NOTICES.txt"
 
 # The engine files must be the ones Krunk checks itself against (engine-files.sha256, built into

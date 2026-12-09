@@ -1,0 +1,13 @@
+# Mozilla's Web Compatibility Interventions add-on (webcompat@mozilla.org), bundled in Krunk for
+# Android 0.17.0 as a built-in extension, the way Firefox for Android ships it: site fixes (user
+# agent overrides, CSS and JS interventions) for sites that break on Gecko for Android. MPL-2.0.
+# Taken unmodified from the assets/extensions/webcompat/ folder of Mozilla's Android Components
+# AAR org.mozilla.components:feature-webcompat (the release matching GeckoView 160).
+# android/scripts/update-webcompat.sh fetches and checks it; the Gradle build fails on a mismatch.
+# To move on: change WEBCOMPAT_VERSION and WEBCOMPAT_AAR, run `update-webcompat.sh --pin`, check the
+# add-on's manifest version (WEBCOMPAT_ADDON_VERSION) and that it loads on the pinned GeckoView.
+WEBCOMPAT_VERSION=160.0.1
+WEBCOMPAT_ID=webcompat@mozilla.org
+WEBCOMPAT_ADDON_VERSION=160.4.0
+WEBCOMPAT_AAR=https://maven.mozilla.org/maven2/org/mozilla/components/feature-webcompat/160.0.1/feature-webcompat-160.0.1.aar
+WEBCOMPAT_SHA256=ada008b9b2e389026da3defd9d6d65a4efa628fadd2b02af41031e7697caa59d

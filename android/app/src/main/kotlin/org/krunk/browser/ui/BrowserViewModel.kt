@@ -5,6 +5,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -322,8 +323,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goTo(url: String) {
+        // 0.17.0: the input history learns the pick (never in private tabs); the visit is typed.
+        val typed = _typed.value
+        if (activeTab.value?.private != true && typed.isNotBlank()) {
+            viewModelScope.launch(Dispatchers.IO) { runCatching { core.store.omniboxPick(typed, url) } }
+        }
         stopEditing()
-        tabs.navigate(url)
+        tabs.navigatePicked(url)
     }
 
     // ----- find in page -----

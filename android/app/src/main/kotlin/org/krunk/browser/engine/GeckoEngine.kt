@@ -13,6 +13,7 @@ import org.krunk.browser.engine.permissions.SitePermissions
 import org.krunk.ffi.AndroidSettings
 import org.krunk.ffi.ThemeMode
 import org.krunk.ffi.effectiveUserAgent
+import org.krunk.ffi.engineStripList
 import org.krunk.ffi.siteIsRegistrable
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
@@ -74,6 +75,10 @@ class GeckoEngine(
                     .antiTracking(ContentBlocking.AntiTracking.NONE)
                     .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
                     .cookieBehaviorPrivateMode(ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS)
+                    // 0.17.0: Firefox's bounce-tracking protection (needs no list).
+                    .bounceTrackingProtectionMode(
+                        ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED,
+                    )
                     .build(),
             )
         // Before the engine starts: nothing of an earlier Remote Settings sync may be left for it
@@ -113,6 +118,33 @@ class GeckoEngine(
         runtime.autocompleteStorageDelegate = logins.storage
         blocker = BlockerController(runtime, blockerHost, vpnAtStart = vpnPrefs.isNotEmpty())
         blocker.start()
+        installWebCompat()
+    }
+
+    /**
+     * 0.17.0: Mozilla's web-compat add-on (site fixes for Gecko on Android, as Firefox for Android
+     * ships it; pinned in android/webcompat.lock). It fetches nothing itself: its update path is
+     * Remote Settings, off unless "Update automatically" is on, and krunk-guard gates the rest.
+     * Allowed in private tabs too (it keeps no data).
+     */
+    private fun installWebCompat() {
+        val controller = runtime.webExtensionController
+        controller.ensureBuiltIn(WEBCOMPAT_URI, BuildConfig.WEBCOMPAT_ID).accept(
+            { ext ->
+                if (ext == null) {
+                    Log.w(KrunkApp.TAG, "web-compat add-on: not installed")
+                    return@accept
+                }
+                Log.i(KrunkApp.TAG, "web-compat add-on ${ext.metaData.version} ready")
+                if (!ext.metaData.allowedInPrivateBrowsing) {
+                    controller.setAllowedInPrivateBrowsing(ext, true).accept(
+                        { },
+                        { e -> Log.w(KrunkApp.TAG, "web-compat add-on: private tabs not allowed", e) },
+                    )
+                }
+            },
+            { e -> Log.w(KrunkApp.TAG, "web-compat add-on: install failed", e) },
+        )
     }
 
     val icons: IconsExtension by lazy { IconsExtension(runtime) }
@@ -150,7 +182,37 @@ class GeckoEngine(
             rs.fontSizeFactor = (settings.textScale * settings.defaultZoom).toFloat().coerceIn(0.5f, 3f)
         }
         rs.forceUserScalableEnabled = settings.forceZoom
+        applyPrivacy(
+            EnginePrivacy.from(
+                stripTrackingParams = settings.stripTrackingParams,
+                strictProtection = settings.strictProtection,
+                sendGpc = settings.sendGpc,
+                stripList = stripList,
+            ),
+        )
         blocker.settingsChanged(settings)
+    }
+
+    /** Krunk's tracking-parameter list for the engine's query stripping (from the core). */
+    private val stripList: List<String> by lazy { engineStripList() }
+
+    /** What [EnginePrivacy] says, into the runtime (0.17.0). */
+    private fun applyPrivacy(p: EnginePrivacy) {
+        val rs = runtime.settings
+        val cb = rs.contentBlocking
+        cb.setBounceTrackingProtectionMode(p.bounceTrackingMode)
+        cb.setQueryParameterStrippingStripList(*p.stripList.toTypedArray())
+        cb.setQueryParameterStrippingEnabled(p.stripEnabled)
+        cb.setQueryParameterStrippingPrivateBrowsingEnabled(p.stripPrivate)
+        rs.setFingerprintingProtection(p.fingerprintingNormal)
+        rs.setFingerprintingProtectionPrivateBrowsing(p.fingerprintingPrivate)
+        rs.setGlobalPrivacyControl(p.globalPrivacyControl)
+        Log.i(
+            KrunkApp.TAG,
+            "engine privacy: bounce=${cb.bounceTrackingProtectionMode} strip=${cb.queryParameterStrippingEnabled}/" +
+                "${cb.queryParameterStrippingPrivateBrowsingEnabled} (${p.stripList.size} names) " +
+                "fpp=${rs.fingerprintingProtection}/${rs.fingerprintingProtectionPrivateBrowsing} gpc=${p.globalPrivacyControl}",
+        )
     }
 
     /**
@@ -223,3 +285,5 @@ suspend fun <T> GeckoResult<T>.await(): T? = suspendCancellableCoroutine { cont 
         },
     )
 }
+
+private const val WEBCOMPAT_URI = "resource://android/assets/extensions/webcompat/"

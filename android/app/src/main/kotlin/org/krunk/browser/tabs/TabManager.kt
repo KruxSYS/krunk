@@ -50,6 +50,7 @@ import org.krunk.ffi.KvEntry
 import org.krunk.ffi.StartupMode
 import org.krunk.ffi.TabEffect
 import org.krunk.ffi.TabModel
+import org.krunk.ffi.VisitKind
 import org.krunk.ffi.displayUrl
 import org.krunk.ffi.inputToUrl
 import org.krunk.ffi.internalPage
@@ -414,6 +415,7 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
     // ----- memory policy -----
 
     private fun startMemoryPolicy() {
+        startInterestTicker()
         scope.launch {
             core.settings.settings.collect { s ->
                 // The user-agent setting reaches the open tabs too (their next load uses it).
@@ -650,7 +652,45 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
     fun navigateTyped(text: String) {
         val template = core.settings.searchTemplate
         val url = inputToUrl(text, template)
+        markNextVisitTyped()
         navigate(url)
+    }
+
+    /** A row picked in the address bar (0.17.0): loaded like typed text, and counted as typed. */
+    fun navigatePicked(url: String) {
+        markNextVisitTyped()
+        navigate(url)
+    }
+
+    // ----- 0.17.0: how visits were made, and interesting visits (the address bar's ranking) -----
+
+    /** Tabs whose next recorded visit was typed in (or picked from) the address bar. */
+    private val typedNext = HashSet<UInt>()
+
+    /** The history visit each tab shows now, and how long it has been in front (ms). */
+    private val visitIds = HashMap<UInt, Long>()
+    private val frontMs = HashMap<UInt, Long>()
+
+    private fun markNextVisitTyped() {
+        activeId.value?.let { typedNext += it }
+    }
+
+    /** Every 15 s while Krunk is in front: the active tab's page gains the time; a minute in all makes its visit interesting. */
+    private fun startInterestTicker() {
+        scope.launch {
+            while (true) {
+                delay(INTEREST_TICK_MS)
+                if (inBackground) continue
+                val id = activeId.value ?: continue
+                val visit = visitIds[id] ?: continue
+                val total = (frontMs[id] ?: 0L) + INTEREST_TICK_MS
+                frontMs[id] = total
+                if (total >= INTERESTING_MS) {
+                    visitIds.remove(id)
+                    launch(persist) { runCatching { core.store.markVisitInteresting(visit) } }
+                }
+            }
+        }
     }
 
     /** Loads a URL in the active tab (internal pages become native screens). */
@@ -868,10 +908,15 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
         // without one and the title event fills it in.
         val title = if (session.current.url == url) session.current.title else ""
         val ts = nowMs()
+        val kind = if (typedNext.remove(session.id)) VisitKind.TYPED else VisitKind.LINK
+        visitIds.remove(session.id)
+        frontMs[session.id] = 0L
         // One writer for history rows: a visit and the title that follows land in that order.
         scope.launch(persist) {
-            runCatching { core.store.recordVisit(stored, title, ts) }
+            val visit = runCatching { core.store.recordVisitAs(stored, title, ts, kind) }
                 .onFailure { Log.w(KrunkApp.TAG, "a visit could not be recorded", it) }
+                .getOrNull()
+            if (visit != null) scope.launch { visitIds[session.id] = visit }
         }
     }
 
@@ -1105,3 +1150,9 @@ class TabManager(context: Context, val core: KrunkCore, val engine: GeckoEngine)
         const val STATE_SAVE_DELAY_MS = 3000L
     }
 }
+
+/** How often the interesting-visit ticker counts time in front (ms). */
+private const val INTEREST_TICK_MS = 15_000L
+
+/** In front this long, a visit is interesting (core::frecency::INTERESTING_MS). */
+private const val INTERESTING_MS = 60_000L

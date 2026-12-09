@@ -1,0 +1,21 @@
+<!doctype html><title>Sign up (rules)</title>
+<body style="font:20px sans-serif;padding:30px">
+<h1>Create an account</h1>
+<form action="/done" method="post" onsubmit="return false">
+  <p><label>Email <input type="email" name="email" autocomplete="username" value="vm@example.test"></label></p>
+  <p><label>Password <input id="pw" type="password" name="password" autocomplete="new-password" maxlength="12"
+     passwordrules="minlength: 10; maxlength: 14; required: digit; required: [-!]; allowed: lower, upper;"></label></p>
+  <p><label>Repeat <input id="pw2" type="password" name="password2" autocomplete="new-password" maxlength="12"></label></p>
+  <p><button>Sign up</button></p>
+</form>
+<p id="check"></p>
+<script>
+// Shows whether the filled password satisfies the field's rules (minlength 10, maxlength 12 from
+// the attribute and maxlength, a digit, one of - or !, otherwise only letters).
+setInterval(() => {
+  const v = document.getElementById('pw').value;
+  if (!v) return;
+  const ok = v.length >= 10 && v.length <= 12 && /[0-9]/.test(v) && /[-!]/.test(v) && /^[A-Za-z0-9!-]+$/.test(v);
+  document.getElementById('check').textContent = 'length ' + v.length + ', digit ' + /[0-9]/.test(v) + ', -/! ' + /[-!]/.test(v) + ' => ' + (ok ? 'SATISFIES the rules' : 'DOES NOT satisfy');
+}, 300);
+</script>

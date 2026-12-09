@@ -52,6 +52,19 @@ Everything applies live except the "all third-party cookies" script switch (rest
 Settings from 0.5 migrate: the default toggles become Standard; a changed toggle becomes a
 Custom configuration with the same effect.
 
+## Clean links and HTTPS-First (0.35.0)
+
+- **Copy clean link** (`core/src/cleanlink.rs`): a copied link loses the navigation list's
+  parameters (above) and those of Firefox's strip-on-share list
+  (`assets/strip-on-share/StripOnShare.json`, MPL-2.0, pinned in `strip-on-share.lock`; 254
+  parameters, global and per site). Stripping on share can go further than on navigation, since
+  no page can break. Firefox's LGPL list is not used.
+- **HTTPS-First** (`core/src/https_first.rs`): every top-level `http://` navigation to a public
+  host is tried over https first, with a fallback to http after a connection or certificate
+  error, a redirect back to http, or no answer within 2.2 s (Firefox's
+  `dom.security.https_only_fire_http_request_background_timer_ms`). Exceptions are remembered
+  per session, and permanently after a fallback in a second session; they are site data.
+
 ## Embedded content (0.28.0)
 
 Code: `core/src/embeds.rs` (pure, unit-tested), hooked into `TabPolicy::check`

@@ -50,6 +50,8 @@ android/app/build/
 android/app/src/main/assets/wallpapers/
 # uBlock Origin, unpacked from the XPI pinned in android/ubo.lock at build time
 android/app/src/main/assets/extensions/ublock0/
+# Mozilla's web-compat add-on, unpacked from the AAR pinned in android/webcompat.lock (0.17.0)
+android/app/src/main/assets/extensions/webcompat/
 android/.kotlin/
 *.apk
 *.aab

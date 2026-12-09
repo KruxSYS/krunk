@@ -1,0 +1,107 @@
+#!/bin/bash
+# Krunk 0.35.0 smoke on the Windows VM (never Wine): the address bar's ranking, Switch to tab and
+# @tabs, Shift+Delete, input history, HTTPS-First, Copy clean link and site password rules.
+#   scripts/vm-0350/smoke.sh deploy [APP] [DIST]   copy DIST (default target/fast-dist: the pass needs
+#                                     the DevTools port of a test build) to C:\pipeline\krunk\APP
+#                                     (default app350f) and this folder to v0350
+#   scripts/vm-0350/smoke.sh run [APP]  the pass, (a)–(g) of the 0.35.0 brief
+#   scripts/vm-0350/smoke.sh release [APP]  the release build (deploy app350r dist first): start, by eye
+# In-app update (separate, the installed copy with its real profile): update.ps1 through run.sh,
+#   -Phase find / -Phase click -X -Y / -Phase wait (as in 0.31.0).
+# Output: C:\pipeline\krunk\v0350\shots (pulled to .pipeline/evidence-0.35.0/vm), CDP state on stdout.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$here/../..
+ev=$root/../.pipeline/evidence-0.35.0/vm
+mkdir -p "$ev"
+R() { "$here/run.sh" "$@"; }
+D() { node "$here/d0350.mjs" "$@"; }
+A() { R act.ps1 "$@"; }
+at() { local p; p=$(D rect "$1"); [ "$p" = none ] && { echo "!! $1 not visible"; return 1; }; echo "-Cx ${p% *} -Cy ${p#* }"; }
+log() { echo "== $*"; }
+tunnel() {
+  # Only real ssh processes (pgrep -f also matches the agent running this harness).
+  for p in $(pgrep -x ssh || true); do
+    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '-L 19870:127.0.0.1:9222' && kill "$p" 2>/dev/null
+  done
+  ssh -f -N -o ExitOnForwardFailure=yes -L 19870:127.0.0.1:9222 windows </dev/null >/dev/null 2>&1
+  for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:19870/json/version >/dev/null && return 0; sleep 1; done
+  echo "!! no CDP"
+}
+case "${1:-run}" in
+deploy)
+  app=${2:-app350f}; dist=${3:-$root/target/fast-dist}
+  if [ ! -f "$dist/Krunk-win-x64.zip" ] || [ "$dist/Krunk-win-x64/Krunk.dll" -nt "$dist/Krunk-win-x64.zip" ]; then
+    rm -f "$dist/Krunk-win-x64.zip"; (cd "$dist" && zip -qr Krunk-win-x64.zip Krunk-win-x64)
+  fi
+  ssh windows "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:/pipeline/krunk/$app" || true
+  ssh windows "if (-not (Test-Path C:/pipeline/krunk/app300)) { exit 1 }; Copy-Item -Recurse C:/pipeline/krunk/app300 C:/pipeline/krunk/$app"
+  KRUNK_APP=$app KRUNK_DIST=$dist "$root/scripts/vm.sh" deploy
+  ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0350 | Out-Null"
+  for f in start.ps1 act.ps1 shot.ps1 update.ps1 setprof.py seed.py a.html b.html pw.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0350/$f"; done
+  ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0350/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0350 | Select-Object Name"
+  ;;
+run)
+  APP=${2:-app350f}
+  U=http://127.0.0.1:18115
+  ssh windows "Get-Process firefox -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+  log "(a) seeded history: a site visited daily this week vs an old one with 200 visits"
+  R start.ps1 -App "$APP" -Prof t1 -Dev -Seed
+  tunnel
+  A -Keys '^l' -Text "'site'" -Name a-ranking
+  D rows
+  A -Keys "'{ESC}' '{ESC}'"
+  log "(b) Switch to tab, and @tabs"
+  A -Keys '^l' -Type "$U/a.html"
+  A -Keys '^t' -Text "'Page A'" -Wait 1500 -Name b1-switch-to-tab
+  D rows
+  A -Keys "'{ESC}' ^a" -Text "'@tabs page'" -Name b2-tabs-mode
+  D address; D rows
+  A -Keys "'{ESC}' '{ESC}' '{ESC}'"
+  log "(c) Shift+Delete removes a history row"
+  A -Keys '^l' -Text "'dailysite'" -Name c0-before
+  D rows; D address
+  A -Keys '+{DEL}' -Wait 1500 -Name c1-after-shift-delete
+  D rows
+  A -Keys "'{ESC}' '{ESC}'"
+  log "(d) input history: the pick for a prefix ranks first next time"
+  A -Keys '^l' -Type "$U/b.html"
+  A -Keys '^l' -Type "$U/a.html"
+  A -Keys '^l' -Text "'127'" -Name d0-first-time
+  D rows; D address
+  D pclick 'Page B'; sleep 3
+  A -Keys '^t' -Text "'127'" -Wait 1500 -Name d1-next-time
+  D rows; D address
+  A -Keys "'{ESC}' '{ESC}'"
+  log "(e) HTTPS-First: neverssl.com falls back to http, http://example.com loads over https"
+  A -Keys '^l' -Type 'neverssl.com' -Wait 6000 -Name e1-neverssl
+  D address; D tabs
+  A -Keys '^l' -Type 'http://example.com' -Wait 4000 -Name e2-example
+  D address; D tabs
+  log "(f) Copy clean link"
+  A -Keys '^l' -Type "'$U/a.html?ymid=123&id=1'" -Wait 2000
+  D address
+  # shellcheck disable=SC2046
+  A $(at '#address') -Right -Wait 1200 -Name f0-menu
+  D popup; D pclick 'Copy clean link'; sleep 1
+  A -Keys '^l ^v' -Name f1-pasted
+  D address
+  A -Keys "'{ESC}' '{ESC}'"
+  log "(g) a generated password on a page with passwordrules and maxlength"
+  A -Keys '^l' -Type "$U/pw.html" -Wait 2500
+  D pval pw.html "(document.getElementById('pw').focus(), 'focused')"; sleep 2
+  A -Name g0-offer
+  D popup; D pclick 'Use a strong password'; sleep 2
+  A -Name g1-filled
+  D pval pw.html "document.getElementById('check').textContent + ' | value ' + document.getElementById('pw').value.replace(/./g, (c) => /[0-9]/.test(c) ? '9' : /[-!]/.test(c) ? c : 'a')"
+  log "krunk.log"
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t1/Krunk/krunk.log -Pattern 'https-first|address bar|clean link|password gen|passgen|rules' | Select-Object -Last 30 | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-lines.txt"
+  scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
+  ls "$ev"
+  ;;
+release)
+  R start.ps1 -App "${2:-app350r}" -Prof r1 -Url http://127.0.0.1:18115/a.html
+  A -Name r-fresh
+  scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
+  ;;
+esac

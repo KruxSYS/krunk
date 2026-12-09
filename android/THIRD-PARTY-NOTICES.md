@@ -28,6 +28,9 @@ licences (`app/src/main/kotlin/org/krunk/browser/ui/settings/Licenses.kt`); a un
 | LZ4 | BSD-2-Clause | Compression library inside OpenVPN 3 Core (lz4-sys bindings: MIT) | https://github.com/lz4/lz4 |
 | rustls and ring | Apache-2.0 OR ISC OR MIT (rustls); Apache-2.0 AND ISC (ring) | TLS and cryptography for OpenVPN's control channel | https://github.com/rustls/rustls |
 | webpki-roots | CDLA-Permissive-2.0 | Mozilla's root certificates as a Rust crate, linked with rustls | https://github.com/rustls/webpki-roots |
+| Web Compatibility Interventions (`webcompat@mozilla.org`, 0.17.0) | MPL-2.0 | Mozilla's site fixes for Gecko on Android, as Firefox for Android ships it; built-in extension | https://github.com/mozilla-firefox/firefox/tree/main/browser/extensions/webcompat |
+| Firefox strip-on-share list (0.17.0) | MPL-2.0 | "Copy clean link": the tracking parameters to remove from shared links (in `libkrunk_ffi.so`) | `assets/strip-on-share/` in the repository |
+| Apple password-manager-resources (0.17.0) | MIT | Per-site password rules and shared-login lists compiled into the shared core (used by Krunk for Windows) | https://github.com/apple/password-manager-resources |
 | Rust crates of the shared core | MIT or Apache-2.0 unless noted | serde, serde_json, url, psl, RustCrypto argon2 and chacha20poly1305 and the rest of `Cargo.lock` | `../Cargo.lock` |
 
 ## uBlock Origin
@@ -48,6 +51,19 @@ version and the address from it at build time.
   (`css/fonts/`) and libraries (`lib/`) carry theirs.
 - Peter Lowe's list is published under the McRae General Public License; its author asks that it
   be used for non-commercial purposes only (see the README next to the list in the package).
+
+## Web Compatibility Interventions (0.17.0)
+
+Mozilla's web-compat add-on is bundled unmodified: the build downloads the Android Components AAR
+named in `webcompat.lock` (`org.mozilla.components:feature-webcompat`, the release matching the
+pinned GeckoView), checks its SHA-256 and unpacks its `assets/extensions/webcompat/` folder into
+the APK at the same path. Version, address and digest are in `webcompat.lock`.
+
+- Copyright Mozilla and contributors. Licence: Mozilla Public License 2.0
+  (https://mozilla.org/MPL/2.0/); every file carries its licence header. Source of exactly this
+  version: `browser/extensions/webcompat/` at the matching Firefox release tag.
+- Krunk installs it as a built-in extension and does not change it. Its own update path (Remote
+  Settings) stays off unless "Update automatically" is on.
 
 ## In-browser VPN (0.10.0)
 

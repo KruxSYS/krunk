@@ -52,6 +52,7 @@
     <string name="ctx_open_new_tab">Open in new tab</string>
     <string name="ctx_open_private_tab">Open in private tab</string>
     <string name="ctx_copy_link">Copy link</string>
+    <string name="ctx_copy_clean_link">Copy clean link</string>
     <string name="ctx_share_link">Share link</string>
     <string name="ctx_copy_link_text">Copy link text</string>
     <string name="ctx_download_link">Download link</string>

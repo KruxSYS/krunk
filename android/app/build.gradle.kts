@@ -97,6 +97,36 @@ val unpackUbo = tasks.register<Sync>("unpackUbo") {
     into(uboDst)
 }
 
+// 0.17.0: Mozilla's web-compat add-on (webcompat@mozilla.org), as Firefox for Android ships it:
+// the AAR pinned in ../webcompat.lock is fetched and hash-checked by scripts/update-webcompat.sh,
+// and its assets/extensions/webcompat/ folder is unpacked unmodified into the app's assets
+// (git-ignored). KRUNK_WEBCOMPAT_LOCK / KRUNK_WEBCOMPAT_CACHE: see the script.
+val webcompatLock = file(System.getenv("KRUNK_WEBCOMPAT_LOCK") ?: rootDir.resolve("webcompat.lock").path)
+val webcompatProps = Properties().apply { webcompatLock.inputStream().use { load(it) } }
+val webcompatVersion: String = webcompatProps.getProperty("WEBCOMPAT_VERSION")
+val webcompatAarUrl: String = webcompatProps.getProperty("WEBCOMPAT_AAR")
+val webcompatCacheDir = System.getenv("KRUNK_WEBCOMPAT_CACHE") ?: "${System.getProperty("user.home")}/.cache/krunk/webcompat"
+val webcompatAar = file("$webcompatCacheDir/$webcompatVersion/${webcompatAarUrl.substringAfterLast('/')}")
+val webcompatDst = layout.projectDirectory.dir("src/main/assets/extensions/webcompat")
+
+val verifyWebcompat = tasks.register<Exec>("verifyWebcompat") {
+    group = "build"
+    description = "Fetches the pinned web-compat AAR if needed and checks its SHA-256 against webcompat.lock"
+    commandLine("bash", rootDir.resolve("scripts/update-webcompat.sh").path, "--check")
+}
+
+val unpackWebcompat = tasks.register<Sync>("unpackWebcompat") {
+    group = "build"
+    description = "Unpacks the web-compat add-on from the checked AAR into the app assets, unmodified"
+    dependsOn(verifyWebcompat)
+    from({ zipTree(webcompatAar) }) {
+        include("assets/extensions/webcompat/**")
+        eachFile { path = path.removePrefix("assets/extensions/webcompat/") }
+        includeEmptyDirs = false
+    }
+    into(webcompatDst)
+}
+
 abstract class CheckUboInApkTask : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
@@ -327,6 +357,8 @@ android {
         buildConfigField("String", "UBO_VERSION", "\"$uboVersion\"")
         buildConfigField("String", "UBO_ID", "\"${uboProps.getProperty("UBO_ID")}\"")
         buildConfigField("String", "UBO_SOURCE_URL", "\"$uboXpiUrl\"")
+        buildConfigField("String", "WEBCOMPAT_ID", "\"${webcompatProps.getProperty("WEBCOMPAT_ID")}\"")
+        buildConfigField("String", "WEBCOMPAT_VERSION", "\"${webcompatProps.getProperty("WEBCOMPAT_ADDON_VERSION")}\"")
         // 0.15.0: whether the Google Cast sender SDK is in this build (see noGms above).
         buildConfigField("boolean", "CAST_SDK", (!noGms).toString())
     }
@@ -475,7 +507,7 @@ tasks.register<JavaExec>("ktlintFormat") {
 }
 
 tasks.named("preBuild") {
-    dependsOn(copyWallpapers, unpackUbo)
+    dependsOn(copyWallpapers, unpackUbo, unpackWebcompat)
 }
 
 // The krunk-guard extension's rewriter (which requests are cleaned of tracking parameters, the

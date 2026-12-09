@@ -232,6 +232,36 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
     until Krunk closes (private: the last private tab). The page's request is only accepted when
     it matches the error the tab really hit. Settings → Privacy & security → Certificate
     exceptions lists and removes them.
+  - **Ranking (0.35.0):** history rows are ranked by frecency, as in Firefox: the 10 most recent
+    visits of a page each count by how you got there (typed or bookmarked 100, a link 50, a page
+    that only passed you on 20; twice as much when the page stayed in front for a minute) and
+    halve every 30 days. A site you use daily now beats one you used a lot months ago. What you
+    pick for what you typed (input history) comes first the next time, and completes the bar
+    even when it is a deeper page. The history, picks and scores stay on this computer (sync
+    carries the visits only, as before).
+  - **Switch to tab (0.35.0):** a matching page open in a tab is listed with "Switch to tab"
+    (at most two; a private window lists only its private tabs). Choosing it goes to that tab,
+    in whichever window, and closes the new tab page you typed in if it was untouched. With sync
+    on, up to two tabs open on your other devices are listed with the device's name (from the
+    last sync; nothing is fetched while you type).
+  - **Modes (0.35.0):** `@tabs`, `@bookmarks` or `@history` followed by a space becomes a chip:
+    only open tabs, bookmarks or history are listed, without a search row; `@tabs` alone lists
+    every tab. Enter takes the first row. Backspace at the start or Esc removes the chip.
+  - **Removing a row (0.35.0):** the × of a history row, or Shift+Delete on a highlighted history
+    row, deletes that page from the history (all its visits, on every synced device, as on
+    `krunk://history`).
+  - **Copy clean link (0.35.0):** in a link's menu and the address bar's menu: the address
+    without the parameters that only say who shared it (Krunk's tracking list plus Firefox's
+    strip-on-share list, with per-site sets for Amazon, LinkedIn, Facebook, Spotify and more).
+  - **HTTPS-First (0.35.0, Settings → Privacy & security, on by default):** a page asked for
+    over `http://` on a public host (a link, a typed address) is loaded over `https://` first.
+    If that fails with a connection or certificate error, redirects back to http, or gives no
+    answer within 2.2 seconds, Krunk loads it over http once and remembers the site for the
+    session; when it happens again in a later session, for good. Local names and addresses
+    (`localhost`, `.local`, `.lan`, `.internal`, private IPs, single names) are never upgraded.
+    Clearing cookies and site data (or clear-on-exit with cookies) forgets these sites. An
+    address typed without a scheme always gets this fallback. HTTPS-only mode, when on, stays
+    stricter (its warning page instead of a fallback).
   - **Inline completion (0.6.0):** a visited address that starts with what you type is completed
     after the caret and selected. Since 0.7.2 typing on along it keeps it in place: the bar never
     shows only the typed letters or empties between keystrokes. Backspace or Delete removes the
@@ -431,6 +461,14 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
 - **Passwords:**
   - When you sign in to a site, Krunk asks "Save password?". The first save asks you to
     create the vault with a master password.
+  - **Strong passwords that fit (0.35.0):** "Use a strong password" follows the site's rules:
+    Apple's list of about 480 sites' password rules (length, required and allowed characters,
+    repeats), the form's own `passwordrules` attribute and the field's length limit, whichever
+    is stricter. Without rules it is the usual generator.
+  - **Related sites (0.35.0):** sites that share one account (Apple's shared-credentials list,
+    such as the Envato sites or aa.com and americanairlines.com; https only) offer each other's
+    logins when the page has none of its own, in a row marked "related site". They are filled
+    only when you choose that row.
   - **Filling:** click into a username or password field and Krunk's dropdown offers the
     matching logins: the site's own (exact origin); only when it has none, the logins saved
     for other sites of the same domain, with their host (https pages only; an http page gets

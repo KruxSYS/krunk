@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://kruxsys.com/projects/krunk/"><img src="https://img.shields.io/badge/status-stable-6fdc95?style=flat-square&labelColor=0c1016" alt="Status: stable"></a>
-  <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Windows-0.30.3-22d3ee?style=flat-square&labelColor=0c1016" alt="Windows 0.30.3"></a>
+  <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Windows-0.35.0-22d3ee?style=flat-square&labelColor=0c1016" alt="Windows 0.35.0"></a>
   <a href="https://krunk.kruxsys.com/download"><img src="https://img.shields.io/badge/Android-0.16.1%20preview-ffb547?style=flat-square&labelColor=0c1016" alt="Android 0.16.1 preview"></a>
   <a href="https://kruxsys.com/projects/krunk/"><img src="https://img.shields.io/badge/project%20page-kruxsys.com-22d3ee?style=flat-square&labelColor=0c1016" alt="Project page on kruxsys.com"></a>
   <a href="https://kruxsys.com/"><img src="https://img.shields.io/badge/by-KruxSYS-22d3ee?style=flat-square&labelColor=0c1016" alt="KruxSYS"></a>
@@ -57,7 +57,7 @@ updates and the end-to-end encrypted account sync.
 
 - **Tabs and windows**: tabs and private tabs in as many windows as you like; drag tabs between windows, tab
   previews, session restore and background-tab sleep to save memory.
-- **History and bookmarks**: a bookmarks bar with folders, and an address bar with suggestions and inline completion.
+- **History and bookmarks**: a bookmarks bar with folders, and an address bar that ranks by frecency, learns what you pick, switches to open tabs, searches `@tabs`/`@bookmarks`/`@history`, and copies clean links.
 - **New-tab page**: your most-visited sites, built-in wallpapers and your own colours.
 - **Ad and tracker blocking**, built in, with your own filters and filter lists.
 - **Password vault**: encrypted logins and payment cards, strong-password suggestions and an optional recovery phrase.

@@ -48,6 +48,33 @@ const TRACKING_PARAMS: &[&str] = &[
 /// Parameter-name prefixes that are always tracking (`utm_source`, ...).
 const TRACKING_PREFIXES: &[&str] = &["utm_", "pk_", "piwik_", "mtm_", "hmb_"];
 
+/// Exact names for the prefixes, for engines that match whole names only (Krunk for Android
+/// passes them to GeckoView's query stripping, 0.17.0).
+const PREFIXED_NAMES: &[&str] = &[
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id", "utm_name",
+    "utm_cid", "utm_reader", "utm_referrer", "utm_social", "utm_social-type", "utm_brand",
+    "utm_place", "utm_pubreferrer", "utm_swu", "utm_viz_id", "utm_campaignid", "utm_creative",
+    "utm_keyword", "utm_channel", "utm_emcid", "utm_emmid", "utm_serial", "utm_session",
+    "utm_siteid", "utm_supplier", "utm_userid", "utm_umguk", "utm_affiliate", "utm_ad",
+    "utm_product", "pk_campaign", "pk_kwd", "pk_keyword", "pk_source", "pk_medium", "pk_content",
+    "pk_cid", "piwik_campaign", "piwik_kwd", "piwik_keyword", "mtm_campaign", "mtm_keyword",
+    "mtm_source", "mtm_medium", "mtm_content", "mtm_cid", "mtm_group", "mtm_placement",
+    "hmb_campaign", "hmb_medium", "hmb_source",
+];
+
+/// The navigation list as whole parameter names, for GeckoView's query stripping (Krunk for
+/// Android 0.17.0): every name above except `si` (a share id only on YouTube and Spotify; the
+/// engine's list applies to every site) and the prefixes spelled out.
+pub fn engine_strip_list() -> Vec<String> {
+    TRACKING_PARAMS
+        .iter()
+        .copied()
+        .filter(|p| *p != "si")
+        .chain(PREFIXED_NAMES.iter().copied())
+        .map(str::to_string)
+        .collect()
+}
+
 /// Hosts where a generic-looking parameter is actually functional and must be
 /// kept (`si` is used by some sites as a session id).
 fn param_is_tracking(host: &str, name: &str) -> bool {
@@ -452,6 +479,18 @@ fn https_only_interstitial(http: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_strip_list_spells_out_prefixes_and_leaves_si() {
+        let l = engine_strip_list();
+        assert!(l.contains(&"fbclid".to_string()) && l.contains(&"utm_source".to_string()));
+        assert!(!l.contains(&"si".to_string()));
+        assert!(l.iter().all(|n| param_is_tracking("example.com", n)), "every name is one the navigation list strips");
+        let mut d = l.clone();
+        d.sort();
+        d.dedup();
+        assert_eq!(d.len(), l.len(), "no duplicates");
+    }
 
     #[test]
     fn searching_the_selection_and_view_source() {

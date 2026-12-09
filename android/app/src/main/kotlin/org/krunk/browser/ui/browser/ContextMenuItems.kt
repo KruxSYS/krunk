@@ -8,6 +8,7 @@ enum class ContextAction {
     OPEN_NEW_TAB,
     OPEN_PRIVATE_TAB,
     COPY_LINK,
+    COPY_CLEAN_LINK,
     SHARE_LINK,
     COPY_LINK_TEXT,
     DOWNLOAD_LINK,
@@ -43,6 +44,8 @@ fun contextActions(target: ContextTarget, privateTab: Boolean): List<ContextActi
             if (!privateTab) out += ContextAction.OPEN_PRIVATE_TAB
         }
         out += ContextAction.COPY_LINK
+        // 0.17.0: the address without tracking parameters (web links only).
+        if (open) out += ContextAction.COPY_CLEAN_LINK
         out += ContextAction.SHARE_LINK
         if (!target.copyableText.isNullOrEmpty()) out += ContextAction.COPY_LINK_TEXT
         if (open) out += ContextAction.DOWNLOAD_LINK

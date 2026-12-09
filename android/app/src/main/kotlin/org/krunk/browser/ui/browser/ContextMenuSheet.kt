@@ -94,6 +94,7 @@ private fun describe(action: ContextAction): Pair<String, ImageVector> = when (a
     ContextAction.OPEN_NEW_TAB -> stringResource(R.string.ctx_open_new_tab) to Icons.AutoMirrored.Outlined.OpenInNew
     ContextAction.OPEN_PRIVATE_TAB -> stringResource(R.string.ctx_open_private_tab) to Icons.Outlined.Masks
     ContextAction.COPY_LINK -> stringResource(R.string.ctx_copy_link) to Icons.Outlined.Link
+    ContextAction.COPY_CLEAN_LINK -> stringResource(R.string.ctx_copy_clean_link) to Icons.Outlined.Link
     ContextAction.SHARE_LINK -> stringResource(R.string.ctx_share_link) to Icons.Outlined.Share
     ContextAction.COPY_LINK_TEXT -> stringResource(R.string.ctx_copy_link_text) to Icons.Outlined.ContentCopy
     ContextAction.DOWNLOAD_LINK -> stringResource(R.string.ctx_download_link) to Icons.Outlined.Download

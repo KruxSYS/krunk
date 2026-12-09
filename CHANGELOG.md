@@ -3,6 +3,37 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.35.0 — 2026-12-10
+
+- **A smarter address bar.**
+  - Suggestions now favour the sites you use now, not the ones you visited a lot long ago. A site
+    you open every day this week comes before one you used hundreds of times last spring. Pages
+    you typed or bookmarked, and pages you stayed on for a while, count more.
+  - Krunk remembers what you pick for what you type. Type the same letters again and that page
+    comes first, and is completed in the bar.
+  - **Switch to tab:** a page that is already open in a tab shows "Switch to tab". Choosing it
+    takes you to that tab instead of opening the page a second time. Private windows only see
+    private tabs.
+  - Tabs open on your other devices (with sync on) are suggested too, with the device's name.
+  - Type `@tabs`, `@bookmarks` or `@history` and a space to search only your open tabs, your
+    bookmarks or your history.
+  - Remove a page from your history right from the list: point at it and click ×, or highlight it
+    and press Shift+Delete.
+- **HTTPS first.** Krunk now tries the secure HTTPS version of every site first, also for plain
+  `http://` links. If a site has no working HTTPS, Krunk falls back to HTTP and remembers that
+  site. An address you type without `https://` no longer fails on a site that only has HTTP.
+  Settings → Privacy & security → "HTTPS-First" (on by default). HTTPS-only mode works as
+  before.
+- **Copy clean link.** Right-click a link, or the address bar, and choose "Copy clean link" to copy
+  the address without the tracking parts that tell a site who shared it (`utm_…`, `fbclid`,
+  Amazon's and LinkedIn's referral codes and many more). It uses Firefox's share list.
+- **Strong passwords that sites accept.** Generated passwords now follow each site's own rules
+  (length, required characters, allowed symbols) for about 480 sites, and the rules a sign-up
+  form states itself. A site that limits passwords to 12 characters gets one that fits.
+- **Logins of related sites.** A login saved for one site of a group that shares accounts (for
+  example the Envato sites, or aa.com and americanairlines.com) is offered on the others, in its
+  own row marked "related site". Krunk never fills it without your click.
+
 ## 0.34.0 — 2026-12-08
 
 - **Smoother tab dragging.**

@@ -21,6 +21,7 @@ class ContextMenuItemsTest {
                 ContextAction.OPEN_NEW_TAB,
                 ContextAction.OPEN_PRIVATE_TAB,
                 ContextAction.COPY_LINK,
+                ContextAction.COPY_CLEAN_LINK,
                 ContextAction.SHARE_LINK,
                 ContextAction.COPY_LINK_TEXT,
                 ContextAction.DOWNLOAD_LINK,

@@ -37,6 +37,13 @@ pub fn https_upgrade(url: String) -> Option<String> {
 /// The URL's host (lower case), if it has one.
 /// "Copy clean link" (0.17.0): the link without the parameters that only say who shared it
 /// (Krunk's navigation list plus Firefox's strip-on-share list).
+/// The tracking parameters for GeckoView's query stripping (0.17.0): Krunk's navigation list as
+/// whole names, so the engine strips them without any list from Mozilla.
+#[uniffi::export]
+pub fn engine_strip_list() -> Vec<String> {
+    lb_core::urlclean::engine_strip_list()
+}
+
 #[uniffi::export]
 pub fn clean_link(url: String) -> String {
     lb_core::cleanlink::clean_link(&url)

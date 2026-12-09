@@ -174,6 +174,11 @@ pub struct AndroidSettings {
     pub strip_tracking_params: bool,
     /// Ad and tracker blocking as a whole (on Android: the bundled uBlock Origin enabled).
     pub adblock_enabled: bool,
+    /// "Send Global Privacy Control" (shared with Windows, off by default; 0.17.0: GeckoView's).
+    pub send_gpc: bool,
+    /// The protection level in force is Strict (read only here; set on Windows and synced).
+    /// 0.17.0: fingerprinting protection then also runs in normal tabs.
+    pub strict_protection: bool,
     // Appearance (shared)
     pub theme: ThemeMode,
     /// Default page zoom (0.25-5.0; GeckoView applies it as a text scale).
@@ -236,6 +241,8 @@ impl AndroidSettings {
             https_only: s.https_only,
             strip_tracking_params: s.strip_tracking_params,
             adblock_enabled: s.adblock_enabled,
+            send_gpc: s.send_gpc,
+            strict_protection: s.protection.effective().level == lb_core::protection::Level::Strict,
             theme: match s.theme {
                 cs::Theme::System => ThemeMode::System,
                 cs::Theme::Light => ThemeMode::Light,
@@ -295,6 +302,8 @@ impl AndroidSettings {
         s.new_tab_url = self.new_tab_url.trim().to_string();
         s.search_suggestions = self.search_suggestions;
         s.https_only = self.https_only;
+        s.send_gpc = self.send_gpc;
+        // `strict_protection` is read only: the level is chosen on Windows.
         // The core derives `strip_tracking_params` from the protection level on every load, so
         // a plain write would be undone at the next start. The toggle changes the level's own
         // choice instead: what is in force becomes a Custom configuration with this one value.
