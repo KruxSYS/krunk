@@ -271,19 +271,16 @@ impl HttpsFirst {
                     }
                     Output::Nothing
                 }
-                State::FallingBack { http } if !same_site(url, http) => Output::Nothing,
-                State::FallingBack { http } => {
-                    if url.starts_with("http://") {
-                        let h = host(http);
-                        self.state = State::Settled;
-                        h.map_or(Output::Nothing, Output::RecordException)
-                    } else {
-                        if url.starts_with("https://") {
-                            self.state = State::Settled;
-                        }
-                        Output::Nothing
-                    }
+                // While falling back only the http page counts. An https "commit" here is the
+                // stopped upgrade being reported (the engine names the typed https address as
+                // the tab's; found on the VM, 0.35.0); the site sending us on to its https is
+                // the Redirect input above.
+                State::FallingBack { http } if url.starts_with("http://") && same_site(url, http) => {
+                    let h = host(http);
+                    self.state = State::Settled;
+                    h.map_or(Output::Nothing, Output::RecordException)
                 }
+                State::FallingBack { .. } => Output::Nothing,
                 _ => Output::Nothing,
             },
         }
@@ -636,12 +633,13 @@ mod tests {
         assert_eq!(m.step(Input::Timer), Output::Nothing);
         assert_eq!(m.step(Input::Committed { url: "https://example.com/a" }), Output::Nothing);
 
-        // To https elsewhere: still falling back, then settled by the https commit.
+        // To https elsewhere: still falling back; an https commit makes no exception (and a
+        // new navigation starts over).
         let mut m = falling_back();
         assert_eq!(m.step(Input::Redirect { to: "https://www.example.com/" }), Output::Nothing);
         assert!(matches!(m.state(), State::FallingBack { .. }));
         assert_eq!(m.step(Input::Committed { url: "https://www.example.com/" }), Output::Nothing);
-        assert_eq!(m.state(), &State::Settled);
+        assert!(matches!(m.state(), State::FallingBack { .. }));
 
         // A new navigation elsewhere starts over.
         let mut m = falling_back();
@@ -661,6 +659,8 @@ mod tests {
         assert_eq!(m.step(Input::Timer), Output::FallBack("http://neverssl.com/".into()));
         assert_eq!(m.step(Input::Failed(LoadFailure::Cancelled)), Output::Nothing);
         assert_eq!(m.step(Input::Committed { url: "https://krunk.invalid/newtab.html" }), Output::Nothing);
+        // The engine reports the stopped upgrade as loaded, under the typed https address.
+        assert_eq!(m.step(Input::Committed { url: "https://neverssl.com/" }), Output::Nothing);
         assert!(matches!(m.state(), State::FallingBack { .. }));
         assert_eq!(m.step(start("http://neverssl.com/", &ex)), Output::Nothing);
         assert_eq!(

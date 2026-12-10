@@ -90,7 +90,7 @@ run)
   D address
   A -Keys "'{ESC} {ESC}'"
   log "(g) a generated password on a page with passwordrules and maxlength"
-  A -Keys '^l' -Type "$U/pw.html" -Wait 2500
+  A -Keys "'{ESC}'"; A -Keys '^l' -Type "$U/pw.html" -Wait 5000
   D pval pw.html "(document.getElementById('pw').focus(), 'focused')"; sleep 2
   A -Name g0-offer
   D popup; D pclick 'Use a strong password'; sleep 2
@@ -141,6 +141,23 @@ rerun)
   D address; D tabs
   A -Keys '^l' -Type 'neverssl.com' -Wait 8000 -Name re3-neverssl-again
   D address
+  log "(g) a generated password on a page with passwordrules and maxlength"
+  A -Keys "'{ESC}'"; A -Keys '^l' -Type "$U/pw.html" -Wait 5000
+  D pval pw.html "(document.getElementById('pw').focus(), 'focused')"; sleep 2
+  A -Name rg0-offer
+  D popup; D pclick 'Use a strong password'; sleep 2
+  A -Name rg1-filled
+  D pval pw.html "document.getElementById('check').textContent + ' | value ' + document.getElementById('pw').value.replace(/./g, (c) => /[0-9]/.test(c) ? '9' : /[-!]/.test(c) ? c : 'a')"
+  log "(h) related site: a login saved for envato.com is offered on themeforest.net (Apple's shared list)"
+  A -Keys '^l' -Type 'krunk://passwords' -Wait 3000
+  D pval passwords.html "LB.request('vaultSetup', { password: 'vm-Test-Passw0rd-35' }).catch(() => 'exists').then(() => LB.request('vaultSave', { entry: { id: null, origin: 'https://envato.com', username: 'related-user@example.test', password: 'Rel4ted-Secret!' } })).then(() => 'seeded', (e) => 'ERR ' + ((e && e.message) || e))"
+  A -Keys '^l' -Type 'https://themeforest.net/' -Wait 8000 -Name rh0-themeforest
+  R shot.ps1 -Name fw3 -Esc
+  p=$(D pval themeforest "(() => { const f = document.createElement('form'); f.innerHTML = '<input id=krunk-ru name=username autocomplete=username placeholder=email><input type=password name=password>'; f.style.cssText = 'position:fixed;top:40px;left:40px;z-index:2147483647;background:#fff;padding:24px;border:2px solid #333'; document.body.appendChild(f); const r = document.getElementById('krunk-ru').getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2); })()")
+  sh=$(D shellh); echo "field at $p, shell height $sh"
+  # The page starts under the shell (and the bookmarks bar): click the injected field like a user.
+  A -Cx "${p% *}" -Cy "$(( ${p#* } + sh ))" -Wait 2500 -Name rh1-related-row
+  D popup
   ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t2/Krunk/krunk.log -Pattern 'https-first|address bar: removed' | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-rerun.txt"
   scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
   ;;
