@@ -7,6 +7,8 @@ use crate::protocol::TabInfo;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub mod history;
+
 pub type TabId = u32;
 
 /// Maximum entries remembered for "reopen closed tab".
@@ -43,6 +45,12 @@ pub struct Tab {
     pub last_active: i64,
     /// Live but put to sleep (low memory / suspended); shown dimmed.
     pub asleep: bool,
+    /// 0.36.0: the key of the tab's saved back/forward list ([`history`]). It stays with the
+    /// tab when it moves, is unloaded or is closed and reopened, and is saved in the session.
+    pub hid: String,
+    /// 0.36.0: pinned tabs are compact, kept at the left of the strip, and never unloaded to
+    /// save memory.
+    pub pinned: bool,
 }
 
 impl Tab {
@@ -79,18 +87,25 @@ pub enum CloseMany {
     Right,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ClosedTab {
     pub url: String,
     pub title: String,
     pub index: usize,
+    /// 0.36.0: the key of its saved back/forward list (none from older versions or Android).
+    pub hid: Option<String>,
 }
 
-/// A tab as saved in the session.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A tab as saved in the session. 0.36.0 adds `hid` and `pinned`; sessions written by 0.35.0
+/// and older (only `url` and `title`) still read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SessionTab {
     pub url: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hid: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,7 +175,27 @@ impl TabModel {
         id
     }
 
+    /// How many tabs are pinned (they are always the first ones).
+    pub fn pinned_count(&self) -> usize {
+        self.tabs.iter().take_while(|t| t.pinned).count()
+    }
+
+    /// Where a tab may go: pinned tabs stay among the pinned ones, the others after them.
+    fn clamp_index(&self, index: usize, pinned: bool) -> usize {
+        let p = self.pinned_count();
+        if pinned {
+            index.min(p)
+        } else {
+            index.clamp(p, self.tabs.len())
+        }
+    }
+
     fn insert_index(&self, position: Position) -> usize {
+        let i = self.insert_index_raw(position);
+        self.clamp_index(i, false)
+    }
+
+    fn insert_index_raw(&self, position: Position) -> usize {
         match position {
             Position::End => self.tabs.len(),
             Position::AfterOpener(opener) => match self.index_of(opener) {
@@ -211,6 +246,8 @@ impl TabModel {
                 from_app: false,
                 last_active: now,
                 asleep: false,
+                hid: history::new_hid(),
+                pinned: false,
             },
         );
         let mut effects = Vec::new();
@@ -268,7 +305,12 @@ impl TabModel {
             effects.push(Effect::DestroyView(id));
         }
         if !tab.private && Page::from_url(&tab.url) != Some(Page::NewTab) {
-            self.closed.push_back(ClosedTab { url: tab.url.clone(), title: tab.title.clone(), index: idx });
+            self.closed.push_back(ClosedTab {
+                url: tab.url.clone(),
+                title: tab.title.clone(),
+                index: idx,
+                hid: Some(tab.hid.clone()),
+            });
             while self.closed.len() > CLOSED_STACK_CAP {
                 self.closed.pop_front();
             }
@@ -303,9 +345,13 @@ impl TabModel {
         self.tabs
             .iter()
             .enumerate()
-            .filter(|(i, _)| match which {
-                CloseMany::Others => *i != idx,
-                CloseMany::Right => *i > idx,
+            .filter(|(i, t)| {
+                // As in Chrome, pinned tabs stay.
+                !t.pinned
+                    && match which {
+                        CloseMany::Others => *i != idx,
+                        CloseMany::Right => *i > idx,
+                    }
             })
             .map(|(_, t)| t.id)
             .collect()
@@ -353,7 +399,7 @@ impl TabModel {
     pub fn reopen_closed(&mut self, now: i64) -> Option<(TabId, Vec<Effect>)> {
         let c = self.closed.pop_back()?;
         let id = self.alloc_id();
-        let index = c.index.min(self.tabs.len());
+        let index = self.clamp_index(c.index, false);
         self.tabs.insert(
             index,
             Tab {
@@ -369,6 +415,8 @@ impl TabModel {
                 from_app: false,
                 last_active: now,
                 asleep: false,
+                hid: c.hid.unwrap_or_else(history::new_hid),
+                pinned: false,
             },
         );
         let mut effects = vec![Effect::CreateView(id)];
@@ -380,7 +428,7 @@ impl TabModel {
     /// activates the copy.
     pub fn duplicate(&mut self, id: TabId, now: i64) -> Option<(TabId, Vec<Effect>)> {
         let src = self.get(id)?.clone();
-        let index = self.index_of(id)? + 1;
+        let index = self.clamp_index(self.index_of(id)? + 1, false);
         let new_id = self.alloc_id();
         self.tabs.insert(
             index,
@@ -397,6 +445,8 @@ impl TabModel {
                 from_app: false,
                 last_active: now,
                 asleep: false,
+                hid: history::new_hid(),
+                pinned: false,
             },
         );
         let mut effects = vec![Effect::CreateView(new_id)];
@@ -438,7 +488,7 @@ impl TabModel {
         let id = tab.id;
         tab.opener = None;
         tab.back_opener = None;
-        let to = index.min(self.tabs.len());
+        let to = self.clamp_index(index, tab.pinned);
         self.tabs.insert(to, tab);
         if activate || self.active.is_none() {
             self.set_active(id, now, true)
@@ -469,9 +519,59 @@ impl TabModel {
     pub fn move_tab(&mut self, id: TabId, index: usize) -> bool {
         let Some(from) = self.index_of(id) else { return false };
         let tab = self.tabs.remove(from);
-        let to = index.min(self.tabs.len());
+        let to = self.clamp_index(index, tab.pinned);
         self.tabs.insert(to, tab);
         from != to
+    }
+
+    /// Pins or unpins a tab (0.36.0). A pinned tab moves to the end of the pinned ones; an
+    /// unpinned one to the first place after them. Returns whether anything changed.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
+        let Some(from) = self.index_of(id) else { return false };
+        if self.tabs[from].pinned == pinned {
+            return false;
+        }
+        let mut tab = self.tabs.remove(from);
+        tab.pinned = pinned;
+        let to = self.pinned_count();
+        self.tabs.insert(to, tab);
+        true
+    }
+
+    /// The tabs "Close duplicate tabs" closes (0.36.0): tabs showing the same address as an
+    /// earlier one (the part after `#` doesn't count), normal and private tabs apart. The active
+    /// tab and pinned tabs are never closed; in a group without either, the first one stays.
+    pub fn duplicate_ids(&self) -> Vec<TabId> {
+        let mut groups: Vec<(bool, String, Vec<&Tab>)> = Vec::new();
+        for t in &self.tabs {
+            let key = without_fragment(&t.url);
+            match groups.iter_mut().find(|(p, k, _)| *p == t.private && *k == key) {
+                Some(g) => g.2.push(t),
+                None => groups.push((t.private, key, vec![t])),
+            }
+        }
+        let mut doomed = Vec::new();
+        for (_, _, g) in groups.into_iter().filter(|(_, _, g)| g.len() > 1) {
+            let protected = |t: &Tab| t.pinned || self.active == Some(t.id);
+            let any_protected = g.iter().any(|t| protected(t));
+            for (i, t) in g.iter().enumerate() {
+                if protected(t) || (!any_protected && i == 0) {
+                    continue;
+                }
+                doomed.push(t.id);
+            }
+        }
+        doomed
+    }
+
+    /// Closes the tabs [`TabModel::duplicate_ids`] names, right to left.
+    pub fn close_duplicates(&mut self, now: i64) -> Vec<Effect> {
+        let doomed = self.duplicate_ids();
+        let mut effects = Vec::new();
+        for t in doomed.into_iter().rev() {
+            effects.extend(self.close(t, now));
+        }
+        effects
     }
 
     /// Ctrl+1..8 select by position (0-based here); Ctrl+9 selects the last tab.
@@ -606,7 +706,12 @@ impl TabModel {
         Session {
             tabs: saved
                 .iter()
-                .map(|t| SessionTab { url: crate::urlclean::strip_credentials(&t.url), title: t.title.clone() })
+                .map(|t| SessionTab {
+                    url: crate::urlclean::strip_credentials(&t.url),
+                    title: t.title.clone(),
+                    hid: Some(t.hid.clone()),
+                    pinned: t.pinned,
+                })
                 .collect(),
             active,
         }
@@ -626,6 +731,12 @@ impl TabModel {
                 if !t.title.is_empty() {
                     tab.title = t.title.chars().take(512).collect();
                 }
+                if let Some(hid) = t.hid.as_ref().filter(|h| history::valid_hid(h)) {
+                    tab.hid = hid.clone();
+                }
+            }
+            if t.pinned {
+                self.set_pinned(id, true);
             }
             ids.push(id);
         }
@@ -634,6 +745,11 @@ impl TabModel {
             None => self.open("", false, Position::End, true, true, now).1,
         }
     }
+}
+
+/// The address without its `#fragment`.
+fn without_fragment(url: &str) -> String {
+    url.split('#').next().unwrap_or(url).to_string()
 }
 
 fn restorable(url: &str) -> bool {
@@ -663,6 +779,7 @@ fn page_title(p: Page) -> &'static str {
         Page::Crashed => "Page stopped",
         Page::Scripts => "Scripts and macros",
         Page::CertError => "Not secure",
+        Page::Restore => "Restore tabs",
     }
 }
 
@@ -687,6 +804,7 @@ fn info_of(t: &Tab, active: bool) -> TabInfo {
         audible: false,
         muted: false,
         auth_pending: false,
+        pinned: t.pinned,
     }
 }
 
@@ -1003,9 +1121,9 @@ mod tests {
         let mut m = TabModel::new();
         let session = Session {
             tabs: vec![
-                SessionTab { url: "https://a.example/".into(), title: "A".into() },
-                SessionTab { url: "javascript:alert(1)".into(), title: "x".into() },
-                SessionTab { url: "https://b.example/".into(), title: "B".into() },
+                SessionTab { url: "https://a.example/".into(), title: "A".into(), ..Default::default() },
+                SessionTab { url: "javascript:alert(1)".into(), title: "x".into(), ..Default::default() },
+                SessionTab { url: "https://b.example/".into(), title: "B".into(), ..Default::default() },
             ],
             active: 1,
         };
@@ -1033,8 +1151,12 @@ mod tests {
         let mut m = TabModel::new();
         let session = Session {
             tabs: vec![
-                SessionTab { url: "https://lightbrowser.invalid/history.html".into(), title: "History".into() },
-                SessionTab { url: "https://a.example/".into(), title: "A".into() },
+                SessionTab {
+                    url: "https://lightbrowser.invalid/history.html".into(),
+                    title: "History".into(),
+                    ..Default::default()
+                },
+                SessionTab { url: "https://a.example/".into(), title: "A".into(), ..Default::default() },
             ],
             active: 0,
         };
@@ -1156,5 +1278,115 @@ mod tests {
             assert!(one < 400, "{one}");
             assert!(full < n * 300, "{full}");
         }
+    }
+
+    #[test]
+    fn pinned_tabs_stay_at_the_left() {
+        let mut m = three(0);
+        let (d, _) = m.open("https://d.example/", false, Position::End, false, true, 2);
+        assert!(m.set_pinned(3, true));
+        assert_eq!(ids(&m), vec![3, 1, 2, d]);
+        assert!(m.set_pinned(d, true));
+        assert_eq!(ids(&m), vec![3, d, 1, 2], "after the pinned ones");
+        assert!(!m.set_pinned(d, true), "already pinned");
+        assert_eq!(m.pinned_count(), 2);
+        // Unpinned tabs can't move in front of pinned ones, pinned ones not behind.
+        m.move_tab(2, 0);
+        assert_eq!(ids(&m), vec![3, d, 2, 1]);
+        m.move_tab(3, 9);
+        assert_eq!(ids(&m), vec![d, 3, 2, 1]);
+        // New tabs open after the pinned ones, also next to a pinned opener.
+        let (e, _) = m.open("https://e.example/", false, Position::AfterOpener(d), false, true, 3);
+        assert_eq!(m.index_of(e), Some(2));
+        // Unpinning moves the tab to the first place after the pinned ones.
+        assert!(m.set_pinned(d, false));
+        assert_eq!(ids(&m), vec![3, d, e, 2, 1]);
+        // "Close other tabs" leaves pinned tabs.
+        m.close_many(e, CloseMany::Others, 4);
+        assert_eq!(ids(&m), vec![3, e]);
+        // Saved and restored.
+        let s = m.session();
+        assert!(s.tabs[0].pinned && !s.tabs[1].pinned);
+        let mut back = TabModel::new();
+        back.restore(&s, 5);
+        assert!(back.tabs()[0].pinned);
+        assert_eq!(back.tabs()[0].hid, m.tabs()[0].hid, "the history key goes with the session");
+        assert!(back.infos()[0].pinned);
+    }
+
+    #[test]
+    fn close_duplicates_ignores_the_fragment_and_keeps_active_and_pinned() {
+        let mut m = TabModel::new();
+        let urls = [
+            "https://a.example/#one", // 1
+            "https://b.example/",     // 2
+            "https://a.example/#two", // 3 active
+            "https://a.example/",     // 4
+            "https://b.example/",     // 5 pinned
+            "https://c.example/",     // 6
+            "https://b.example/#x",   // 7
+        ];
+        for u in urls {
+            m.open(u, false, Position::End, false, true, 0);
+        }
+        // A private tab with the same address is not a duplicate of a normal one.
+        let (p, _) = m.open("https://c.example/", true, Position::End, false, true, 0);
+        m.activate(3, 1);
+        m.set_pinned(5, true);
+        let mut d = m.duplicate_ids();
+        d.sort();
+        assert_eq!(d, vec![1, 2, 4, 7]);
+        m.close_duplicates(2);
+        let mut left = ids(&m);
+        left.sort();
+        assert_eq!(left, vec![3, 5, 6, p]);
+        assert_eq!(m.active_id(), Some(3));
+        // In a group without the active tab or a pinned one, the first stays.
+        let mut m = TabModel::new();
+        for u in ["https://x.example/", "https://y.example/", "https://y.example/#2"] {
+            m.open(u, false, Position::End, false, true, 0);
+        }
+        m.activate(1, 1);
+        assert_eq!(m.duplicate_ids(), vec![3]);
+    }
+
+    #[test]
+    fn a_0_35_session_restores_and_private_tabs_are_never_saved() {
+        // Exactly what 0.35.0 wrote: url and title only.
+        let json = r#"{"tabs":[{"url":"https://a.example/","title":"A"},{"url":"https://b.example/","title":"B"}],"active":1}"#;
+        let s: Session = serde_json::from_str(json).unwrap();
+        assert!(s.tabs.iter().all(|t| t.hid.is_none() && !t.pinned));
+        let mut m = TabModel::new();
+        m.restore(&s, 0);
+        assert_eq!(m.len(), 2);
+        assert!(m.tabs().iter().all(|t| history::valid_hid(&t.hid)), "new keys");
+        assert_ne!(m.tabs()[0].hid, m.tabs()[1].hid);
+        // A bad key from disk is replaced.
+        let bad = r#"{"tabs":[{"url":"https://a.example/","title":"A","hid":"../x"}],"active":0}"#;
+        let mut m2 = TabModel::new();
+        m2.restore(&serde_json::from_str(bad).unwrap(), 0);
+        assert!(history::valid_hid(&m2.tabs()[0].hid));
+        // Private tabs: not in the session, not on the closed stack.
+        let (p, _) = m.open("https://secret.example/", true, Position::End, true, true, 1);
+        assert!(m.session().tabs.iter().all(|t| t.url != "https://secret.example/"));
+        m.close(p, 2);
+        assert!(m.closed_tabs().iter().all(|c| c.url != "https://secret.example/"));
+        // The new fields are only written when they say something.
+        let json = serde_json::to_string(&m.session()).unwrap();
+        assert!(json.contains("\"hid\"") && !json.contains("pinned"), "{json}");
+    }
+
+    #[test]
+    fn a_closed_tab_keeps_its_history_key() {
+        let mut m = three(0);
+        let hid = m.get(2).unwrap().hid.clone();
+        m.close(2, 1);
+        assert_eq!(m.closed_tabs().last().unwrap().hid.as_deref(), Some(hid.as_str()));
+        let (id, _) = m.reopen_closed(2).unwrap();
+        assert_eq!(m.get(id).unwrap().hid, hid);
+        // Unloading keeps it too.
+        m.activate(1, 3);
+        m.unload(id);
+        assert_eq!(m.get(id).unwrap().hid, hid);
     }
 }

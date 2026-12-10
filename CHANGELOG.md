@@ -3,6 +3,21 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## Unreleased (0.36.0)
+
+- **Tabs keep their back/forward history.** After a restart, after a tab was unloaded, and when
+  you reopen a closed tab or window, Back and Forward work as before, with the scroll position
+  and small form contents of each page. Up to 50 pages per tab are kept; private tabs keep
+  nothing, and clearing your history clears this too.
+- **Reopen closed window.** In the ⋮ menu and the title bar's right-click menu. The last 25 closed
+  tabs and 5 closed windows are kept, also when Krunk restarts.
+- **Restore tabs after crashes.** If Krunk did not close properly twice in a row, it no longer
+  opens all your tabs again by itself: a "Restore tabs?" page lets you choose which ones to open,
+  or start fresh.
+- **Pin tabs.** Right-click a tab → Pin tab: it shows only its icon, stays at the left and is
+  never unloaded to save memory.
+- **Unload tab** and **Close duplicate tabs** in the tab's right-click menu.
+
 ## 0.35.0 — 2026-12-10
 
 - **A smarter address bar.**

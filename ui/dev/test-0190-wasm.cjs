@@ -273,7 +273,7 @@ module.exports = function ({ openPage, check, lastSent, emit, shot, UI }) {
 
   async function testWasmMenu(browser) {
     console.log('0.19.0: the ⋮ menu row');
-    const { page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 280, height: 730 }, 1);
+    const { page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 280, height: 760 }, 1);
     await emit(page, { event: 'popup', content: { kind: 'menu', zoom: 1, canReopen: true, hasVideo: false }, seq: 3 });
     await page.waitForSelector('.item');
     const labels = await page.locator('.item .label').allTextContents();

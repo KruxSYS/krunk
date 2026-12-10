@@ -297,10 +297,28 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
     merges it into that window and closes the empty one.
   - **No reload:** a moved tab keeps its page as it is: scroll position, typed text, history,
     playing media, DevTools and private mode.
-  - **Right-click a tab** for Reload, Duplicate, **Move to new window** (not for a window's only
-    tab), **New window**, Close tab, **Close other tabs** and **Close tabs to the right**.
-    **Ctrl+N** and the main menu also open a new window. Each closed tab can be reopened with
-    Ctrl+Shift+T.
+  - **Right-click a tab** for Reload, Duplicate, **Pin tab** / **Unpin tab**, **Unload tab**,
+    **Move to new window** (not for a window's only tab), **New window**, Close tab, **Close
+    other tabs**, **Close tabs to the right** and **Close duplicate tabs**. **Ctrl+N** and the
+    main menu also open a new window. Each closed tab can be reopened with Ctrl+Shift+T.
+  - **Pinned tabs (0.36.0)** show only their icon and stay at the left of the tab row. They are
+    kept in the session, are never unloaded to save memory, and "Close other tabs", "Close tabs
+    to the right" and "Close duplicate tabs" leave them open.
+  - **Unload tab (0.36.0)** frees a background tab's memory now. It stays in the row (dimmed)
+    and loads again when you click it, with its back/forward history.
+  - **Close duplicate tabs (0.36.0)** closes the window's other tabs that show the same address
+    (the part after `#` doesn't count). The tab you are on and pinned tabs stay; normal and
+    private tabs are never duplicates of each other.
+  - **Back/forward history is kept (0.36.0)** when Krunk restarts, when a tab is unloaded (by
+    you, or to save memory) and when you reopen a closed tab or window. Krunk keeps up to 50
+    pages per tab (40 back and 10 forward at most), with each page's scroll position and form
+    contents where they are small enough; pages sent with a form are never sent again. Private
+    tabs keep nothing. Clearing history (Clear browsing data, or on exit) clears it too.
+  - **Reopen closed window (0.36.0):** ⋮ menu or a right-click on the title bar. The last 25
+    closed tabs and 5 closed windows are kept, also across restarts.
+  - **After a crash:** one unclean exit restores your tabs as usual. After two in a row, Krunk
+    opens a **Restore tabs?** page instead (`krunk://restore`): choose the windows and tabs to
+    open again, or **Start fresh**. A page you had open may be what keeps crashing Krunk.
   - **Closing animation:** a closed tab shrinks away. While the mouse stays on the tab row the
     other tabs keep their width, so the next close button is under the mouse; they spread out
     when the mouse leaves. With "reduce motion" set in Windows there is no animation.

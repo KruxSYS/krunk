@@ -12,6 +12,7 @@
 //!   ([`Op::MoveView`]). A window emptied by a move closes.
 //! - "Reopen closed tab" reopens into the current (most recently used) window.
 
+use crate::tabs::history::CLOSED_WINDOWS_CAP;
 use crate::tabs::{ClosedTab, Effect, Position, Session, SessionTab, Tab, TabId, TabModel, CLOSED_STACK_CAP};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -41,6 +42,14 @@ pub struct WindowSession {
     /// sessions): on a monitor with another scale the window keeps its size in DIP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dpi: Option<u32>,
+}
+
+/// A closed window, for "Reopen closed window" (0.36.0; kept across restarts, at most
+/// [`crate::tabs::history::CLOSED_WINDOWS_CAP`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosedWindow {
+    pub window: WindowSession,
+    pub closed_at: i64,
 }
 
 /// Where a window is, for the saved session.
@@ -146,6 +155,7 @@ pub struct Workspace {
     next_tab: TabId,
     next_window: WindowId,
     closed: VecDeque<ClosedTab>,
+    closed_windows: VecDeque<ClosedWindow>,
 }
 
 impl Default for Workspace {
@@ -164,7 +174,14 @@ fn ops(win: WindowId, effects: Vec<Effect>) -> impl Iterator<Item = Op> {
 
 impl Workspace {
     pub fn new() -> Workspace {
-        Workspace { windows: Vec::new(), mru: Vec::new(), next_tab: 1, next_window: 1, closed: VecDeque::new() }
+        Workspace {
+            windows: Vec::new(),
+            mru: Vec::new(),
+            next_tab: 1,
+            next_window: 1,
+            closed: VecDeque::new(),
+            closed_windows: VecDeque::new(),
+        }
     }
 
     // ---- queries ----
@@ -224,6 +241,41 @@ impl Workspace {
 
     pub fn closed_count(&self) -> usize {
         self.closed.len()
+    }
+
+    pub fn closed_windows_count(&self) -> usize {
+        self.closed_windows.len()
+    }
+
+    /// The closed tabs and windows, oldest first (saved with the session).
+    pub fn closed_lists(&self) -> (Vec<ClosedTab>, Vec<ClosedWindow>) {
+        (self.closed.iter().cloned().collect(), self.closed_windows.iter().cloned().collect())
+    }
+
+    /// Puts back the closed lists saved last time (at start), keeping the caps.
+    pub fn set_closed_lists(&mut self, tabs: Vec<ClosedTab>, windows: Vec<ClosedWindow>) {
+        let skip = tabs.len().saturating_sub(CLOSED_STACK_CAP);
+        self.closed = tabs.into_iter().skip(skip).collect();
+        let skip = windows.len().saturating_sub(CLOSED_WINDOWS_CAP);
+        self.closed_windows = windows.into_iter().skip(skip).collect();
+    }
+
+    /// Forgets the closed tabs and windows (history cleared).
+    pub fn clear_closed(&mut self) {
+        self.closed.clear();
+        self.closed_windows.clear();
+    }
+
+    /// Every tab key a stored back/forward list may belong to: open tabs (not private) and the
+    /// closed lists.
+    pub fn referenced_hids(&self) -> std::collections::HashSet<String> {
+        let mut out: std::collections::HashSet<String> =
+            self.tabs().filter(|(_, t)| !t.private).map(|(_, t)| t.hid.clone()).collect();
+        out.extend(self.closed.iter().filter_map(|c| c.hid.clone()));
+        for w in &self.closed_windows {
+            out.extend(w.window.tabs.iter().filter_map(|t| t.hid.clone()));
+        }
+        out
     }
 
     /// The active tab of every window `visible` says is shown (not minimized): sleep and
@@ -364,7 +416,7 @@ impl Workspace {
                 out.push(Op::DestroyView { win, tab });
             }
             if !t.private && crate::pages::Page::from_url(&t.url) != Some(crate::pages::Page::NewTab) {
-                self.closed.push_back(ClosedTab { url: t.url, title: t.title, index: 0 });
+                self.closed.push_back(ClosedTab { url: t.url, title: t.title, index: 0, hid: Some(t.hid) });
                 while self.closed.len() > CLOSED_STACK_CAP {
                     self.closed.pop_front();
                 }
@@ -374,13 +426,40 @@ impl Workspace {
         out
     }
 
-    /// Closes a whole window (its close button) and its tabs.
-    pub fn close_window(&mut self, win: WindowId) -> Vec<Op> {
+    /// Closes a whole window (its close button) and its tabs. 0.36.0: unless it is the last
+    /// window (that one is the session), it goes on the closed-window list with its tabs
+    /// (not private ones, not a lone new tab page) and `place`.
+    pub fn close_window(&mut self, win: WindowId, place: Placement, now: i64) -> Vec<Op> {
         let Some(m) = self.model(win) else { return Vec::new() };
         let mut out: Vec<Op> =
             m.tabs().iter().filter(|t| t.is_live()).map(|t| Op::DestroyView { win, tab: t.id }).collect();
+        let s = m.session();
+        let worth = s.tabs.iter().any(|t| crate::pages::Page::from_url(&t.url) != Some(crate::pages::Page::NewTab));
+        if self.windows.len() > 1 && worth {
+            let Placement { bounds, maximized, dpi } = place;
+            self.closed_windows.push_back(ClosedWindow {
+                window: WindowSession { tabs: s.tabs, active: s.active, bounds, maximized, dpi },
+                closed_at: now,
+            });
+            while self.closed_windows.len() > CLOSED_WINDOWS_CAP {
+                self.closed_windows.pop_front();
+            }
+        }
         out.extend(self.finish_window(win));
         out
+    }
+
+    /// "Reopen closed window": the window closed last comes back with its tabs (only its active
+    /// tab loads), where it was (`fit` keeps it on a visible monitor).
+    pub fn reopen_closed_window(
+        &mut self,
+        now: i64,
+        fit: impl Fn(Bounds, Option<u32>) -> Bounds,
+    ) -> Option<(WindowId, Vec<Op>)> {
+        let c = self.closed_windows.pop_back()?;
+        let w = c.window;
+        let s = Session { tabs: w.tabs, active: w.active };
+        Some(self.restore_window(&s, w.bounds.map(|b| fit(b, w.dpi)), w.maximized, now))
     }
 
     fn finish_window(&mut self, win: WindowId) -> Vec<Op> {
@@ -678,12 +757,12 @@ mod tests {
     fn closing_a_window_destroys_its_views() {
         let (mut ws, w, ids) = ws3();
         let (w2, _, _) = ws.open_window("https://d.example/", false, None, false, 0);
-        let out = ws.close_window(w);
+        let out = ws.close_window(w, Placement::default(), 9);
         assert_eq!(out.len(), 4);
         assert!(ids.iter().all(|t| out.contains(&Op::DestroyView { win: w, tab: *t })));
         assert_eq!(out.last(), Some(&Op::CloseWindow(w)));
         assert_eq!(ws.current(), Some(w2));
-        assert_eq!(ws.close_window(w2).last(), Some(&Op::Exit));
+        assert_eq!(ws.close_window(w2, Placement::default(), 9).last(), Some(&Op::Exit));
     }
 
     #[test]
@@ -731,7 +810,11 @@ mod tests {
     }
 
     fn tab(url: &str) -> SessionTab {
-        SessionTab { url: url.into(), title: url.trim_start_matches("https://").trim_end_matches('/').into() }
+        SessionTab {
+            url: url.into(),
+            title: url.trim_start_matches("https://").trim_end_matches('/').into(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -832,8 +915,8 @@ mod tests {
         let mut ws = Workspace::new();
         let s = Session {
             tabs: vec![
-                crate::tabs::SessionTab { url: "https://a.example/".into(), title: "A".into() },
-                crate::tabs::SessionTab { url: "https://b.example/".into(), title: "B".into() },
+                crate::tabs::SessionTab { url: "https://a.example/".into(), title: "A".into(), ..Default::default() },
+                crate::tabs::SessionTab { url: "https://b.example/".into(), title: "B".into(), ..Default::default() },
             ],
             active: 1,
         };
@@ -842,5 +925,78 @@ mod tests {
         assert_eq!(urls(&ws, w), vec!["https://a.example/", "https://b.example/"]);
         // Only the active tab loads.
         assert_eq!(out.iter().filter(|o| matches!(o, Op::CreateView { .. })).count(), 1);
+    }
+
+    #[test]
+    fn closed_windows_reopen_with_their_tabs_and_the_last_window_is_not_one() {
+        let (mut ws, w1, _) = ws3();
+        let ids: Vec<WindowId> =
+            (0..7).map(|i| ws.open_window(&format!("https://w{i}.example/"), false, None, false, 0).0).collect();
+        // A window with only a new tab page is not kept.
+        let (blank, _, _) = ws.open_window("", false, None, false, 0);
+        ws.close_window(blank, Placement::default(), 1);
+        assert_eq!(ws.closed_windows_count(), 0);
+        let place =
+            Placement { bounds: Some(Bounds { x: 5, y: 6, width: 700, height: 500 }), maximized: false, dpi: None };
+        for w in &ids {
+            ws.close_window(*w, place, 2);
+        }
+        assert_eq!(ws.closed_windows_count(), CLOSED_WINDOWS_CAP);
+        let hids = ws.referenced_hids();
+        let (_, wins) = ws.closed_lists();
+        assert!(wins.iter().all(|c| c.window.tabs.iter().all(|t| hids.contains(t.hid.as_ref().unwrap()))));
+        let (win, out) = ws.reopen_closed_window(3, |b, _| b).unwrap();
+        assert_eq!(out[0], Op::CreateWindow { win, bounds: place.bounds, maximized: false });
+        assert_eq!(urls(&ws, win), vec!["https://w6.example/"]);
+        assert_eq!(ws.model(win).unwrap().tabs()[0].hid, wins.last().unwrap().window.tabs[0].hid.clone().unwrap());
+        // The last window is the session, not a closed window.
+        let before = ws.closed_windows_count();
+        ws.close_window(win, place, 4);
+        assert_eq!(ws.closed_windows_count(), before + 1);
+        let (_, mut wins) = ws.closed_lists();
+        let all: Vec<WindowId> = ws.window_ids();
+        for w in all.iter().filter(|w| **w != w1) {
+            ws.close_window(*w, place, 5);
+        }
+        let n = ws.closed_windows_count();
+        assert!(ws.close_window(w1, place, 6).contains(&Op::Exit));
+        assert_eq!(ws.closed_windows_count(), n);
+        // Saved lists come back, capped.
+        wins.extend(wins.clone());
+        let mut fresh = Workspace::new();
+        fresh.set_closed_lists(vec![ClosedTab::default(); 40], wins);
+        assert_eq!((fresh.closed_count(), fresh.closed_windows_count()), (CLOSED_STACK_CAP, CLOSED_WINDOWS_CAP));
+        fresh.clear_closed();
+        assert_eq!((fresh.closed_count(), fresh.closed_windows_count()), (0, 0));
+    }
+
+    #[test]
+    fn private_tabs_are_never_referenced_for_history() {
+        let (mut ws, w, _) = ws3();
+        let (p, _) = ws.open(w, "https://secret.example/", true, Position::End, true, 0).unwrap();
+        let hid = ws.tab(p).unwrap().hid.clone();
+        assert!(!ws.referenced_hids().contains(&hid));
+    }
+
+    #[test]
+    fn a_0_35_multi_window_session_restores() {
+        // What 0.35.0 wrote (session v2): tabs with url and title only.
+        let json = r#"{"tabs":[{"url":"https://a.example/","title":"A"}],"active":0,"version":2,
+            "windows":[{"tabs":[{"url":"https://a.example/","title":"A"},{"url":"https://b.example/","title":"B"}],"active":1,
+            "bounds":{"x":0,"y":0,"width":1200,"height":800},"maximized":false,"dpi":96},
+            {"tabs":[{"url":"https://c.example/","title":"C"}],"active":0}],"focused":0}"#;
+        let s: SessionV2 = serde_json::from_str(json).unwrap();
+        let mut ws = Workspace::new();
+        ws.restore(&s, 0, |b, _| b);
+        assert_eq!(ws.len(), 2);
+        assert_eq!(ws.tabs().count(), 3);
+        assert!(ws.tabs().all(|(_, t)| crate::tabs::history::valid_hid(&t.hid) && !t.pinned));
+        let cur = ws.current().unwrap();
+        assert_eq!(ws.model(cur).unwrap().active().unwrap().url, "https://b.example/");
+        // Saved again, the new fields are there and it reads back the same.
+        let again = ws.session(|_| Placement::default());
+        let back: SessionV2 = serde_json::from_str(&serde_json::to_string(&again).unwrap()).unwrap();
+        assert_eq!(back, again);
+        assert!(back.windows.iter().flat_map(|w| &w.tabs).all(|t| t.hid.is_some()));
     }
 }

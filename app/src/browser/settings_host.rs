@@ -588,6 +588,7 @@ impl Browser {
         if clear.history {
             let _ = self.store.borrow_mut().clear_history();
             engine::clear_predictor();
+            self.history_cleared();
         }
         if clear.downloads {
             self.downloads.borrow_mut().clear_finished();

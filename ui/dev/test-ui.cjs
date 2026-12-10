@@ -368,7 +368,7 @@ async function testShell(browser) {
   // Menu popup open/close.
   await page.click('#menu');
   const sp = await lastSent(page, 'showPopup');
-  check(sp && sp.popup === 'menu' && sp.rect.width === 280 && sp.rect.height === 730 && sp.rect.x >= 0 && sp.rect.y > 60, 'menu sends showPopup with a rect below the toolbar (730 is the upper bound; 0.19.0 added the WASM memory inspector; with the 0.7.2 update item and 0.16.0\'s Session usage; the popup fits itself)');
+  check(sp && sp.popup === 'menu' && sp.rect.width === 280 && sp.rect.height === 760 && sp.rect.x >= 0 && sp.rect.y > 60, 'menu sends showPopup with a rect below the toolbar (760 is the upper bound; 0.36.0 added Reopen closed window; 0.19.0 added the WASM memory inspector; with the 0.7.2 update item and 0.16.0\'s Session usage; the popup fits itself)');
   check(await page.locator('#menu.on').count() === 1, 'menu button highlighted while open');
   await page.click('#menu');
   check((await lastSent(page, 'hidePopup')) !== undefined, 'clicking menu again sends hidePopup');
@@ -944,7 +944,7 @@ async function testPopup(browser) {
     const want = await page.evaluate(() => document.getElementById('root').offsetHeight + 2);
     // (0.16.0: one 30 px row more, Session usage. With the update item's 41 px it stays within
     // the 700 px the window is first asked for.)
-    check(fitMenu && fitMenu.height === want && want <= 730 - 41 && want > 400, 'the menu asks for exactly its content height (' + (fitMenu && fitMenu.height) + ' = #root + borders, within the 730 bound less the update item)');
+    check(fitMenu && fitMenu.height === want && want <= 760 - 41 && want > 400, 'the menu asks for exactly its content height (' + (fitMenu && fitMenu.height) + ' = #root + borders, within the 760 bound less the update item)');
   }
   await page.waitForSelector('.item');
   check(await page.locator('#zoom-value').textContent() === '125%', 'menu shows zoom');
@@ -5371,12 +5371,12 @@ async function testTabWindows(browser) {
   const t3 = page.locator('.tab[data-id="' + ids[2] + '"] .title');
   await t3.click({ button: 'right' });
   const tm = await lastSent(page, 'showTabMenu');
-  check(tm && tm.id === ids[2] && tm.rect.width === 240 && tm.rect.height === 256 && tm.rect.y > 0, 'right-click sends showTabMenu{id, rect} (got ' + JSON.stringify(tm) + ')');
+  check(tm && tm.id === ids[2] && tm.rect.width === 240 && tm.rect.height === 376 && tm.rect.y > 0, 'right-click sends showTabMenu{id, rect} (got ' + JSON.stringify(tm) + ')');
   check(!(await sent(page)).some((m) => m.cmd === 'showPopup' && m.popup === 'tabMenu'), 'not through showPopup');
   check(errors.length === 0, 'shell: no console errors (' + errors.join(' | ') + ')');
 
   // The popup's tab menu.
-  ({ page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 240, height: 256 }, 1));
+  ({ page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 240, height: 376 }, 1));
   await page.evaluate(() => { window.__host.autoSimulate = false; });
   await emit(page, { event: 'popup', content: { kind: 'downloads', items: [
     { id: 3, url: 'https://x.example/big.bin', fileName: 'big.bin', path: 'C:\\d\\big.bin', state: 'inProgress', received: 25000000, total: 64000000, started: 1, speed: 4200000, eta: 9, connections: 4, partProgress: [{ done: 16000000, len: 16000000, start: 0, conn: 0 }, { done: 6000000, len: 16000000, start: 16000000, conn: 1 }, { done: 3000000, len: 16000000, start: 32000000, conn: 2 }, { done: 0, len: 16000000, start: 48000000, conn: 3 }] },
@@ -5491,10 +5491,10 @@ async function testTabWindows(browser) {
   // The title bar's menu.
   await emit(page, { event: 'popup', content: { kind: 'captionMenu', maximized: false, canReopen: true, canBookmarkAll: true } });
   await page.waitForTimeout(50);
-  check(await page.locator('.item').count() === 9 && (await page.textContent('#root')).includes('Maximize') && (await page.textContent('#root')).includes('Task manager'), 'caption menu: 9 items incl. Maximize and Task manager');
+  check(await page.locator('.item').count() === 10 && (await page.textContent('#root')).includes('Maximize') && (await page.textContent('#root')).includes('Task manager'), 'caption menu: 10 items incl. Maximize, Task manager and (0.36.0) Reopen closed window');
   {
     const fit = await lastSent(page, 'popupResize');
-    check(fit && fit.height > 200 && fit.height < 352, 'the caption menu fits its content (' + (fit && fit.height) + ')');
+    check(fit && fit.height > 200 && fit.height < 382, 'the caption menu fits its content (' + (fit && fit.height) + ')');
   }
   await page.click('.item:has-text("Minimize")');
   await page.waitForTimeout(20);
@@ -5504,7 +5504,7 @@ async function testTabWindows(browser) {
   }
   await emit(page, { event: 'popup', content: { kind: 'captionMenu', maximized: true, canReopen: false, canBookmarkAll: false } });
   await page.waitForTimeout(30);
-  check((await page.textContent('#root')).includes('Restore') && await page.locator('.item[disabled]').count() === 2, 'maximized: "Restore"; Reopen and Bookmark all disabled when nothing to do');
+  check((await page.textContent('#root')).includes('Restore') && await page.locator('.item[disabled]').count() === 3, 'maximized: "Restore"; Reopen (tab and window) and Bookmark all disabled when nothing to do');
   await page.click('.item:has-text("Task manager")');
   await page.waitForTimeout(20);
   {
@@ -5527,14 +5527,14 @@ async function testTabWindows(browser) {
   await emit(page, { event: 'popup', content: { kind: 'tabMenu', tabId: 7, canMove: false, canCloseRight: false } });
   await page.waitForSelector('.item');
   const labels = await page.$$eval('.item .label', (ns) => ns.map((n) => n.textContent));
-  check(JSON.stringify(labels) === JSON.stringify(['Reload', 'Duplicate', 'Move to new window', 'New window', 'Mute site', 'Close tab', 'Close other tabs', 'Close tabs to the right']), 'tab menu items (' + labels.join(', ') + ')');
+  check(JSON.stringify(labels) === JSON.stringify(['Reload', 'Duplicate', 'Pin tab', 'Unload tab', 'Move to new window', 'New window', 'Mute site', 'Close tab', 'Close other tabs', 'Close tabs to the right', 'Close duplicate tabs']), 'tab menu items (' + labels.join(', ') + ')');
   check(await page.locator('.item', { hasText: 'Move to new window' }).isDisabled(), '"Move to new window" is disabled for a window\'s only tab');
   check(await page.locator('.item', { hasText: 'Close other tabs' }).isDisabled(), '"Close other tabs" is disabled for a window\'s only tab');
   check(await page.locator('.item', { hasText: 'Close tabs to the right' }).isDisabled(), '"Close tabs to the right" is disabled with nothing to the right');
-  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= 256 && document.documentElement.scrollWidth <= 240);
-  check(fits, 'the tab menu fits 240x256 (no scrolling)');
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= 376 && document.documentElement.scrollWidth <= 240);
+  check(fits, 'the tab menu fits 240x376 (no scrolling)');
   await shot(page, 'popup-tab-menu-single.png');
-  await page.locator('.item', { hasText: 'Duplicate' }).click();
+  await page.locator('.item', { hasText: /^Duplicate$/ }).click();
   let a = await lastSent(page, 'tabMenuAction');
   check(a && a.id === 7 && a.action === 'duplicate' && (await lastSent(page, 'hidePopup')) !== undefined, 'Duplicate sends tabMenuAction{duplicate} and closes');
   await emit(page, { event: 'popup', content: { kind: 'tabMenu', tabId: 8, canMove: true } });
@@ -5576,13 +5576,13 @@ async function testTabWindows(browser) {
   check((await lastSent(page, 'command')).command.command === 'newWindow', 'main menu New window sends command{newWindow}');
   check(await page.locator('.item.update-item').count() === 0, 'no update item without an update');
   // 0.7.2 (R13): "Update available – Krunk X.Y.Z" first; it asks for the update prompt.
-  await page.setViewportSize({ width: 280, height: 730 });
+  await page.setViewportSize({ width: 280, height: 760 });
   await emit(page, { event: 'popup', content: { kind: 'menu', zoom: 1, canReopen: false, update: '0.7.9' } });
   await page.waitForTimeout(30);
   const firstItem = page.locator('.item').first();
   check((await firstItem.textContent()).includes('Update available – Krunk 0.7.9') && await page.locator('.item.update-item .update-dot').count() === 1, 'the update item is the first one, with a dot');
   check(await page.evaluate(() => { const l = document.querySelector('.item.update-item .label'); return l.scrollWidth <= l.clientWidth; }), 'the update item is not shortened');
-  check(await page.evaluate(() => document.getElementById('root').getBoundingClientRect().bottom <= 730), 'the menu with the update item fits 280x730');
+  check(await page.evaluate(() => document.getElementById('root').getBoundingClientRect().bottom <= 760), 'the menu with the update item fits 280x760');
   await shot(page, 'popup-menu-update.png');
   const hidesBefore = (await sent(page)).filter((x) => x.cmd === 'hidePopup').length;
   await firstItem.click();
@@ -5754,7 +5754,7 @@ async function testAccountCard(browser) {
     check(errors.length === 0, theme + ': no console errors (' + errors.join(' | ') + ')');
   }
   // The ⋮ menu's account item.
-  const { page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 280, height: 730 }, 1);
+  const { page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 280, height: 760 }, 1);
   await page.evaluate(() => { window.__host.autoSimulate = false; });
   await emit(page, { event: 'popup', content: { kind: 'menu', zoom: 1, canReopen: false, account: '' } });
   await page.waitForSelector('.item');
@@ -5768,7 +5768,7 @@ async function testAccountCard(browser) {
   check(label.t === 'Signed in as a-rather-long-address.for.testing@example.org' && label.sw >= label.cw, 'menu: "Signed in as …", shortened if long');
   await shot(page, 'menu-account.png');
   const fit = await lastSent(page, 'popupResize');
-  check(fit && fit.height < 730, 'menu: still fits (' + (fit && fit.height) + ')');
+  check(fit && fit.height < 760, 'menu: still fits (' + (fit && fit.height) + ')');
   await emit(page, { event: 'popup', content: { kind: 'menu', zoom: 1, canReopen: false } });
   await page.waitForTimeout(60);
   check(await page.locator('.item.account-item').count() === 0, 'menu: no account item in a private window');
@@ -6117,7 +6117,9 @@ async function testHttpAuth(browser) {
       // 0.31.0: the toolbar's buttons in Settings → Appearance and krunk://extensions.
       'test-0310-pages.cjs', 'test-0310-toolbar.cjs',
       // 0.35.0: switch-to-tab and synced rows, modes, removal, clean link (passwords: test-0350-passwords.cjs, standalone).
-      'test-0350-address.cjs']) {
+      'test-0350-address.cjs',
+      // 0.36.0: pinned tabs, the tab menu's new items, Reopen closed window, krunk://restore.
+      'test-0360-tabs.cjs']) {
       const file = path.join(__dirname, f);
       if (!fs.existsSync(file)) continue;
       const tests = require(file)({ openPage, check, sent, lastSent, emit, shot, acceptInPage, settleTabs, SHOTS, UI });

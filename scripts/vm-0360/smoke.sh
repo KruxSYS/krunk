@@ -1,0 +1,138 @@
+#!/bin/bash
+# Krunk 0.36.0 smoke on the Windows VM (never Wine): session history (restart, unload, reopen closed
+# tab and window), pinned tabs and Close duplicate tabs, the restore page after two crashes; low
+# memory and bounce trackers are added by M10 (cases f, g).
+#   scripts/vm-0360/smoke.sh deploy [APP] [DIST]  copy DIST (default target/fast-dist: the pass needs
+#                                    the DevTools port of a test build) to C:\pipeline\krunk\APP
+#                                    (default app360f) and this folder to v0360
+#   scripts/vm-0360/smoke.sh run [APP]   the pass
+#   scripts/vm-0360/smoke.sh release [APP]  the release build (deploy app360r dist first), by eye
+# In-app update (the installed copy with its real profile): update.ps1 through run.sh, as in 0.35.0.
+# Output: C:\pipeline\krunk\v0360\shots (pulled to .pipeline/evidence-0.36.0/vm), CDP state on stdout.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$here/../..
+ev=$root/../.pipeline/evidence-0.36.0/vm
+mkdir -p "$ev"
+R() { "$here/run.sh" "$@"; }
+D() { node "$here/d0360.mjs" "$@"; }
+A() { R act.ps1 "$@"; }
+at() { local p; p=$(D "$@"); [ "$p" = none ] && { echo "!! $* not visible"; return 1; }; echo "-Cx ${p% *} -Cy ${p#* }"; }
+log() { echo "== $*"; }
+tunnel() {
+  # Only real ssh processes (pgrep -f also matches the agent running this harness).
+  for p in $(pgrep -x ssh || true); do
+    tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- '-L 19870:127.0.0.1:9222' && kill "$p" 2>/dev/null
+  done
+  ssh -f -N -o ExitOnForwardFailure=yes -L 19870:127.0.0.1:9222 windows </dev/null >/dev/null 2>&1
+  for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:19870/json/version >/dev/null && return 0; sleep 1; done
+  echo "!! no CDP"
+}
+# Right-click tab N and pick a menu item by its text.
+tabmenu() {
+  # shellcheck disable=SC2046
+  A $(at tabrect "$1") -Right -Wait 1200
+  D pclick "$2"
+  sleep 2
+}
+case "${1:-run}" in
+deploy)
+  app=${2:-app360f}; dist=${3:-$root/target/fast-dist}
+  if [ ! -f "$dist/Krunk-win-x64.zip" ] || [ "$dist/Krunk-win-x64/Krunk.dll" -nt "$dist/Krunk-win-x64.zip" ]; then
+    rm -f "$dist/Krunk-win-x64.zip"; (cd "$dist" && zip -qr Krunk-win-x64.zip Krunk-win-x64)
+  fi
+  ssh windows "Get-Process Krunk -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+  ssh windows "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:/pipeline/krunk/$app" || true
+  ssh windows "if (-not (Test-Path C:/pipeline/krunk/app300)) { exit 1 }; Copy-Item -Recurse C:/pipeline/krunk/app300 C:/pipeline/krunk/$app"
+  KRUNK_APP=$app KRUNK_DIST=$dist "$root/scripts/vm.sh" deploy
+  ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0360 | Out-Null"
+  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py p1.html p2.html p3.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
+  ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0360/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0360 | Select-Object Name"
+  ;;
+run)
+  APP=${2:-app360f}
+  U=http://127.0.0.1:18116
+  ssh windows "Get-Process firefox -ErrorAction SilentlyContinue | Stop-Process -Force" || true
+  log "(a) back/forward list, scroll and form contents across a clean restart"
+  R start.ps1 -App "$APP" -Prof t1 -Dev -Url "$U/p1.html"
+  tunnel
+  R shot.ps1 -Name fw0 -Esc
+  A -Keys '^l' -Type "$U/p2.html"
+  A -Keys '^l' -Type "$U/p3.html"
+  A -Keys "'%{LEFT}'" -Wait 2500
+  D pval p2.html "(scrollTo(0, 1500), document.getElementById('note').value = 'kept text', 'set')"
+  sleep 4
+  echo "before: $(D nav p2.html)"
+  R close.ps1
+  R start.ps1 -App "$APP" -Prof t1 -Dev -KeepProfile
+  tunnel
+  sleep 4
+  echo "after restart: $(D nav p2.html)"
+  echo "state: $(D pval p2.html "scrollY + ' | ' + document.getElementById('note').value")"
+  A -Name a1-after-restart
+  A -Keys "'%{LEFT}'" -Wait 2500 -Name a2-back
+  echo "after Back: $(D nav p1.html)"
+  A -Keys "'%{RIGHT}'" -Wait 2500
+  log "(b) Unload tab keeps the list"
+  A -Keys '^t' -Type "$U/p3.html"
+  D strip
+  tabmenu 0 'Unload tab'
+  echo "strip: $(D strip)"
+  echo "targets: $(D tabs)"
+  # shellcheck disable=SC2046
+  A $(at tabrect 0) -Wait 3500 -Name b1-reloaded
+  echo "after unload: $(D nav p2.html)"
+  log "(c) Ctrl+Shift+T and Reopen closed window bring the lists back"
+  A -Keys '^w' -Wait 1500
+  A -Keys '^+t' -Wait 3500 -Name c1-reopened-tab
+  echo "reopened tab: $(D nav p2.html)"
+  A -Keys '^n' -Wait 3000
+  A -Keys '^l' -Type "$U/p3.html"
+  A -Keys '^l' -Type "$U/p1.html#w"
+  sleep 4
+  echo "second window: $(D nav p1.html#w)"
+  A -Keys "'%{F4}'" -Wait 3000
+  echo "after closing it: $(D tabs)"
+  # shellcheck disable=SC2046
+  A $(at rect '#menu') -Wait 1200 -Name c2-menu
+  D pclick 'Reopen closed window'
+  sleep 5
+  A -Name c3-window-back
+  echo "window back: $(D nav p1.html#w)"
+  A -Keys "'%{F4}'" -Wait 3000
+  log "(d) Pin tab, Close duplicate tabs"
+  tabmenu 0 'Pin tab'
+  echo "pinned: $(D strip)"
+  A -Keys '^t' -Type "$U/p3.html#dup"
+  A -Keys '^t' -Type "$U/p3.html"
+  echo "with duplicates: $(D strip)"
+  tabmenu 2 'Close duplicate tabs'
+  A -Name d1-pinned-no-duplicates
+  echo "after close duplicates: $(D strip)"
+  log "(e) two unclean exits in a row: krunk://restore"
+  R start.ps1 -App "$APP" -Prof t1 -Dev -KeepProfile -Crash
+  tunnel
+  sleep 3
+  A -Name e1-after-one-crash
+  echo "one crash (restored as usual): $(D strip)"
+  R start.ps1 -App "$APP" -Prof t1 -Dev -KeepProfile -Crash
+  tunnel
+  sleep 3
+  A -Name e2-restore-page
+  echo "two crashes: $(D tabs)"
+  echo "picked: $(D restore-pick 0,1)"
+  sleep 5
+  A -Name e3-restored
+  echo "restored: $(D strip)"
+  echo "list after the page: $(D nav p2.html)"
+  log "krunk.log"
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-t1/Krunk/krunk.log -Pattern 'back/forward|session history|unclean|restore page|pinned|unloaded|duplicate|reopened|session:' | Select-Object -Last 40 | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-lines.txt"
+  scp -q -r 'windows:C:/pipeline/krunk/v0360/shots/*' "$ev/"
+  ls "$ev"
+  ;;
+release)
+  R start.ps1 -App "${2:-app360r}" -Prof r1 -Url http://127.0.0.1:18116/p1.html
+  A -Name r-fresh
+  scp -q -r 'windows:C:/pipeline/krunk/v0360/shots/*' "$ev/"
+  ;;
+esac
