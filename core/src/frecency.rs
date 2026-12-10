@@ -126,6 +126,13 @@ impl VisitType {
     }
 }
 
+/// 0.36.2 (C1): the type a bounce hop's visit hands on to the page it led to. The user's intent
+/// (typed into the address bar, or opened from a bookmark) belongs to where they arrived, as in
+/// Firefox; a link or redirect hands nothing on (the destination gets its own type).
+pub fn carried_through_redirect(hop: VisitType) -> Option<VisitType> {
+    matches!(hop, VisitType::Typed | VisitType::Bookmark).then_some(hop)
+}
+
 /// Half-life of a visit's weight, in days.
 pub const HALF_LIFE_DAYS: f64 = 30.0;
 /// Visits sampled per page.
@@ -329,6 +336,15 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_typed_and_bookmark_intent_goes_through_a_redirect() {
+        assert_eq!(carried_through_redirect(VisitType::Typed), Some(VisitType::Typed));
+        assert_eq!(carried_through_redirect(VisitType::Bookmark), Some(VisitType::Bookmark));
+        assert_eq!(carried_through_redirect(VisitType::Link), None);
+        assert_eq!(carried_through_redirect(VisitType::Redirect), None);
+    }
+
     use super::*;
 
     #[test]

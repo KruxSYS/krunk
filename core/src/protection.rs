@@ -504,6 +504,18 @@ pub fn purge_origins(site: &str) -> Vec<String> {
     out
 }
 
+/// 0.36.2: the log line after a bounce-tracker purge. The cookies are deleted (and counted)
+/// first; the sites' other storage is cleared afterwards, so the number is what really went.
+pub fn purge_log_line(sites: usize, cookies_deleted: usize, origins_cleared: usize) -> String {
+    let s = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!(
+        "bounce trackers: {} cleared: {} deleted, storage of {} cleared",
+        s(sites, "site", "sites"),
+        s(cookies_deleted, "cookie", "cookies"),
+        s(origins_cleared, "origin", "origins")
+    )
+}
+
 /// The registrable domain of a web URL's host.
 pub fn host_site(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;
@@ -520,6 +532,22 @@ pub fn sites_of(origins: &[String]) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn purge_log_line_says_what_went() {
+        assert_eq!(
+            purge_log_line(1, 2, 2),
+            "bounce trackers: 1 site cleared: 2 cookies deleted, storage of 2 origins cleared"
+        );
+        assert_eq!(
+            purge_log_line(2, 1, 6),
+            "bounce trackers: 2 sites cleared: 1 cookie deleted, storage of 6 origins cleared"
+        );
+        assert_eq!(
+            purge_log_line(1, 0, 1),
+            "bounce trackers: 1 site cleared: 0 cookies deleted, storage of 1 origin cleared"
+        );
+    }
 
     #[test]
     fn purge_origins_never_name_an_origin_without_its_host() {

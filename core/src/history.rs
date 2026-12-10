@@ -314,23 +314,32 @@ impl Store {
 
     /// Marks the newest visit to `url` as a redirect (a page that only passed the user on).
     pub fn mark_last_visit_redirect(&self, url: &str) -> DbResult<()> {
+        self.mark_hop_visit_redirect(url, i64::MIN).map(|_| ())
+    }
+
+    /// 0.36.2 (C1): a bounce hop. This device's newest visit to `url` made at or after
+    /// `since_ms` (the hop's own visit, not an older one) becomes a redirect visit (weight 20),
+    /// and only that page's frecency is recomputed. Returns the type the visit had (so a typed or
+    /// bookmark intent can go on to the destination), or `None` when there is no such visit (a
+    /// server redirect's address never loads and has none; nothing is invented for it). Visit
+    /// types stay local: `vtype` changes fire no sync trigger.
+    pub fn mark_hop_visit_redirect(&self, url: &str, since_ms: i64) -> DbResult<Option<crate::frecency::VisitType>> {
         crate::storage::atomic(&self.conn, |tx| {
-            let row: Option<(i64, i64)> = tx
+            let row: Option<(i64, i64, i64)> = tx
                 .query_row(
-                    "SELECT v.id, v.url_id FROM visits v JOIN urls u ON u.id = v.url_id
-                     WHERE u.url = ?1 AND v.device = '' ORDER BY v.ts DESC LIMIT 1",
-                    [url],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    "SELECT v.id, v.url_id, v.vtype FROM visits v JOIN urls u ON u.id = v.url_id
+                     WHERE u.url = ?1 AND v.device = '' AND v.ts >= ?2 ORDER BY v.ts DESC LIMIT 1",
+                    params![url, since_ms],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            if let Some((visit, url_id)) = row {
-                tx.execute(
-                    "UPDATE visits SET vtype = ?2 WHERE id = ?1",
-                    params![visit, crate::frecency::VisitType::Redirect.code()],
-                )?;
+            let Some((visit, url_id, vtype)) = row else { return Ok(None) };
+            let redirect = crate::frecency::VisitType::Redirect.code();
+            if vtype != redirect {
+                tx.execute("UPDATE visits SET vtype = ?2 WHERE id = ?1", params![visit, redirect])?;
                 recompute_frecency(tx, &[url_id])?;
             }
-            Ok(())
+            Ok(Some(crate::frecency::VisitType::from_code(vtype)))
         })
     }
 
@@ -781,6 +790,62 @@ fn recount(tx: &rusqlite::Transaction<'_>) -> DbResult<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_page_reached_only_as_a_bounce_hop_ranks_below_one_link_visit() {
+        let s = Store::open_in_memory().unwrap();
+        s.record_visit_as("https://news.example/story", "Story", NOW - 5_000, crate::frecency::VisitType::Link)
+            .unwrap();
+        // The hop loaded (its visit was recorded as a link), then went on by itself.
+        s.record_visit_as("https://track.example/r?id=1", "Track", NOW - 2_000, crate::frecency::VisitType::Link)
+            .unwrap();
+        let before_other = s.frecency_of("https://news.example/story").unwrap();
+        let prev = s.mark_hop_visit_redirect("https://track.example/r?id=1", NOW - 3_000).unwrap();
+        assert_eq!(prev, Some(crate::frecency::VisitType::Link));
+        let hop = s.frecency_of("https://track.example/r?id=1").unwrap();
+        let link = s.frecency_of("https://news.example/story").unwrap();
+        assert!(hop < link, "hop {hop} must rank below one link visit {link}");
+        assert!((crate::frecency::score_at(hop, NOW) - 20.0).abs() < 1e-3);
+        assert_eq!(link, before_other, "only the hop's frecency is recomputed");
+        let rows = s.suggest("https://", 10).unwrap();
+        let pos = |u: &str| rows.iter().position(|(url, _)| url == u);
+        assert!(pos("https://news.example/story") < pos("https://track.example/r?id=1"), "{rows:?}");
+        // Marking again changes nothing and reports the redirect type.
+        assert_eq!(
+            s.mark_hop_visit_redirect("https://track.example/r?id=1", NOW - 3_000).unwrap(),
+            Some(crate::frecency::VisitType::Redirect)
+        );
+        assert_eq!(s.frecency_of("https://track.example/r?id=1").unwrap(), hop);
+    }
+
+    #[test]
+    fn only_the_hops_own_recent_visit_is_marked() {
+        let s = Store::open_in_memory().unwrap();
+        // A week-old typed visit of the same address stays typed: the hop's visit is the recent one.
+        s.record_visit_as("https://t.example/x", "T", NOW - 7 * DAY, crate::frecency::VisitType::Typed).unwrap();
+        // A bounce that left before its page loaded has no visit since the commit: nothing marked.
+        assert_eq!(s.mark_hop_visit_redirect("https://t.example/x", NOW - 10_000).unwrap(), None);
+        assert_eq!(
+            s.conn.query_row("SELECT vtype FROM visits", [], |r| r.get::<_, i64>(0)).unwrap(),
+            crate::frecency::VisitType::Typed.code()
+        );
+        // A server redirect's address was never visited: no row is invented.
+        assert_eq!(s.mark_hop_visit_redirect("https://never.example/", i64::MIN).unwrap(), None);
+        assert_eq!(s.conn.query_row("SELECT count(*) FROM visits", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        // Typed hop: the type is handed back for the destination.
+        s.record_visit_as("https://t.example/x", "T", NOW, crate::frecency::VisitType::Typed).unwrap();
+        assert_eq!(
+            s.mark_hop_visit_redirect("https://t.example/x", NOW - 1_000).unwrap(),
+            Some(crate::frecency::VisitType::Typed)
+        );
+        assert_eq!(
+            crate::frecency::carried_through_redirect(crate::frecency::VisitType::Typed),
+            Some(crate::frecency::VisitType::Typed)
+        );
+        // No sync queue entry for the type change (vtype stays local).
+        assert_eq!(s.conn.query_row("SELECT count(*) FROM sync_queue", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
     use super::*;
 
     const DAY: i64 = 86_400_000;

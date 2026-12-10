@@ -228,6 +228,7 @@ impl Browser {
                 page.bounced = Some((current.to_string(), nav.url.clone(), now));
             }
         });
+        self.bounce_hop_visit(id, current, committed_ms);
         let state = stored.or_else(|| {
             self.net.cookie_saved_since(&site, committed_ms - COOKIE_BEFORE_COMMIT_MS).then_some(StateKind::Cookie)
         });
@@ -242,6 +243,37 @@ impl Browser {
         }
     }
 
+    /// 0.36.2 (C1): tab `id`'s page `hop` (committed at `committed_ms`) went on by itself: its
+    /// visit becomes a redirect visit (weight 20, its frecency recomputed), and a typed or bookmark
+    /// intent goes on to the page it leads to (the destination keeps its own type otherwise).
+    fn bounce_hop_visit(&self, id: TabId, hop: &str, committed_ms: i64) {
+        let Some(prev) = self.bounce_mark_redirect_visit(hop, committed_ms - 1_000) else { return };
+        if let Some(carry) = lb_core::frecency::carried_through_redirect(prev) {
+            if let Some(v) = self.views.borrow().get(&id) {
+                v.visit_type.set(carry);
+            }
+        }
+    }
+
+    /// Marks this device's visit of `url` made since `since_ms` as a redirect visit; the type it
+    /// had, if there was one.
+    fn bounce_mark_redirect_visit(&self, url: &str, since_ms: i64) -> Option<lb_core::frecency::VisitType> {
+        let clean = lb_core::history::visit_url(url, false)?;
+        let store = self.store.try_borrow().ok()?;
+        match store.mark_hop_visit_redirect(&clean, since_ms) {
+            Ok(prev) => {
+                if prev.is_some() {
+                    info!("history: a bounce hop's visit counts as a redirect visit");
+                }
+                prev
+            }
+            Err(e) => {
+                warning!("history: {e}");
+                None
+            }
+        }
+    }
+
     /// Moves the IO thread's hops into the store; returns the bookkeeping.
     fn collect_hops(&self) -> Bounces {
         let hops = self.net.take_hops();
@@ -253,6 +285,9 @@ impl Browser {
         let mut added = 0;
         let mut stateful = 0;
         for (from, to) in &hops {
+            // C1: a server redirect's address has no visit of its own (it never loads); only a
+            // recent one, if there is, becomes a redirect visit. Nothing is invented.
+            self.bounce_mark_redirect_visit(from, since);
             let state = protection::host_site(from)
                 .filter(|s| self.net.cookie_saved_since(s, since))
                 .map(|_| StateKind::Cookie);
@@ -335,27 +370,30 @@ impl Browser {
         // 0.36.0: only origins with their host (an IP site's "www." origin made the engine
         // delete every cookie of the profile).
         let origins: Vec<String> = due.iter().flat_map(|s| protection::purge_origins(s)).collect();
-        if let Some(shell) = self.shell() {
-            for origin in origins {
-                shell.devtools_call(
-                    "Storage.clearDataForOrigin",
-                    &serde_json::json!({ "origin": origin, "storageTypes": "all" }),
-                    |_| {},
-                );
-            }
-        }
         let sites: HashSet<String> = due.iter().cloned().collect();
         let weak = self.me.clone();
         let done = Rc::new(RefCell::new(done));
         let count = due.len();
         b.cleared(&due, now);
         self.save_bounces(&b);
+        // 0.36.2: the cookies first, counted as they go; then the sites' other storage. (Before,
+        // the storage clearing ran first and also took the cookies, so the count said 0.)
         delete_cookies(
             Profile::Default,
             move |c| sites.contains(&c.site()),
             move |gone| {
-                info!("bounce trackers: {} cookie(s) deleted", gone.len());
-                if let (Some(b), Some(done)) = (weak.upgrade(), done.borrow_mut().take()) {
+                let Some(b) = weak.upgrade() else { return };
+                if let Some(shell) = b.shell() {
+                    for origin in &origins {
+                        shell.devtools_call(
+                            "Storage.clearDataForOrigin",
+                            &serde_json::json!({ "origin": origin, "storageTypes": "all" }),
+                            |_| {},
+                        );
+                    }
+                }
+                info!("{}", protection::purge_log_line(count, gone.len(), origins.len()));
+                if let Some(done) = done.borrow_mut().take() {
                     done(&b, count);
                 }
             },

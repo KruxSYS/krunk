@@ -3,11 +3,17 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
-## Unreleased
+## 0.36.2 — 2026-12-10
 
+- **Address-bar ranking:** a page that only passed you on to another one (a redirect or a page
+  that forwarded you by itself) now counts as a redirect visit, so it no longer ranks like a page
+  you opened; the page you arrived at keeps how you got there (typed, bookmark or link).
 - **Fixed:** an update started within two minutes of opening Krunk could fail with "cannot start
   the installer" (a clean-up of old update downloads removed the new one); "Try again" worked.
-  Krunk now only removes installers of earlier versions.
+  Krunk now only removes installers of earlier versions. (This fix applies to updates made from
+  0.36.2 on; updating to 0.36.2 itself can still need "Try again" once.)
+- **Fixed:** the log line after clearing bounce trackers now gives the real number of cookies
+  deleted (it often said 0).
 
 ## 0.36.1 — 2026-12-10
 
