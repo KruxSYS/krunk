@@ -43,7 +43,8 @@ impl Browser {
 
     /// A snapshot of tab `id` in [`SNAPSHOT_DELAY_MS`] unless something newer comes.
     pub(super) fn history_snapshot_soon(&self, id: TabId) {
-        if self.history.unsupported.get() || self.tab(id).is_none_or(|t| t.private) {
+        let private = self.tab(id).is_none_or(|t| t.private);
+        if !history::may_snapshot(private, !self.history.unsupported.get()) {
             return;
         }
         let g = {
@@ -63,7 +64,8 @@ impl Browser {
 
     /// Reads tab `id`'s list now; `then` runs when it is stored (or the read failed).
     pub(super) fn history_snapshot(&self, id: TabId, then: Option<Waiter>) {
-        let skip = self.history.unsupported.get() || self.tab(id).is_none_or(|t| t.private);
+        let private = self.tab(id).is_none_or(|t| t.private);
+        let skip = !history::may_snapshot(private, !self.history.unsupported.get());
         let view = if skip { None } else { self.tab_view(id) };
         let Some(view) = view else {
             if let Some(f) = then {
@@ -131,14 +133,11 @@ impl Browser {
     /// Before tab `id`'s view starts: the list it gets back, if the engine can take it. The
     /// view then starts at about:blank and [`Browser::history_restore`] follows.
     pub(super) fn history_for_new_view(&self, id: TabId, url: &str) -> Option<NavHistory> {
-        if self.history.unsupported.get() || self.headers_overridden() {
-            return None;
-        }
-        let tab = self.tab(id).filter(|t| !t.private)?;
-        let h = self.history_of(&tab.hid)?;
-        // Only when the list still ends where the tab is (a session written by another
-        // version may name another page).
-        (h.engine_restorable() && h.current_url() == Some(url)).then_some(h)
+        let (hid, private) = self.tab(id).map(|t| (t.hid.clone(), t.private))?;
+        // A private tab's list is never read, not even from the cache.
+        let stored = if private { None } else { self.history_of(&hid) };
+        let engine_ok = !self.history.unsupported.get() && !self.headers_overridden();
+        history::restore_plan(stored, url, private, engine_ok)
     }
 
     /// Gives tab `id` (started at about:blank) its list; on any failure it loads `url`.

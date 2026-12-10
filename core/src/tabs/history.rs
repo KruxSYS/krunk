@@ -186,6 +186,23 @@ impl NavHistory {
     }
 }
 
+/// What a tab that loads again (after a restart, an unload of any kind, Ctrl+Shift+T or "Reopen
+/// closed window") gets: its stored list, for [`RESTORE_COMMAND`], or `None`, and it loads `url`
+/// as before 0.36.0. Never for a private tab (nothing of it is stored or read), never when the
+/// engine lacks the commands or the headers are edited (the tab starts blank for that), and only
+/// when the list still ends at the tab's address and that is a web page.
+pub fn restore_plan(stored: Option<NavHistory>, url: &str, private: bool, engine_ok: bool) -> Option<NavHistory> {
+    if private || !engine_ok {
+        return None;
+    }
+    stored.filter(|h| h.engine_restorable() && h.current_url() == Some(url))
+}
+
+/// Whether a tab's list is read from the engine at all: never for private tabs.
+pub fn may_snapshot(private: bool, engine_ok: bool) -> bool {
+    !private && engine_ok
+}
+
 /// Did the call fail because the engine does not have Krunk's command (an engine without the
 /// patch)? Then the tab keeps its address and title only.
 pub fn command_unsupported(error: &str) -> bool {
@@ -477,6 +494,52 @@ mod tests {
         assert!(h.engine_restorable());
         assert!(command_unsupported("'Page.krunkGetNavigationState' wasn't found"));
         assert!(!command_unsupported("the page is not open"));
+    }
+
+    #[test]
+    fn a_discarded_tab_gets_its_list_back_and_a_private_one_never() {
+        // A tab unloaded (by its menu or the memory policy) keeps its key; its list was stored
+        // when it went to the background. Loading it again restores that list.
+        let mut s = Store::open_in_memory().unwrap();
+        let mut m = crate::tabs::TabModel::new();
+        let (a, _) = m.open("https://a.example/1", false, crate::tabs::Position::End, true, true, 0);
+        let (b, _) = m.open("https://b.example/", false, crate::tabs::Position::End, false, true, 0);
+        let hid = m.get(a).unwrap().hid.clone();
+        let list = NavHistory { current_index: 1, entries: vec![e("https://a.example/0"), e("https://a.example/1")] };
+        s.save_session_history(&SessionSave {
+            changed: vec![(hid.clone(), Some(list.clone()))],
+            live_hids: [hid.clone()].into_iter().collect(),
+            ..Default::default()
+        })
+        .unwrap();
+        m.activate(b, 1);
+        assert_eq!(m.unload(a), vec![crate::tabs::Effect::DestroyView(a)]);
+        let effects = m.activate(a, 2);
+        assert!(effects.contains(&crate::tabs::Effect::CreateView(a)), "it loads again when shown");
+        let t = m.get(a).unwrap();
+        assert_eq!(t.hid, hid, "the key survives the unload");
+        let plan = restore_plan(s.tab_history(&t.hid).unwrap(), &t.url, t.private, true);
+        assert_eq!(plan, Some(list.clone()), "restored through the engine command");
+        // Not when the engine lacks the command, or the list ends elsewhere.
+        assert!(restore_plan(Some(list.clone()), &t.url, false, false).is_none());
+        assert!(restore_plan(Some(list.clone()), "https://a.example/0", false, true).is_none());
+        // A private tab: never read, never restored, never kept by the sweep.
+        assert!(!may_snapshot(true, true) && may_snapshot(false, true));
+        assert!(restore_plan(Some(list), "https://a.example/1", true, true).is_none());
+        let mut ws = crate::windows::Workspace::new();
+        let (w, _, _) = ws.open_window("https://x.example/", false, None, false, 0);
+        let (p, _) = ws.open(w, "https://secret.example/", true, crate::tabs::Position::End, true, 0).unwrap();
+        let phid = ws.tab(p).unwrap().hid.clone();
+        s.save_session_history(&SessionSave {
+            changed: vec![(
+                phid.clone(),
+                Some(NavHistory { current_index: 0, entries: vec![e("https://secret.example/")] }),
+            )],
+            live_hids: ws.referenced_hids(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(s.tab_history(&phid).unwrap().is_none(), "a private tab's list is swept even if one were written");
     }
 
     #[test]

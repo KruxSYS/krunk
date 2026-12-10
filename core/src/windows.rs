@@ -977,4 +977,26 @@ mod tests {
         let hid = ws.tab(p).unwrap().hid.clone();
         assert!(!ws.referenced_hids().contains(&hid));
     }
+
+    #[test]
+    fn a_0_35_multi_window_session_restores() {
+        // What 0.35.0 wrote (session v2): tabs with url and title only.
+        let json = r#"{"tabs":[{"url":"https://a.example/","title":"A"}],"active":0,"version":2,
+            "windows":[{"tabs":[{"url":"https://a.example/","title":"A"},{"url":"https://b.example/","title":"B"}],"active":1,
+            "bounds":{"x":0,"y":0,"width":1200,"height":800},"maximized":false,"dpi":96},
+            {"tabs":[{"url":"https://c.example/","title":"C"}],"active":0}],"focused":0}"#;
+        let s: SessionV2 = serde_json::from_str(json).unwrap();
+        let mut ws = Workspace::new();
+        ws.restore(&s, 0, |b, _| b);
+        assert_eq!(ws.len(), 2);
+        assert_eq!(ws.tabs().count(), 3);
+        assert!(ws.tabs().all(|(_, t)| crate::tabs::history::valid_hid(&t.hid) && !t.pinned));
+        let cur = ws.current().unwrap();
+        assert_eq!(ws.model(cur).unwrap().active().unwrap().url, "https://b.example/");
+        // Saved again, the new fields are there and it reads back the same.
+        let again = ws.session(|_| Placement::default());
+        let back: SessionV2 = serde_json::from_str(&serde_json::to_string(&again).unwrap()).unwrap();
+        assert_eq!(back, again);
+        assert!(back.windows.iter().flat_map(|w| &w.tabs).all(|t| t.hid.is_some()));
+    }
 }
