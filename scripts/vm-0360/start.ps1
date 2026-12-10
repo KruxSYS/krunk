@@ -7,9 +7,9 @@ param([string]$App = 'app360f', [string]$Prof = 't1', [string]$Url = 'about:blan
 . C:\pipeline\krunk\lib.ps1
 $K = 'C:\pipeline\krunk'; $V = "$K\v0360"; $Py = 'C:\Program Files\Python312\python.exe'
 $Shots = "$V\shots"; New-Item -ItemType Directory -Force $Shots | Out-Null
-# The server's access log (stderr) goes to access.log: the lazy-restore check reads it.
+# serve.py: no-store, and every request in access.log (the lazy-restore check reads it).
 if (-not (Get-NetTCPConnection -LocalPort 18116 -State Listen -ErrorAction SilentlyContinue)) {
-  Start-Process -FilePath $Py -ArgumentList '-u', '-m', 'http.server', '18116', '--bind', '127.0.0.1', '--directory', $V -WindowStyle Hidden -RedirectStandardError "$V\access.log" -RedirectStandardOutput "$V\server-out.log"
+  Start-Process -FilePath $Py -ArgumentList "$V\serve.py", $V -WindowStyle Hidden
   Start-Sleep 2
 }
 if ($Crash) {

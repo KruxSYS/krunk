@@ -19,6 +19,8 @@ D() { node "$here/d0360.mjs" "$@"; }
 A() { R act.ps1 "$@"; }
 at() { local p; p=$(D "$@"); [ "$p" = none ] && { echo "!! $* not visible"; return 1; }; echo "-Cx ${p% *} -Cy ${p#* }"; }
 log() { echo "== $*"; }
+# A marker line in the fixture server's access log (serve.py writes it).
+mark() { ssh windows "Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:18116/__mark?$1' | Out-Null; 'marked $1'"; }
 tunnel() {
   # Only real ssh processes (pgrep -f also matches the agent running this harness).
   for p in $(pgrep -x ssh || true); do
@@ -48,7 +50,7 @@ deploy)
   # A fixture server from an older deploy has no access log: it goes.
   ssh windows "Get-NetTCPConnection -LocalPort 18116 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }" || true
   ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0360 | Out-Null"
-  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py p1.html p2.html p3.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
+  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py serve.py p1.html p2.html p3.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
   ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0360/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0360 | Select-Object Name"
   ;;
 run)
@@ -69,7 +71,7 @@ run)
   sleep 4
   echo "before: $(D nav p2.html)"
   R close.ps1
-  ssh windows "Add-Content C:/pipeline/krunk/v0360/access.log '--- restart (lazy check) ---'"
+  mark restart
   R start.ps1 -App "$APP" -Prof t1 -Dev -KeepProfile
   tunnel
   sleep 4
@@ -81,12 +83,13 @@ run)
   A -Keys "'%{RIGHT}'" -Wait 2500
   log "(a2) lazy restore: the background tab loads nothing until it is shown"
   sleep 10
-  echo "targets before: $(D tabs)"
-  ssh windows "\$l = Get-Content C:/pipeline/krunk/v0360/access.log; \$i = [array]::LastIndexOf(\$l, '--- restart (lazy check) ---'); 'requests since the restart: ' + (\$l.Count - \$i - 1); 'lazy before click: ' + @(\$l[(\$i + 1)..(\$l.Count - 1)] | Where-Object { \$_ -match 'lazy=1' }).Count; Add-Content C:/pipeline/krunk/v0360/access.log '--- click (lazy check) ---'" | tee "$ev/lazy-before.txt"
+  echo "targets before the click (no page for the background tab): $(D tabs)"
+  mark click
   # shellcheck disable=SC2046
   A $(at tabrect 1) -Wait 3500 -Name a3-lazy-tab-shown
-  ssh windows "\$l = Get-Content C:/pipeline/krunk/v0360/access.log; \$i = [array]::LastIndexOf(\$l, '--- click (lazy check) ---'); 'lazy after click: ' + @(\$l[(\$i + 1)..(\$l.Count - 1)] | Where-Object { \$_ -match 'lazy=1' }).Count; \$l[(\$i + 1)..(\$l.Count - 1)]" | tee "$ev/lazy-after.txt"
+  echo "targets after the click: $(D tabs)"
   echo "lazy tab list: $(D nav lazy=1)"
+  ssh windows "Get-Content C:/pipeline/krunk/v0360/access.log | Select-Object -Last 40" | tee "$ev/access-lazy.txt"
   log "(b) Unload tab keeps the list"
   A -Keys '^t' -Type "$U/p3.html"
   D strip
@@ -156,6 +159,32 @@ run)
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-t1/Krunk/krunk.log -Pattern 'back/forward|session history|unclean|restore page|pinned|unloaded|duplicate|reopened|session:' | Select-Object -Last 40 | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-lines.txt"
   scp -q -r 'windows:C:/pipeline/krunk/v0360/shots/*' "$ev/"
   ls "$ev"
+  ;;
+lazy)
+  # (a) and (a2) only: restart, then the background tab must make no request until shown.
+  APP=${2:-app360f}
+  U=http://127.0.0.1:18116
+  R start.ps1 -App "$APP" -Prof lz -Dev -Url "$U/p1.html"
+  tunnel
+  R shot.ps1 -Name lz-fw -Esc
+  A -Keys '^l' -Type "$U/p2.html"
+  A -Keys '^t' -Type "$U/p3.html?lazy=2"
+  A -Keys '^1' -Wait 1500
+  sleep 4
+  R close.ps1
+  mark restart
+  R start.ps1 -App "$APP" -Prof lz -Dev -KeepProfile
+  tunnel
+  sleep 12
+  echo "targets before the click: $(D tabs)"
+  echo "strip: $(D strip)"
+  mark click
+  # shellcheck disable=SC2046
+  A $(at tabrect 1) -Wait 3500 -Name lz-tab-shown
+  echo "targets after the click: $(D tabs)"
+  echo "lazy tab list: $(D nav lazy=2)"
+  ssh windows "Get-Content C:/pipeline/krunk/v0360/access.log" | awk '/^--- restart ---$/ {buf=""} {buf=buf $0 "\n"} END {printf "%s", buf}' | tee "$ev/access-lazy.txt"
+  scp -q 'windows:C:/pipeline/krunk/v0360/shots/lz-*' "$ev/"
   ;;
 release)
   R start.ps1 -App "${2:-app360r}" -Prof r1 -Url http://127.0.0.1:18116/p1.html
