@@ -19,6 +19,17 @@ D() { node "$here/d0350.mjs" "$@"; }
 A() { R act.ps1 "$@"; }
 at() { local p; p=$(D rect "$1"); [ "$p" = none ] && { echo "!! $1 not visible"; return 1; }; echo "-Cx ${p% *} -Cy ${p#* }"; }
 log() { echo "== $*"; }
+# An http-only site with a public name (0.35.0, HTTPS-First): krunk-httponly-test.com is mapped to
+# 127.0.0.1 in the VM's hosts file and served on port 80 only, so its https attempt is refused at
+# once. (neverssl.com is no fixture any more: it answers over https, and its random http
+# subdomains are then forced to https by the browser, as in Chrome.)
+HO=krunk-httponly-test.com
+fixture_up() {
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; if (-not (Select-String -Path \$h -Pattern '$HO' -Quiet)) { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 $HO\" }; if (-not (Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -FilePath 'C:/Program Files/Python312/python.exe' -ArgumentList '-m','http.server','80','--bind','127.0.0.1','--directory','C:/pipeline/krunk/v0350' -WindowStyle Hidden; Start-Sleep 2 }; ipconfig /flushdns | Out-Null; (Invoke-WebRequest -UseBasicParsing http://$HO/a.html).StatusCode"
+}
+fixture_down() {
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; (Get-Content \$h) | Where-Object { \$_ -notmatch '$HO' } | Set-Content \$h; Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }; 'fixture down'"
+}
 tunnel() {
   # Only real ssh processes (pgrep -f also matches the agent running this harness).
   for p in $(pgrep -x ssh || true); do
@@ -134,15 +145,18 @@ rerun)
   A -Keys '^l' -Text "'dailysite'" -Wait 1500 -Name rc2-typed-again
   D rows
   A -Keys "'{ESC} {ESC}'"
-  log "(e) neverssl.com: falls back to http and keeps the site as an exception"
-  A -Keys '^l' -Type 'neverssl.com' -Wait 12000 -Name re1-neverssl
+  log "(e) an http-only site falls back to http and is kept as an exception; example.com upgrades"
+  fixture_up
+  A -Keys "'^t'" -Text "'$HO/a.html'" -Wait 800
+  A -Keys "'{ENTER}'" -Wait 6000 -Name re1-httponly
   D address; D tabs
   A -Keys '^l' -Type 'http://example.com' -Wait 5000 -Name re2-example
-  D address; D tabs
-  A -Keys '^l' -Type 'neverssl.com' -Wait 8000 -Name re3-neverssl-again
   D address
+  A -Keys '^l' -Type "http://$HO/b.html" -Wait 4000 -Name re3-httponly-again
+  D address
+  fixture_down
   log "(g) a generated password on a page with passwordrules and maxlength"
-  A -Keys "'{ESC}'"; A -Keys '^l' -Type "$U/pw.html" -Wait 5000
+  A -Keys "'{ESC}'"; A -Keys '^t' -Type "$U/pw.html" -Wait 5000
   D pval pw.html "(document.getElementById('pw').focus(), 'focused')"; sleep 2
   A -Name rg0-offer
   D popup; D pclick 'Use a strong password'; sleep 2

@@ -1636,7 +1636,23 @@ impl Browser {
             let mut m = net.https_first.borrow_mut();
             let falling_back = matches!(m.state(), HfState::FallingBack { .. });
             let before = m.host();
+            let (from, kind) = (m.state().name(), input.kind());
+            // The scheme and host of an address the input names (never a path), for the log.
+            let to = match &input {
+                HfInput::Start { url, .. } | HfInput::Redirect { to: url } | HfInput::Committed { url } => {
+                    url::Url::parse(url)
+                        .ok()
+                        .map(|u| format!(" {}://{}", u.scheme(), u.host_str().unwrap_or("")))
+                        .unwrap_or_default()
+                }
+                HfInput::Failed(f) => format!(" {f:?}"),
+                _ => String::new(),
+            };
             let out = m.step(input);
+            // 0.35.0: every transition of an upgrade, for VM diagnostics (host only).
+            if from != "idle" && (from != m.state().name() || kind != "start") {
+                info!("https-first: {kind}{to} in {from} -> {}", m.state().name());
+            }
             let settled = falling_back && *m.state() == HfState::Settled;
             (out, m.host().or(before), settled)
         };

@@ -138,6 +138,33 @@ fn same_host(a: &str, b: &str) -> bool {
     matches!((host(a), host(b)), (Some(x), Some(y)) if x == y)
 }
 
+impl Input<'_> {
+    /// The input's kind, for the log (no address).
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Input::Start { .. } => "start",
+            Input::ResponseStarted => "response",
+            Input::Redirect { .. } => "redirect",
+            Input::Failed(_) => "failed",
+            Input::CertError => "cert-error",
+            Input::Timer => "timer",
+            Input::Committed { .. } => "committed",
+        }
+    }
+}
+
+impl State {
+    /// The state's name, for the log.
+    pub fn name(&self) -> &'static str {
+        match self {
+            State::Idle => "idle",
+            State::Upgrading { .. } => "upgrading",
+            State::FallingBack { .. } => "falling-back",
+            State::Settled => "settled",
+        }
+    }
+}
+
 impl HttpsFirst {
     pub fn state(&self) -> &State {
         &self.state
