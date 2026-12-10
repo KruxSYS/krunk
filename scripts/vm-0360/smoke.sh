@@ -50,7 +50,7 @@ deploy)
   # A fixture server from an older deploy has no access log: it goes.
   ssh windows "Get-NetTCPConnection -LocalPort 18116 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }" || true
   ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0360 | Out-Null"
-  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py serve.py p1.html p2.html p3.html cb.html nb.html land.html audio.html tone.wav; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
+  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py serve.py p1.html p2.html p3.html cb.html cba.html nb.html land.html audio.html tone.wav; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
   ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0360/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0360 | Select-Object Name"
   ;;
 run)
@@ -205,12 +205,34 @@ m10)
   A -Name g1-low-memory
   echo "strip after 80 s: $(D strip)"
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-lm/Krunk/krunk.log -Pattern 'low-memory|discarded|media playing' | ForEach-Object { \$_.Line }" | tee "$ev/low-memory-log.txt"
+  log "(g2) the discarded tab comes back with its back/forward list"
+  # shellcheck disable=SC2046
+  A $(at tabrect 2) -Wait 3500 -Name g2-discarded-tab-back
+  echo "its list: $(D nav lm=older)"
+  log "(g3) setting off: nothing is unloaded"
+  R start.ps1 -App "$APP" -Prof lm2
+  R close.ps1
+  ssh windows "& 'C:\Program Files\Python312\python.exe' C:/pipeline/krunk/v0360/setprof.py C:/pipeline/krunk/p0360-lm2/Krunk/browser.db unloadOnLowMemory=false"
+  R start.ps1 -App "$APP" -Prof lm2 -Dev -KeepProfile -Args "--low-memory-test=20" -Url "$U/p2.html?lm2=a"
+  tunnel
+  A -Keys '^t' -Type "$U/p3.html?lm2=b"
+  A -Keys '^t' -Type "$U/p1.html?lm2=active"
+  sleep 70
+  A -Name g3-setting-off
+  echo "strip with the setting off: $(D strip)"
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-lm2/Krunk/krunk.log -Pattern 'low-memory|discarded' | ForEach-Object { \$_.Line }" | tee "$ev/low-memory-off-log.txt"
   log "(h) bounce trackers (--bounce-test-seconds=20): a cookie bounce is classified and purged, a plain one is not"
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; \$c = Get-Content \$h -Raw; if (\$c -notmatch 'krunk-bounce-act') { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 krunk-bounce-act.com\" }; ipconfig /flushdns | Out-Null; 'hosts ok'"
   R start.ps1 -App "$APP" -Prof bt -Dev -Args "--bounce-test-seconds=20"
   tunnel
   R shot.ps1 -Name m10-fw2 -Esc
   # The first cleanup tick seeds activation from the history (empty here): bounce after it.
   sleep 30
+  # A site the user clicked on (activation) that then bounces with a cookie: exempt.
+  A -Keys '^l' -Type "http://krunk-bounce-act.com:18116/land.html?act=1"
+  A -Cx 640 -Cy 400 -Wait 1500
+  A -Keys '^l' -Type "http://krunk-bounce-act.com:18116/cba.html"
+  sleep 5
   A -Keys '^l' -Type "$U/cb.html"
   sleep 5
   A -Keys '^t' -Type "http://localhost:18116/nb.html"
@@ -222,6 +244,10 @@ m10)
   echo "cookie on 127.0.0.1 after the purge: $(D pval 'land.html?after=purge' 'document.cookie')"
   A -Name h2-after-purge
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-bt/Krunk/krunk.log -Pattern 'bounce' | ForEach-Object { \$_.Line }" | tee "$ev/bounce-log.txt"
+  A -Keys '^t' -Type "http://krunk-bounce-act.com:18116/land.html?check=1"
+  echo "cookie on the activated site after the purge: $(D pval 'land.html?check=1' 'document.cookie')"
+  A -Name h3-activated-site-kept
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; \$c = @(Get-Content \$h); Set-Content -Path \$h -Value @(\$c | Where-Object { \$_ -notmatch 'krunk-bounce-act' }); ipconfig /flushdns | Out-Null; 'hosts restored'"
   scp -q 'windows:C:/pipeline/krunk/v0360/shots/[gh]*' "$ev/"
   ;;
 release)
