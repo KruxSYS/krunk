@@ -110,11 +110,12 @@ impl Browser {
                     live: true,
                     active: active.contains(&t.id),
                     pinned: t.pinned,
-                    // 0.20.1: also a call (camera or microphone in use), and media that
-                    // plays without sound unless the user turned that off.
-                    playing_audio: v.audio.get()
-                        || v.media_use.get() != (false, false)
-                        || (keep_media && v.media.get()),
+                    // 0.20.1: also media that plays without sound unless the user turned that
+                    // off.
+                    playing_audio: v.audio.get() || (keep_media && v.media.get()),
+                    // A call: the camera (or a screen share, the engine's video capture) or the
+                    // microphone in use.
+                    capturing: v.media_use.get() != (false, false),
                     downloading: v.downloads.get() > 0,
                     inspecting: v.devtools.get(),
                     private: t.private,

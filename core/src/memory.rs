@@ -81,7 +81,10 @@ pub struct TabState {
     pub live: bool,
     pub active: bool,
     pub pinned: bool,
+    /// Sound or (also muted) video playing.
     pub playing_audio: bool,
+    /// 0.36.0: the camera, the microphone or a screen share in use (a call).
+    pub capturing: bool,
     pub downloading: bool,
     /// DevTools is open for the tab (docked next to it): never sleep or discard it.
     pub inspecting: bool,
@@ -98,7 +101,7 @@ pub struct TabState {
 
 /// Is the tab exempt from every memory action?
 pub fn exempt(t: &TabState) -> bool {
-    !t.live || t.active || t.pinned || t.playing_audio || t.downloading || t.inspecting
+    !t.live || t.active || t.pinned || t.playing_audio || t.capturing || t.downloading || t.inspecting
 }
 
 /// The next action for a tab at `now`, if any.
@@ -136,8 +139,10 @@ pub const LOW_MEMORY_MIN_BACKGROUND_MS: i64 = 10 * 60_000;
 pub enum Skip {
     Active,
     Pinned,
-    /// Playing sound or media, or using the camera or the microphone.
+    /// Playing sound or (also muted) video.
     Media,
+    /// Using the camera, the microphone or sharing the screen.
+    Capturing,
     Downloading,
     /// DevTools is open for it.
     Inspected,
@@ -153,6 +158,7 @@ impl Skip {
             Skip::Active => "active",
             Skip::Pinned => "pinned",
             Skip::Media => "media",
+            Skip::Capturing => "capturing",
             Skip::Downloading => "downloading",
             Skip::Inspected => "devtools",
             Skip::LastPrivate => "last private",
@@ -170,6 +176,8 @@ pub fn low_memory_skip(t: &TabState, now: i64, min_background_ms: i64) -> Option
         Some(Skip::Pinned)
     } else if t.playing_audio {
         Some(Skip::Media)
+    } else if t.capturing {
+        Some(Skip::Capturing)
     } else if t.downloading {
         Some(Skip::Downloading)
     } else if t.inspecting {
@@ -353,6 +361,7 @@ mod tests {
             active: false,
             pinned: false,
             playing_audio: false,
+            capturing: false,
             downloading: false,
             inspecting: false,
             private: false,
@@ -385,6 +394,7 @@ mod tests {
             ("active", TabState { active: true, ..bg(Stage::Awake, 0, 0) }),
             ("pinned", TabState { pinned: true, ..bg(Stage::Awake, 0, 0) }),
             ("audio", TabState { playing_audio: true, ..bg(Stage::LowMemory, 0, 0) }),
+            ("call", TabState { capturing: true, ..bg(Stage::LowMemory, 0, 0) }),
             ("download", TabState { downloading: true, ..bg(Stage::Awake, 0, 0) }),
             ("devtools open", TabState { inspecting: true, ..bg(Stage::Awake, 0, 0) }),
             ("not live", TabState { live: false, ..bg(Stage::Awake, 0, 0) }),
@@ -500,6 +510,7 @@ mod tests {
             (Skip::Active, TabState { active: true, ..old }),
             (Skip::Pinned, TabState { pinned: true, ..old }),
             (Skip::Media, TabState { playing_audio: true, ..old }),
+            (Skip::Capturing, TabState { capturing: true, ..old }),
             (Skip::Downloading, TabState { downloading: true, ..old }),
             (Skip::Inspected, TabState { inspecting: true, ..old }),
             (Skip::LastPrivate, TabState { private: true, last_live_private: true, ..old }),
@@ -548,6 +559,26 @@ mod tests {
         assert_eq!((p.index, p.skipped.len()), (Some(5), 2));
         let none = pick_low_memory(&tabs[..3], now);
         assert_eq!(none.log_line(None), "low-memory: nothing to discard; skipped 3 (active 1, pinned 2)");
+    }
+
+    #[test]
+    fn low_memory_one_at_a_time_in_lru_order() {
+        // One pick per check: the host unloads it (no view any more), the next check takes the
+        // next least recently used tab, until only kept tabs are left.
+        let now = 100 * MIN;
+        let mut tabs = vec![
+            bg(Stage::Awake, 60 * MIN, 0),
+            bg(Stage::Awake, 10 * MIN, 0),
+            TabState { active: true, ..bg(Stage::Awake, 0, 0) },
+            bg(Stage::Suspended, 30 * MIN, 0),
+        ];
+        let mut order = Vec::new();
+        while let Some(i) = pick_low_memory(&tabs, now).index {
+            order.push(i);
+            tabs[i].live = false;
+        }
+        assert_eq!(order, [1, 3, 0]);
+        assert_eq!(pick_low_memory(&tabs, now).skipped, vec![(Skip::Active, 1)]);
     }
 
     #[test]
