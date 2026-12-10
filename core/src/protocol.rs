@@ -2962,6 +2962,11 @@ pub enum ContentMessage {
     /// 0.25.0: the document became visible again (un-hidden from the engine) and has drawn two
     /// animation frames since (main frame only): a switch waiting for it can show it now.
     Shown {},
+    /// 0.36.0 (bounce trackers, `inject/bounce.js`; main frame only): the document's first
+    /// trusted pointer press, a user activation of its site.
+    Activated {},
+    /// 0.36.0: the document wrote a cookie or web storage (each kind at most once per document).
+    Stored { what: crate::protection::StateKind },
     /// "Add to Krunk" on a Chrome Web Store detail page (0.7.0, R20; top frame of the store
     /// only). The host takes the extension id from the tab's address, never from the page.
     ExtStoreClick {},
@@ -5122,6 +5127,14 @@ mod tests {
         assert!(parse_content(r#"{"lb":"shown","x":1}"#).is_err());
         assert!(parse_content_frame(r#"{"lb":"painted"}"#).is_err());
         assert!(parse_content(r#"{"lb":"painted","tab":3}"#).is_err());
+        // 0.36.0: bounce-tracker signals (top frame only).
+        assert_eq!(parse_content(r#"{"lb":"activated"}"#), Ok(ContentMessage::Activated {}));
+        assert_eq!(
+            parse_content(r#"{"lb":"stored","what":"storage"}"#),
+            Ok(ContentMessage::Stored { what: crate::protection::StateKind::Storage })
+        );
+        assert!(parse_content(r#"{"lb":"stored","what":"disk"}"#).is_err());
+        assert!(parse_content_frame(r#"{"lb":"activated"}"#).is_err());
         let chooser = PopupContent::Pip {
             tab_id: 3,
             videos: vec![VideoInfo {

@@ -63,6 +63,10 @@ pub trait RequestPolicy: Send + Sync {
     /// A request was answered with a redirect to `new_url` (bounce-tracker bookkeeping).
     fn redirected(&self, _resource_type: i32, _from_url: &str, _new_url: &str) {}
 
+    /// 0.36.0: a top-level document's answer from `url` stored a cookie (a redirect hop's or a
+    /// bounce page's `Set-Cookie`: the evidence of a stateful bounce).
+    fn main_frame_cookie_saved(&self, _url: &str) {}
+
     /// 0.27.1: a top-level document arrived from `url` (0.35.0, for HTTPS-First); `cf_challenge`:
     /// Cloudflare answered it with its challenge (`cf-mitigated: challenge`).
     fn main_frame_response(&self, _url: &str, _cf_challenge: bool) {}
@@ -293,7 +297,14 @@ wrap_cookie_access_filter! {
             _response: Option<&mut Response>,
             _cookie: Option<&Cookie>,
         ) -> ::std::os::raw::c_int {
-            ::std::os::raw::c_int::from(cookie_allowed(&self.policy, request))
+            let Some(request) = request else { return ::std::os::raw::c_int::from(cookie_allowed(&self.policy, None)) };
+            let main = sys::cef_resource_type_t::from(request.resource_type()) == sys::cef_resource_type_t::RT_MAIN_FRAME;
+            let url = main.then(|| CefString::from(&request.url()).to_string());
+            let allowed = cookie_allowed(&self.policy, Some(request));
+            if let (true, Some(url)) = (allowed, url) {
+                self.policy.main_frame_cookie_saved(&url);
+            }
+            ::std::os::raw::c_int::from(allowed)
         }
     }
 }

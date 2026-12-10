@@ -125,6 +125,10 @@ pub struct NavigationStart {
     pub url: String,
     /// The server redirected an earlier navigation to `url`.
     pub redirected: bool,
+    /// 0.36.0: the engine reports a user gesture for it (a link the user clicked).
+    pub user_gesture: bool,
+    /// 0.36.0: back/forward, a reload or a load through the API (not started by the page).
+    pub browser_initiated: bool,
 }
 
 /// The engine refused a site's certificate for a main-frame navigation.
@@ -304,6 +308,9 @@ pub(super) struct Events {
     pub new_window: Slot<NewWindowFn>,
     pub open_tab: Slot<dyn FnMut(String, bool)>,
     pub key: Slot<dyn FnMut(KeyPress) -> bool>,
+    /// 0.36.0 (bounce trackers): the user interacted with the page (a key while it has the
+    /// focus, a link or popup opened with a gesture).
+    pub user_activation: Slot<dyn FnMut()>,
     pub got_focus: Slot<dyn FnMut()>,
     pub set_focus: Slot<dyn FnMut(bool) -> bool>,
     pub message: Slot<MessageFn>,
@@ -1530,6 +1537,12 @@ impl View {
     /// Key down before the page sees it; return `true` if handled.
     pub fn on_key(&self, f: impl FnMut(KeyPress) -> bool + 'static) {
         self.0.ev.key.set(Box::new(f));
+    }
+
+    /// 0.36.0: the user interacted with the page shown (bounce-tracker activation): a key
+    /// while it has the focus, a navigation, link or popup with a user gesture.
+    pub fn on_user_activation(&self, f: impl FnMut() + 'static) {
+        self.0.ev.user_activation.set(Box::new(f));
     }
 
     pub fn on_got_focus(&self, f: impl FnMut() + 'static) {

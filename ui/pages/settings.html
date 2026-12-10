@@ -259,6 +259,10 @@
         <div class="text"><label for="tabDiscardMinutes">Unload after</label><p class="field-error" data-error-for="tabDiscardMinutes"></p></div>
         <div class="control"><input type="number" id="tabDiscardMinutes" data-key="tabDiscardMinutes" data-type="number" min="1" max="1440"> <span class="unit">min</span></div>
       </div>
+      <div class="row setting" data-keywords="low memory unload discard background tabs free ram out of memory windows">
+        <div class="text"><label for="unloadOnLowMemory">Unload tabs when memory runs low</label><p class="desc">When Windows runs low on memory, the background tab you used least recently (and not for 10 minutes) is unloaded, one at a time. Pinned tabs, tabs that play sound or use the camera, downloads and DevTools are kept. Works with the setting above off.</p></div>
+        <div class="control"><input type="checkbox" id="unloadOnLowMemory" data-key="unloadOnLowMemory"></div>
+      </div>
     </div>
   </section>
 
@@ -292,8 +296,8 @@
       <div class="row setting column" data-keywords="tracking protection level standard strict custom trackers fingerprinting cryptomining bounce referrer">
         <div class="text"><span class="label">Level</span><p class="desc">What Krunk does against cross-site tracking, on top of the ad and tracker lists above. The shield in the toolbar turns everything off for one site.</p></div>
         <div class="control radios" role="radiogroup" aria-label="Tracking protection level">
-          <label><input type="radio" name="plevel" value="standard"> <span><b>Standard</b> – cryptominers blocked, known trackers get no cookies, tracking parameters removed, other sites only see where you came from (not the page), bounce trackers cleared daily.</span></label>
-          <label><input type="radio" name="plevel" value="strict"> <span><b>Strict</b> – also blocks fingerprinting scripts and every third-party cookie, sends no referrer to other sites (video players still learn the site), makes social media embeds click-to-load and clears bounce trackers hourly. Some sites break.</span></label>
+          <label><input type="radio" name="plevel" value="standard"> <span><b>Standard</b> – cryptominers blocked, known trackers get no cookies, tracking parameters removed, other sites only see where you came from (not the page), bounce trackers cleared hourly.</span></label>
+          <label><input type="radio" name="plevel" value="strict"> <span><b>Strict</b> – also blocks fingerprinting scripts and every third-party cookie, sends no referrer to other sites (video players still learn the site), makes social media embeds click-to-load. Some sites break.</span></label>
           <label><input type="radio" name="plevel" value="custom"> <span><b>Custom</b> – choose each part below.</span></label>
         </div>
       </div>
@@ -326,8 +330,8 @@
           <option value="none">Nothing</option>
         </select></div>
       </div>
-      <div class="row setting protection-part" data-keywords="bounce trackers redirect clear">
-        <div class="text"><label for="p-bounce">Clear bounce trackers</label><p class="desc">Sites you only ever passed through as a redirect lose their cookies and storage (daily; hourly in Strict).</p></div>
+      <div class="row setting protection-part" data-keywords="bounce trackers redirect clear tracking navigation activation">
+        <div class="text"><label for="p-bounce">Clear bounce trackers</label><p class="desc">Sites that redirected you on and stored a cookie or data on the way lose their cookies and storage, unless you clicked or typed on them in the last 45 days (checked hourly, an hour after the redirect).</p></div>
         <div class="control"><input type="checkbox" id="p-bounce" data-key="protection.bounceCleanup"></div>
       </div>
       <div class="row setting protection-part" data-keywords="social media embeds click to load facebook twitter x instagram tiktok placeholder">

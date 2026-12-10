@@ -280,6 +280,7 @@ impl Browser {
         if old.tab_sleep_minutes != new.tab_sleep_minutes
             || old.tab_discard_enabled != new.tab_discard_enabled
             || old.tab_discard_minutes != new.tab_discard_minutes
+            || old.unload_on_low_memory != new.unload_on_low_memory
         {
             self.start_power_timer();
         }

@@ -11,6 +11,7 @@ pub mod http;
 pub mod icon;
 pub mod image;
 pub mod keyboard;
+pub mod memwatch;
 pub mod overlay;
 pub mod peer;
 pub mod pipwin;

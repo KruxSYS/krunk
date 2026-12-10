@@ -45,12 +45,50 @@ Tracking protection adds a level on top (`core::protection`):
 | Third-party cookies | blocked for **known trackers**: a third-party request to a host the privacy lists block (`\|\|host^` rules of EasyPrivacy and uBO privacy, ≈ 47 000 hosts, subdomains included) sends and stores no cookies | blocked for **all** third parties (the cookie filter at once; `document.cookie` through Chromium's `--test-third-party-cookie-phaseout` switch after a restart) | off / trackers / all |
 | Tracking parameters | `utm_*`, `pk_*`, `piwik_*`, `mtm_*`, `hmb_*`, `fbclid`, `gclid`, `gclsrc`, `dclid`, `gbraid`, `wbraid`, `msclkid`, `yclid`, `twclid`, `ttclid`, `igshid`, `igsh`, `li_fat_id`, `mc_cid`, `mc_eid`, `mkt_tok`, `_hsenc`, `_hsmi`, `__hssc`, `__hstc`, `__hsfp`, `hsctatracking`, `oly_*`, `vero_*`, `_openstat`, `wickedid`, `rb_clickid`, `s_cid`, `_ga`, `_gl`, `ref_src`, `ref_url`, `srsltid` (and `si` on YouTube/Spotify links) stripped from top-level navigations (`core::urlclean`) | the same | on/off |
 | Referrer | every cross-site request carries only the **origin** (`https://news.example/`), whatever the page's referrer policy says (`unsafe-url`, `no-referrer-when-downgrade`); same-site requests are untouched | **no Referer** on cross-site requests | page's choice (the engine default, `strict-origin-when-cross-origin`, already sends only the origin cross-origin) / origin / none |
-| Bounce trackers | the IO thread notes top-level redirects; a site seen only as a redirect hop in the last 7 days and never visited directly (no history entry) loses its cookies and storage, checked **daily** (Settings shows the count; "Clean now") | the same, **hourly** | on/off |
+| Bounce trackers | since 0.36.0 classified like Firefox and Chromium (see "Bounce tracking (0.36.0)" below): a site that bounced the user on (redirect or self-navigating page), stored a cookie or data on the way and got no user interaction in 45 days loses its cookies and storage, checked **hourly** after a 1-hour grace (Settings shows the count; "Clean now") | the same | on/off |
 | Exceptions | the shield popup's site switch turns the lists, the cookie policy and the referrer trimming off for that site (parameter stripping happens before the site is known) | the same | the same |
 
 Everything applies live except the "all third-party cookies" script switch (restart).
 Settings from 0.5 migrate: the default toggles become Standard; a changed toggle becomes a
 Custom configuration with the same effect.
+
+## Bounce tracking (0.36.0)
+
+Firefox's Bounce Tracking Protection and Chromium's BTM (formerly DIPS) purge sites that act as
+a stop on the way somewhere else, stored an identifier there and are never used by the user.
+Krunk does the same in `core::protection::Bounces` and `app/src/browser/bounce.rs`:
+
+- **Bounces.** *Server*: a top-level request answered with a redirect to another site (the IO
+  thread's `on_resource_redirect`). *Client*: a top-level navigation to another site, without a
+  user gesture, within 10 s of the page's commit, not started by Krunk (address bar, back and
+  forward, reload, a tab it opened; `core::protection::Leaving`).
+- **Stateful.** The hop's answer stored a cookie (CEF's cookie filter, `can_save_cookie` for the
+  main-frame request), or the bounce page wrote `document.cookie`, `localStorage`,
+  `sessionStorage` or a new IndexedDB database (`ui/inject/bounce.js` compares with what was
+  there when the document started, a few times in the first 10 s and when the page is left; it
+  changes nothing on the page). Stateless hops are watched but never classified.
+- **User activation** of a site, kept 45 days: a key pressed while one of its pages has the
+  focus, a link, popup or new tab opened from it with a user gesture, and the first trusted
+  `pointerdown` in a document (`bounce.js`; synthetic events do not count). On the first run of
+  0.36.0 every site of the last 45 days of history counts as activated, so nothing in use is
+  purged by the change.
+- **Classification and purge.** Stateful, no activation in 45 days, last bounce at least an hour
+  ago → `bounce: tracker site=… kind=server|client state=cookie|storage` in krunk.log (the site
+  only, never an address), then cookies and storage of the site are cleared. The check runs
+  hourly at every level (Standard and Strict; Custom has the on/off switch). Never purged: bot
+  checks and sign-in providers (`core::challenge::bounce_exempt`) and sites on the shield's
+  allowlist. Private tabs record nothing.
+- **State.** The `bounces` key-value entry keeps `hops`, `activation`, `stateful` and
+  `activationSeeded`; the new fields have serde defaults, so 0.35.0's JSON parses.
+- **Testing.** `--bounce-test-seconds=N` makes the grace, the purge interval and the bounce timer
+  N seconds.
+
+**The engine's own BTM.** CEF 156 contains Chromium's content-layer BTM (`content/browser/btm/`,
+feature `DIPS`, on by default; 45-day TTL, 1-hour grace and timer). It deletes only while
+third-party cookies are blocked (`btm_service_impl.cc`: `!are_3pcs_generally_enabled`), that is
+only under Krunk's Strict level, it ignores Krunk's bot-check, sign-in and shield exemptions, and
+it cannot be logged per site. So Krunk switches it off (`--disable-features=DIPS`, behind the one
+constant `core::settings::DISABLE_ENGINE_BTM`) and its own detection is the only mechanism.
 
 ## Clean links and HTTPS-First (0.35.0)
 
@@ -136,9 +174,9 @@ third-party cookies too (Chrome allows them); unchanged.
 - **Query stripping inside pages.** Only top-level navigations are rewritten; links in a page
   keep their parameters until clicked (the same as Firefox), and `fetch()` URLs are left
   alone.
-- **Bounce tracking.** Krunk's version is heuristic (redirect hops never visited directly);
-  Firefox and Brave additionally use interaction signals Krunk does not track, and Krunk
-  cannot see redirects the engine resolves inside a service worker.
+- **Bounce tracking.** Krunk cannot see redirects the engine resolves inside a service worker,
+  and a cookie stored by a sub-resource of a bounce page counts only when the page can read it
+  (`document.cookie`, not `HttpOnly`).
 - **Referrer trimming and the page's own policy.** A page's `referrerpolicy=no-referrer`
   still wins (Krunk only shortens what the engine would send); `unsafe-url` is overridden
   cross-site.

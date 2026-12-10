@@ -63,6 +63,7 @@ fn to_core(t: MemoryTabState) -> memory::TabState {
         active: t.active,
         pinned: t.pinned,
         playing_audio: t.playing_audio,
+        capturing: false,
         downloading: t.downloading,
         inspecting: false,
         private: t.private,

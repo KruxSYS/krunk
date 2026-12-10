@@ -1319,6 +1319,7 @@ impl Browser {
         self.ext_attach_tab(id, &view);
         self.userscripts_attach_tab(id, &view);
         self.agent_attach_tab(id, &view);
+        self.bounce_attach_tab(id, &view);
         self.hook_downloads(&view, Some(id));
         // A popup's browser is being created by the engine already.
         // 0.36.0: a tab with a stored back/forward list starts blank and gets it back.
@@ -1439,6 +1440,7 @@ impl Browser {
             if !nav.redirected {
                 net_start.note_navigation(&nav.url, host);
             }
+            b.bounce_leaving(id, &current, nav, host);
             if let Some(rewritten) = b.navigation_starting(&net_start, &nav.url, nav.redirected) {
                 // Cancel and restart at the cleaned/upgraded URL.
                 b.defer(move |b| b.navigate_tab(id, &rewritten));
@@ -1531,6 +1533,7 @@ impl Browser {
                     b.forget_blank_start(id);
                 }
                 crate::perf::load_mark(id, crate::perf::Mark::Commit);
+                b.bounce_committed(id, &url);
                 b.release_address_focus_unless(id, &url);
                 b.hang_navigated(id);
                 b.with_tab(id, |m, t| m.set_url(t, &url));
@@ -3241,6 +3244,8 @@ impl Browser {
                     self.field_focus(id, &source.frame_id, &origin, true, field, rect, &attrs)
                 }
                 Ok(ContentMessage::FieldBlur {}) => self.field_blur(id, &source.frame_id),
+                Ok(ContentMessage::Activated {}) => self.bounce_page_activated(id, &origin),
+                Ok(ContentMessage::Stored { what }) => self.bounce_page_stored(id, &origin, what),
                 Err(_) => {}
             },
             // An http(s) iframe: only its login fields, for its own origin.

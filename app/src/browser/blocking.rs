@@ -139,6 +139,9 @@ pub(super) struct NetShared {
     trackers: RwLock<Arc<TrackerSet>>,
     /// Top-level redirects seen by the IO thread (from, to), drained by the bounce timer.
     hops: Mutex<Vec<(String, String)>>,
+    /// 0.36.0: sites whose top-level answer stored a cookie lately (site → Unix ms): the
+    /// evidence that a redirect hop or a bounce page was stateful (`bounce.rs`).
+    cookie_sites: Mutex<HashMap<String, i64>>,
     /// Custom request headers (0.6.0, Settings → Advanced → Request headers).
     headers: RwLock<Arc<Headers>>,
     has_header_rules: AtomicBool,
@@ -292,6 +295,25 @@ impl NetShared {
         self.hops.lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default()
     }
 
+    /// 0.36.0: did a top-level answer of `site` store a cookie at or after `since_ms`?
+    pub fn cookie_saved_since(&self, site: &str, since_ms: i64) -> bool {
+        self.cookie_sites.lock().is_ok_and(|c| c.get(site).is_some_and(|t| *t >= since_ms))
+    }
+
+    /// IO thread: a top-level answer from `url` stored a cookie.
+    fn note_cookie_site(&self, url: &str) {
+        let Some(site) = protection::host_site(url) else { return };
+        let now = now_ms();
+        if let Ok(mut c) = self.cookie_sites.lock() {
+            if c.len() >= MAX_COOKIE_SITES {
+                c.retain(|_, t| now - *t <= COOKIE_SITE_KEEP_MS);
+            }
+            if c.len() < MAX_COOKIE_SITES || c.contains_key(&site) {
+                c.insert(site, now);
+            }
+        }
+    }
+
     /// `private_only` (0.22.0): only private tabs are refused (the VPN is for them only).
     pub fn set_offline(&self, on: bool, private_only: bool) {
         self.offline_private_only.store(private_only, Relaxed);
@@ -338,6 +360,9 @@ fn referrer_from_code(c: u8) -> Referrer {
 
 /// Most redirect hops kept between two bounce-timer ticks.
 const MAX_HOPS: usize = 256;
+/// 0.36.0: the cookie-storing sites kept for the bounce timer (and for how long when full).
+const MAX_COOKIE_SITES: usize = 512;
+const COOKIE_SITE_KEEP_MS: i64 = 30 * 60 * 1000;
 
 /// Blocked addresses the shield panel lists (the rest are on krunk://adblock).
 const SHIELD_RECENT: usize = 6;
@@ -575,6 +600,13 @@ impl RequestPolicy for TabPolicy {
             if let Some(n) = self.net.notifier.get() {
                 n.notify(APP_CHALLENGE);
             }
+        }
+    }
+
+    fn main_frame_cookie_saved(&self, url: &str) {
+        // Private tabs leave nothing behind, and their cookies are not the default profile's.
+        if !self.tab.private.load(Relaxed) {
+            self.net.note_cookie_site(url);
         }
     }
 

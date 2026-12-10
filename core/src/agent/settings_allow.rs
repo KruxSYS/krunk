@@ -194,6 +194,11 @@ static KEYS: &[Key] = &[
     },
     Key { path: "tabDiscardEnabled", kind: Kind::Bool, note: "unload background tabs" },
     Key { path: "tabDiscardMinutes", kind: Kind::Int(1, 1440), note: "must be longer than tabSleepMinutes" },
+    Key {
+        path: "unloadOnLowMemory",
+        kind: Kind::Bool,
+        note: "unload the least recently used background tab when Windows runs low on memory (0.36.0)",
+    },
     Key { path: "tabHoverPreview", kind: Kind::Bool, note: "a preview card when the pointer rests on a tab (0.15.0)" },
     Key { path: "autoPip", kind: Kind::Bool, note: "picture-in-picture when leaving a tab that plays video" },
     Key { path: "adblockEnabled", kind: Kind::Bool, note: "" },
