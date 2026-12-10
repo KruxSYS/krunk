@@ -64,10 +64,13 @@ pub enum Page {
     /// A site's certificate was refused (0.21.0): what is wrong, Back to safety, and
     /// "Continue anyway" where the engine allows it (`lb_core::cert_exceptions`).
     CertError,
+    /// 0.36.0: "Restore tabs?" after two unclean exits in a row: the saved windows and tabs to
+    /// pick from.
+    Restore,
 }
 
 impl Page {
-    pub const ALL: [Page; 21] = [
+    pub const ALL: [Page; 22] = [
         Page::NewTab,
         Page::History,
         Page::Bookmarks,
@@ -89,6 +92,7 @@ impl Page {
         Page::Scripts,
         Page::Wasm,
         Page::CertError,
+        Page::Restore,
     ];
 
     /// Short name used in the display URL (`krunk://<name>`) and file name.
@@ -115,6 +119,7 @@ impl Page {
             Page::Scripts => "scripts",
             Page::Wasm => "wasm",
             Page::CertError => "cert-error",
+            Page::Restore => "restore",
         }
     }
 
@@ -123,7 +128,10 @@ impl Page {
     /// sensitive-data gate). 0.15.0: the session logs (a record of the user's browsing).
     /// 0.19.0: the WASM inspector (the agent has its own gated `wasm_*` tools).
     pub fn agent_forbidden(self) -> bool {
-        matches!(self, Page::Passwords | Page::Sync | Page::SiteData | Page::Storage | Page::Sessions | Page::Wasm)
+        matches!(
+            self,
+            Page::Passwords | Page::Sync | Page::SiteData | Page::Storage | Page::Sessions | Page::Wasm | Page::Restore
+        )
     }
 
     /// The real URL loaded in the tab.

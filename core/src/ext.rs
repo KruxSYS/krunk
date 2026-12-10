@@ -1514,6 +1514,9 @@ mod tests {
             can_close_right: false,
             muted_site: false,
             has_site: true,
+            pinned: false,
+            can_unload: false,
+            has_duplicates: false,
         };
         assert!(!menu_may_act(Some(&tab), a), "another menu is open");
         assert!(!menu_may_act(Some(&menu("../x")), "../x"), "not an extension id");

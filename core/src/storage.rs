@@ -16,7 +16,7 @@ pub const BOOKMARKS_BAR: i64 = 1;
 /// Id of the "Other bookmarks" root folder.
 pub const OTHER_BOOKMARKS: i64 = 2;
 
-const SCHEMA_VERSION: i64 = 13;
+const SCHEMA_VERSION: i64 = 14;
 #[cfg(test)]
 pub(crate) const SCHEMA_VERSION_FOR_TESTS: i64 = SCHEMA_VERSION;
 
@@ -400,6 +400,14 @@ impl Store {
             tx.execute_batch(crate::https_first::SCHEMA)?;
             crate::history::recompute_all_frecency(&tx)?;
             tx.pragma_update(None, "user_version", 13)?;
+            tx.commit()?;
+        }
+        // 0.36.0: each tab's back/forward list and the closed tabs and windows (local only, no
+        // sync triggers).
+        if version < 14 && max >= 14 {
+            let tx = self.conn.transaction()?;
+            tx.execute_batch(crate::tabs::history::SCHEMA_V14)?;
+            tx.pragma_update(None, "user_version", 14)?;
             tx.commit()?;
         }
         Ok(())

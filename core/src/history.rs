@@ -570,7 +570,9 @@ impl Store {
 
     pub fn clear_history(&mut self) -> DbResult<()> {
         let tx = self.conn.transaction()?;
-        tx.execute_batch("DELETE FROM visits; DELETE FROM urls; DELETE FROM history_hidden;")?;
+        tx.execute_batch(
+            "DELETE FROM visits; DELETE FROM urls; DELETE FROM history_hidden;\n             DELETE FROM tab_history; DELETE FROM closed_tabs; DELETE FROM closed_windows;",
+        )?;
         tx.commit()
     }
 

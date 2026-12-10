@@ -164,7 +164,7 @@ impl TabModel {
         self.lock().set_closed_tabs(
             closed
                 .into_iter()
-                .map(|c| tabs::ClosedTab { url: c.url, title: c.title, index: c.index as usize })
+                .map(|c| tabs::ClosedTab { url: c.url, title: c.title, index: c.index as usize, hid: None })
                 .collect(),
         );
     }
