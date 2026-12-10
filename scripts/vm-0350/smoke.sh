@@ -25,7 +25,7 @@ log() { echo "== $*"; }
 # subdomains are then forced to https by the browser, as in Chrome.)
 HO=krunk-httponly-test.com
 fixture_up() {
-  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; if (-not (Select-String -Path \$h -Pattern '$HO' -Quiet)) { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 $HO\" }; if (-not (Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)) { Start-Process -FilePath 'C:/Program Files/Python312/python.exe' -ArgumentList '-m','http.server','80','--bind','127.0.0.1','--directory','C:/pipeline/krunk/v0350' -WindowStyle Hidden; Start-Sleep 2 }; ipconfig /flushdns | Out-Null; (Invoke-WebRequest -UseBasicParsing http://$HO/a.html).StatusCode"
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; if (-not (Select-String -Path \$h -Pattern '$HO' -Quiet)) { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 $HO\" }; ipconfig /flushdns | Out-Null; 'hosts ok'"
 }
 fixture_down() {
   ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; (Get-Content \$h) | Where-Object { \$_ -notmatch '$HO' } | Set-Content \$h; Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }; 'fixture down'"
@@ -174,6 +174,36 @@ rerun)
   D popup
   ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t2/Krunk/krunk.log -Pattern 'https-first|address bar: removed' | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-rerun.txt"
   scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/*' "$ev/"
+  ;;
+https)
+  # (e) only (0.35.0): 1 the first http-only visit falls back and commits http; 2 a second visit
+  # in the session goes straight to http (no upgrade line); 3 example.com still upgrades; 4 after
+  # Clear browsing data (cookies and site data) the host is upgraded again.
+  APP=${2:-app350f}
+  fixture_up
+  ssh windows "Get-Process Krunk -ErrorAction SilentlyContinue | Stop-Process -Force; Remove-Item -Recurse -Force C:/pipeline/krunk/p0350-t5 -ErrorAction SilentlyContinue"
+  R start.ps1 -App "$APP" -Prof t5 -Dev -HttpOnly
+  tunnel
+  R shot.ps1 -Name fw6 -Esc
+  log "1 first visit"
+  A -Keys '^l' -Text "'$HO/a.html'"
+  A -Keys "'{ENTER}'" -Wait 6000 -Name https1-first-visit
+  D address
+  log "2 second visit, same session"
+  A -Keys '^l' -Type "http://$HO/b.html" -Wait 4000 -Name https2-second-visit
+  D address
+  log "3 example.com"
+  A -Keys '^l' -Type 'http://example.com' -Wait 5000 -Name https3-example
+  D address
+  log "4 after Clear browsing data (cookies and site data)"
+  A -Keys '^l' -Type 'krunk://history' -Wait 3000
+  D pval history.html "LB.request('clearBrowsingData', { data: { history: false, cookies: true, cache: false, siteData: true, downloads: false, since: null } }).then(() => 'cleared', (e) => 'ERR ' + ((e && e.message) || e))"
+  A -Keys '^l' -Type "http://$HO/a.html" -Wait 6000 -Name https4-after-clear
+  D address
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0350-t5/Krunk/krunk.log -Pattern 'https-first|clear' | ForEach-Object { \$_.Line }" | tee "$ev/https-first.log"
+  ssh windows "Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }"
+  fixture_down
+  scp -q -r 'windows:C:/pipeline/krunk/v0350/shots/https*' "$ev/"
   ;;
 release)
   R start.ps1 -App "${2:-app350r}" -Prof r1 -Url http://127.0.0.1:18115/a.html

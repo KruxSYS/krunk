@@ -2906,7 +2906,7 @@ mod tests {
         }
         assert_eq!(s.browser_arguments(), switches.join(" "));
         let disabled = switches.iter().find(|a| a.starts_with("--disable-features=")).unwrap();
-        assert!(disabled.ends_with(",AimServerRequestOnStartupEnabled,Foo"), "{disabled}");
+        assert!(disabled.ends_with(",AimServerRequestOnStartupEnabled,HttpsUpgrades,Foo"), "{disabled}");
     }
 
     #[test]

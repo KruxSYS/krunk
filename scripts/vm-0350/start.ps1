@@ -1,10 +1,16 @@
 # Krunk 0.35.0 toolbar smoke (VM, run through the interactive task): a fresh profile for build -App
 # (or -KeepProfile), optional settings (-Set "ai.enabled=true vpnrow"), then -Url. Pages are served
 # from C:\pipeline\krunk\v0350 on port 18115. -Dev: KRUNK_DEVTOOLS_PORT=9222. -W/-H: window size.
-param([string]$App = 'app350', [string]$Prof = 't1', [string]$Url = 'about:blank', [switch]$Dev, [switch]$KeepProfile, [string]$Set = '', [switch]$Seed, [int]$W = 1280, [int]$H = 760)
+param([string]$App = 'app350', [string]$Prof = 't1', [string]$Url = 'about:blank', [switch]$Dev, [switch]$KeepProfile, [string]$Set = '', [switch]$Seed, [switch]$HttpOnly, [int]$W = 1280, [int]$H = 760)
 . C:\pipeline\krunk\lib.ps1
 $K = 'C:\pipeline\krunk'; $V = "$K\v0350"; $Py = 'C:\Program Files\Python312\python.exe'
 $Shots = "$V\shots"; New-Item -ItemType Directory -Force $Shots | Out-Null
+# -HttpOnly (0.35.0, HTTPS-First): the same folder on port 80 only, for krunk-httponly-test.com
+# (mapped to 127.0.0.1 in hosts by smoke.sh). Started here, in the desktop session: a server started
+# over ssh ends with that ssh session.
+if ($HttpOnly -and -not (Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)) {
+  Start-Process -FilePath $Py -ArgumentList '-m', 'http.server', '80', '--bind', '127.0.0.1', '--directory', $V -WindowStyle Hidden
+}
 if (-not (Get-NetTCPConnection -LocalPort 18115 -State Listen -ErrorAction SilentlyContinue)) {
   Start-Process -FilePath $Py -ArgumentList '-m', 'http.server', '18115', '--bind', '127.0.0.1', '--directory', $V -WindowStyle Hidden
   Start-Sleep 2

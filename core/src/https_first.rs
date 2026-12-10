@@ -702,6 +702,45 @@ mod tests {
         assert_eq!(m.state(), &State::Settled);
     }
 
+    /// The VM sequence (0.35.0): the https attempt is refused, Krunk falls back, the stopped
+    /// upgrade reports its failure late, the http page commits and the host is kept; the next
+    /// visit to it in the session (a link, a typed http:// address) is not upgraded at all.
+    /// (The engine's own HTTPS-Upgrades, which redirected the fallback back to https, is off:
+    /// `settings::DISABLED_FEATURES`.)
+    #[test]
+    fn the_fallen_back_host_stays_http_for_the_session() {
+        let mut ex = HashSet::new();
+        let mut m = HttpsFirst::default();
+        assert_eq!(m.step(typed("https://httponly.example.com/a", &ex)), Output::Nothing);
+        assert_eq!(
+            m.step(Input::Failed(LoadFailure::Connection)),
+            Output::FallBack("http://httponly.example.com/a".into())
+        );
+        assert_eq!(m.step(start("http://httponly.example.com/a", &ex)), Output::Nothing);
+        assert_eq!(m.step(Input::Failed(LoadFailure::Connection)), Output::Nothing, "the stopped upgrade, late");
+        assert_eq!(m.step(Input::Failed(LoadFailure::Cancelled)), Output::Nothing);
+        assert_eq!(
+            m.step(Input::Committed { url: "http://httponly.example.com/a" }),
+            Output::RecordException("httponly.example.com".into())
+        );
+        ex.insert("httponly.example.com".to_string());
+        // Second visit: no upgrade, no timer.
+        assert_eq!(m.step(start("http://httponly.example.com/b", &ex)), Output::Nothing);
+        assert!(!m.is_upgrading());
+        // Typed without a scheme: straight to http.
+        assert_eq!(
+            m.step(typed("https://httponly.example.com/c", &ex)),
+            Output::FallBack("http://httponly.example.com/c".into())
+        );
+        // Another host is still upgraded; once the exceptions are cleared, so is this one.
+        assert_eq!(m.step(start("http://example.com/", &ex)), Output::Rewrite("https://example.com/".into()));
+        ex.clear();
+        assert_eq!(
+            m.step(start("http://httponly.example.com/a", &ex)),
+            Output::Rewrite("https://httponly.example.com/a".into())
+        );
+    }
+
     #[test]
     fn new_navigations_reset_the_state() {
         let ex = HashSet::new();
