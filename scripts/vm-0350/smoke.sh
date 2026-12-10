@@ -28,7 +28,7 @@ fixture_up() {
   ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; if (-not (Select-String -Path \$h -Pattern '$HO' -Quiet)) { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 $HO\" }; ipconfig /flushdns | Out-Null; 'hosts ok'"
 }
 fixture_down() {
-  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; (Get-Content \$h) | Where-Object { \$_ -notmatch '$HO' } | Set-Content \$h; Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }; 'fixture down'"
+  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; \$k = @(Get-Content \$h | Where-Object { \$_ -notmatch '$HO' }); Set-Content -Path \$h -Value \$k; Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }; 'fixture down'"
 }
 tunnel() {
   # Only real ssh processes (pgrep -f also matches the agent running this harness).
