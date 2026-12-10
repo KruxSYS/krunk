@@ -1097,7 +1097,7 @@ mod tests {
     #[test]
     fn main_menu_is_asked_for_with_a_row_more() {
         let r = prompt_rect(PopupKind::Menu, 0, 1280.0);
-        assert_eq!((r.width, r.height), (280.0, 730.0));
+        assert_eq!((r.width, r.height), (280.0, 760.0));
         assert!(r.is_valid());
     }
 
