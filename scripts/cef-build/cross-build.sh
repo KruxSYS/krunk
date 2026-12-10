@@ -55,6 +55,25 @@ toolchain_env() {
 patch_dir() {
   case "$(basename "$1")" in chromium-*) echo "$SRC" ;; *) echo "$SRC/cef" ;; esac
 }
+# applied_under DIR P LATER...: P is applied in DIR under the LATER patches. On a scratch copy of
+# the files involved, the later patches that are applied are reversed (newest first), then P must
+# reverse cleanly (git apply -R with several patches does not stack them).
+applied_under() {
+  local dir=$1 p=$2 q f tmp ok=0
+  shift 2
+  tmp=$(mktemp -d)
+  for f in $(cat "$p" "$@" | sed -n 's#^+++ b/##p' | sort -u); do
+    [ -f "$dir/$f" ] && install -D -m 644 "$dir/$f" "$tmp/$f"
+  done
+  for q in "$@"; do
+    if patch -d "$tmp" -p1 -R -F0 -s -f --dry-run < "$q" >/dev/null 2>&1; then
+      patch -d "$tmp" -p1 -R -F0 -s -f < "$q" >/dev/null 2>&1
+    fi
+  done
+  patch -d "$tmp" -p1 -R -F0 -s -f --dry-run < "$p" >/dev/null 2>&1 && ok=1
+  rm -rf "$tmp"
+  [ $ok = 1 ]
+}
 apply_patches() {
   local p q dir later
   for p in "$PATCHES"/*.patch; do
@@ -68,7 +87,7 @@ apply_patches() {
       git -C "$dir" apply "$p"
       echo "applied $(basename "$p") ($(sha256sum "$p" | cut -c1-16))"
     elif git -C "$dir" apply -R --check "$p" 2>/dev/null ||
-      { [ ${#later[@]} -gt 0 ] && git -C "$dir" apply -R --check "${later[@]}" "$p" 2>/dev/null; }; then
+      { [ ${#later[@]} -gt 0 ] && applied_under "$dir" "$p" "${later[@]}"; }; then
       echo "already applied: $(basename "$p")"
     else
       echo "error: $(basename "$p") does not apply to $dir" >&2

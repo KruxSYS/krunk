@@ -111,6 +111,15 @@ outside git; the archive is kept with the release artifacts (`CEF_ARTIFACT` in `
   Krunk uses it for a middle-click in the Back/Forward menus; without the patch the host opens
   the entry's address only and says so once in `krunk.log`. Not yet compiled: written against
   the 156.0.8078.80 sources, it applies cleanly (`patch -p1 --dry-run`).
+- `chromium-session-history.patch` (0.36.0, Chromium checkout, on top of clone-navigation: it
+  extends that patch's allow-list lines, so `cross-build.sh` checks clone-navigation as applied
+  under it): `Page.krunkGetNavigationState` gives a tab's back/forward list with what session
+  restore keeps (referrer, transition, timestamp, base64 PageState; none for POST entries or
+  states over 256 KiB), and `Page.krunkRestoreNavigation {entries, currentIndex}` rebuilds it in a
+  fresh tab (the clone guard; at most 50 entries; every URL through `CheckNavigationAllowed`) like
+  `ContentSerializedNavigationBuilder::ToNavigationEntries`, with one restore context for the list,
+  POST never resubmitted, then `Restore` + `LoadIfNecessary`. A committed `about:blank` the tab was
+  created with is removed after the restore. Shapes and errors: `probe-session-history.md`.
 - `chromium-sockets-per-host.patch` (0.18.0, Chromium checkout): at most 16 connections to one
   host instead of 6 (`g_max_sockets_per_group` in `net/socket/client_socket_pool_manager.cc`;
   WebSockets keep 255, a proxy 128). Six requests that never finish no longer block every tab's
