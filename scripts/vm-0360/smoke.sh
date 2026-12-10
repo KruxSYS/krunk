@@ -45,6 +45,8 @@ deploy)
   ssh windows "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue C:/pipeline/krunk/$app" || true
   ssh windows "if (-not (Test-Path C:/pipeline/krunk/app300)) { exit 1 }; Copy-Item -Recurse C:/pipeline/krunk/app300 C:/pipeline/krunk/$app"
   KRUNK_APP=$app KRUNK_DIST=$dist "$root/scripts/vm.sh" deploy
+  # A fixture server from an older deploy has no access log: it goes.
+  ssh windows "Get-NetTCPConnection -LocalPort 18116 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }" || true
   ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0360 | Out-Null"
   for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py p1.html p2.html p3.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
   ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0360/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0360 | Select-Object Name"
@@ -61,9 +63,13 @@ run)
   A -Keys '^l' -Type "$U/p3.html"
   A -Keys "'%{LEFT}'" -Wait 2500
   D pval p2.html "(scrollTo(0, 1500), document.getElementById('note').value = 'kept text', 'set')"
+  # A second tab left in the background: after the restart it must not load (lazy restore).
+  A -Keys '^t' -Type "$U/p3.html?lazy=1"
+  A -Keys '^1' -Wait 1500
   sleep 4
   echo "before: $(D nav p2.html)"
   R close.ps1
+  ssh windows "Add-Content C:/pipeline/krunk/v0360/access.log '--- restart (lazy check) ---'"
   R start.ps1 -App "$APP" -Prof t1 -Dev -KeepProfile
   tunnel
   sleep 4
@@ -73,6 +79,14 @@ run)
   A -Keys "'%{LEFT}'" -Wait 2500 -Name a2-back
   echo "after Back: $(D nav p1.html)"
   A -Keys "'%{RIGHT}'" -Wait 2500
+  log "(a2) lazy restore: the background tab loads nothing until it is shown"
+  sleep 10
+  echo "targets before: $(D tabs)"
+  ssh windows "\$l = Get-Content C:/pipeline/krunk/v0360/access.log; \$i = [array]::LastIndexOf(\$l, '--- restart (lazy check) ---'); 'requests since the restart: ' + (\$l.Count - \$i - 1); 'lazy before click: ' + @(\$l[(\$i + 1)..(\$l.Count - 1)] | Where-Object { \$_ -match 'lazy=1' }).Count; Add-Content C:/pipeline/krunk/v0360/access.log '--- click (lazy check) ---'" | tee "$ev/lazy-before.txt"
+  # shellcheck disable=SC2046
+  A $(at tabrect 1) -Wait 3500 -Name a3-lazy-tab-shown
+  ssh windows "\$l = Get-Content C:/pipeline/krunk/v0360/access.log; \$i = [array]::LastIndexOf(\$l, '--- click (lazy check) ---'); 'lazy after click: ' + @(\$l[(\$i + 1)..(\$l.Count - 1)] | Where-Object { \$_ -match 'lazy=1' }).Count; \$l[(\$i + 1)..(\$l.Count - 1)]" | tee "$ev/lazy-after.txt"
+  echo "lazy tab list: $(D nav lazy=1)"
   log "(b) Unload tab keeps the list"
   A -Keys '^t' -Type "$U/p3.html"
   D strip
@@ -125,6 +139,19 @@ run)
   A -Name e3-restored
   echo "restored: $(D strip)"
   echo "list after the page: $(D nav p2.html)"
+  log "(f) a session written by 0.35.0 (app350f) opens in 0.36.0"
+  # -Dev also dismisses a test build's Repair popup.
+  R start.ps1 -App app350f -Prof s35 -Dev -Url "$U/p1.html"
+  A -Keys '^l' -Type "$U/p2.html"
+  A -Keys '^t' -Type "$U/p3.html?from=035"
+  R close.ps1
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-s35/Krunk/krunk.log -Pattern 'Krunk 0\.3' | Select-Object -First 1 | ForEach-Object { \$_.Line }"
+  R start.ps1 -App "$APP" -Prof s35 -Dev -KeepProfile
+  tunnel
+  sleep 3
+  A -Name f1-session-from-0350
+  echo "0.35.0 session in 0.36.0: $(D strip)"
+  echo "its list (address only, 0.35.0 kept none): $(D nav p2.html)"
   log "krunk.log"
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-t1/Krunk/krunk.log -Pattern 'back/forward|session history|unclean|restore page|pinned|unloaded|duplicate|reopened|session:' | Select-Object -Last 40 | ForEach-Object { \$_.Line }" | tee "$ev/krunk-log-lines.txt"
   scp -q -r 'windows:C:/pipeline/krunk/v0360/shots/*' "$ev/"

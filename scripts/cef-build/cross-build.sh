@@ -27,8 +27,9 @@ TOOLCHAIN_HASH_KEY=3bfcb536c8      # TOOLCHAIN_HASH in src/build/vs_toolchain.py
 # (patches/chromium-xml-viewer-csp.patch: the XML tree viewer keeps its style under a strict CSP);
 # -cast since 0.30.0 (patches/krunk-cast-bridge.patch, chromium-cast-dialog.patch: Krunk's own
 # device picker on Chromium's Media Router); -cast2 since 0.30.1 (chromium-cast-dialog.patch also keeps
-# Windows from starting device discovery at launch when the firewall allows it).
-CEF_FLAVOR=krunk-codecs-hidden-brand-private-nav-preconnect-ua-audible-chips-kx-xml-cast2${CEF_FLAVOR_SUFFIX:-}
+# Windows from starting device discovery at launch when the firewall allows it); -hist since 0.36.0
+# (patches/chromium-session-history.patch: Page.krunkGetNavigationState / krunkRestoreNavigation).
+CEF_FLAVOR=krunk-codecs-hidden-brand-private-nav-preconnect-ua-audible-chips-kx-xml-cast2-hist${CEF_FLAVOR_SUFFIX:-}
 PATCHES=$(cd "$(dirname "$0")" && pwd)/patches
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$ROOT/chromium_git/chromium/src
@@ -48,15 +49,45 @@ toolchain_env() {
 }
 
 # Krunk's own patches (0.10.0), applied once, idempotently: patches/chromium-*.patch to the
-# Chromium checkout (0.12.3), every other one to the CEF checkout.
+# Chromium checkout (0.12.3), every other one to the CEF checkout. A patch may edit lines an
+# earlier one added (chromium-session-history.patch extends clone-navigation's allow-list lines):
+# then the earlier one only reverses after the later ones of the same checkout, newest first.
+patch_dir() {
+  case "$(basename "$1")" in chromium-*) echo "$SRC" ;; *) echo "$SRC/cef" ;; esac
+}
+# applied_under DIR P LATER...: P is applied in DIR under the LATER patches. On a scratch copy of
+# the files involved, the later patches that are applied are reversed (newest first), then P must
+# reverse cleanly (git apply -R with several patches does not stack them).
+applied_under() {
+  local dir=$1 p=$2 q f tmp ok=0
+  shift 2
+  tmp=$(mktemp -d)
+  for f in $(cat "$p" "$@" | sed -n 's#^+++ b/##p' | sort -u); do
+    [ -f "$dir/$f" ] && install -D -m 644 "$dir/$f" "$tmp/$f"
+  done
+  for q in "$@"; do
+    if patch -d "$tmp" -p1 -R -F0 -s -f --dry-run < "$q" >/dev/null 2>&1; then
+      patch -d "$tmp" -p1 -R -F0 -s -f < "$q" >/dev/null 2>&1
+    fi
+  done
+  patch -d "$tmp" -p1 -R -F0 -s -f --dry-run < "$p" >/dev/null 2>&1 && ok=1
+  rm -rf "$tmp"
+  [ $ok = 1 ]
+}
 apply_patches() {
-  local p dir
+  local p q dir later
   for p in "$PATCHES"/*.patch; do
-    case "$(basename "$p")" in chromium-*) dir=$SRC ;; *) dir=$SRC/cef ;; esac
+    dir=$(patch_dir "$p")
+    later=()
+    for q in $(ls -r "$PATCHES"/*.patch); do
+      [ "$q" = "$p" ] && break
+      [ "$(patch_dir "$q")" = "$dir" ] && later+=("$q")
+    done
     if git -C "$dir" apply --check "$p" 2>/dev/null; then
       git -C "$dir" apply "$p"
       echo "applied $(basename "$p") ($(sha256sum "$p" | cut -c1-16))"
-    elif git -C "$dir" apply -R --check "$p" 2>/dev/null; then
+    elif git -C "$dir" apply -R --check "$p" 2>/dev/null ||
+      { [ ${#later[@]} -gt 0 ] && applied_under "$dir" "$p" "${later[@]}"; }; then
       echo "already applied: $(basename "$p")"
     else
       echo "error: $(basename "$p") does not apply to $dir" >&2
