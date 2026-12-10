@@ -16,14 +16,23 @@ pub const EXTRA_LISTS: &[&str] = &[CRYPTOMINING_LIST, FINGERPRINTING_LIST];
 /// The lists whose network rules name known trackers (the cookie policy "Trackers").
 pub const TRACKER_LISTS: &[&str] = &["easyprivacy", "ublock-privacy"];
 
-/// How long a redirect hop counts (a site seen only as a hop in this window is cleaned).
+/// How long a redirect hop counts (a hop older than this is forgotten).
 pub const BOUNCE_WINDOW_MS: i64 = 7 * 24 * 3600 * 1000;
-/// A hop younger than this is left alone: the redirect chain may still be in flight and
-/// the user may still land on the site itself.
-pub const BOUNCE_GRACE_MS: i64 = 10 * 60 * 1000;
-/// Cleanup intervals per level.
-pub const BOUNCE_INTERVAL_STANDARD_MS: i64 = 24 * 3600 * 1000;
-pub const BOUNCE_INTERVAL_STRICT_MS: i64 = 3600 * 1000;
+/// 0.36.0: a hop younger than this is left alone (Firefox's and Chromium's 1-hour grace): the
+/// redirect chain may still be in flight and the user may still interact with the site.
+pub const BOUNCE_GRACE_MS: i64 = 3600 * 1000;
+/// 0.36.0: the cleanup runs hourly at every level (Standard and Strict alike).
+pub const BOUNCE_INTERVAL_MS: i64 = 3600 * 1000;
+/// Kept for callers of the per-level names (both are hourly since 0.36.0).
+pub const BOUNCE_INTERVAL_STANDARD_MS: i64 = BOUNCE_INTERVAL_MS;
+pub const BOUNCE_INTERVAL_STRICT_MS: i64 = BOUNCE_INTERVAL_MS;
+/// 0.36.0: how long a user activation (click, key, link with a gesture) on a site protects it.
+pub const ACTIVATION_TTL_MS: i64 = 45 * 24 * 3600 * 1000;
+/// 0.36.0: a top-level navigation without a gesture this soon after the page committed is a
+/// client bounce (a script's or a meta refresh's redirect).
+pub const CLIENT_BOUNCE_MS: i64 = 10_000;
+/// Most sites kept in the activation map (oldest dropped first).
+const MAX_ACTIVATION_SITES: usize = 5_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -155,13 +164,9 @@ impl Protection {
         v
     }
 
-    /// How often bounce trackers are cleaned at this level.
+    /// How often bounce trackers are cleaned (0.36.0: hourly at every level).
     pub fn bounce_interval_ms(&self) -> i64 {
-        if self.level == Level::Strict {
-            BOUNCE_INTERVAL_STRICT_MS
-        } else {
-            BOUNCE_INTERVAL_STANDARD_MS
-        }
+        BOUNCE_INTERVAL_MS
     }
 }
 
@@ -250,9 +255,74 @@ pub fn trim_referrer(referrer: &str, url: &str, policy: Referrer) -> Option<Stri
     }
 }
 
-/// Bounce trackers: sites that were only ever a redirect hop on the way somewhere else.
-/// A site the user visits directly (a history entry) is never one, so the caller removes
-/// visited sites before clearing.
+/// How a site bounced the user on (0.36.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BounceKind {
+    /// An HTTP redirect answered the top-level request.
+    Server,
+    /// The page committed and navigated on by itself (script, meta refresh) without a user
+    /// gesture within [`CLIENT_BOUNCE_MS`].
+    Client,
+}
+
+impl BounceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BounceKind::Server => "server",
+            BounceKind::Client => "client",
+        }
+    }
+}
+
+/// What a bouncing site stored (0.36.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StateKind {
+    /// A cookie (the hop's `Set-Cookie`, or `document.cookie` on the bounce page).
+    Cookie,
+    /// `localStorage`, `sessionStorage` or IndexedDB on the bounce page.
+    Storage,
+}
+
+impl StateKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StateKind::Cookie => "cookie",
+            StateKind::Storage => "storage",
+        }
+    }
+}
+
+/// A bounce that stored something: the evidence a tracker needs (0.36.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateMark {
+    /// When (Unix ms).
+    pub ms: i64,
+    pub kind: BounceKind,
+    pub state: StateKind,
+}
+
+/// A site classified as a bounce tracker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tracker {
+    pub site: String,
+    pub kind: BounceKind,
+    pub state: StateKind,
+}
+
+impl Tracker {
+    /// The krunk.log line (the site only, never a full address).
+    pub fn log_line(&self) -> String {
+        format!("bounce: tracker site={} kind={} state={}", self.site, self.kind.as_str(), self.state.as_str())
+    }
+}
+
+/// Bounce trackers (0.6.0; classified like Firefox and Chromium do since 0.36.0): sites the user
+/// passed through as a redirect (server) or as a page that went on by itself (client), that
+/// stored a cookie or storage on the way, and that the user has not interacted with in 45 days.
+/// Stateless hops are watched but never classified.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Bounces {
@@ -261,6 +331,16 @@ pub struct Bounces {
     pub last_cleanup_ms: i64,
     /// Sites cleaned so far (for the settings page).
     pub cleaned_total: u32,
+    /// 0.36.0: site → its last user activation (Unix ms; kept [`ACTIVATION_TTL_MS`]).
+    #[serde(default)]
+    pub activation: BTreeMap<String, i64>,
+    /// 0.36.0: site → its last bounce that stored something.
+    #[serde(default)]
+    pub stateful: BTreeMap<String, StateMark>,
+    /// 0.36.0: the activation map was seeded once from the history (an update from a version
+    /// without activations must not purge the sites the user has been using).
+    #[serde(default)]
+    pub activation_seeded: bool,
 }
 
 impl Bounces {
@@ -275,27 +355,79 @@ impl Bounces {
     /// A top-level request to `from_url` was redirected to `to_url`: the first site is a
     /// hop unless the redirect stays within the site (www → apex, http → https).
     pub fn record_hop(&mut self, from_url: &str, to_url: &str, now_ms: i64) -> bool {
-        let (Some(from), Some(to)) = (host_site(from_url), host_site(to_url)) else { return false };
-        if from == to {
-            return false;
-        }
-        self.hops.insert(from, now_ms);
-        true
+        self.record_bounce(from_url, to_url, BounceKind::Server, None, now_ms).is_some()
     }
 
-    /// Drops hops older than the window and returns the sites due for cleaning: seen as a
-    /// hop at least the grace period ago and not in `visited` (sites with a history entry).
-    pub fn candidates(&mut self, now_ms: i64, visited: &HashSet<String>) -> Vec<String> {
+    /// 0.36.0: `from_url` bounced the user on to `to_url` (`kind`), storing `state` on the way.
+    /// Returns the hop's site; `None` when it is no hop (same site, not a web address).
+    pub fn record_bounce(
+        &mut self,
+        from_url: &str,
+        to_url: &str,
+        kind: BounceKind,
+        state: Option<StateKind>,
+        now_ms: i64,
+    ) -> Option<String> {
+        let (from, to) = (host_site(from_url)?, host_site(to_url)?);
+        if from == to {
+            return None;
+        }
+        self.hops.insert(from.clone(), now_ms);
+        if let Some(state) = state {
+            self.stateful.insert(from.clone(), StateMark { ms: now_ms, kind, state });
+        }
+        Some(from)
+    }
+
+    /// 0.36.0: the user interacted with a page of `site` (a click, a key, a link followed with
+    /// a gesture).
+    pub fn activate(&mut self, site: &str, now_ms: i64) {
+        if site.is_empty() {
+            return;
+        }
+        self.activation.insert(site.to_string(), now_ms);
+        if self.activation.len() > MAX_ACTIVATION_SITES {
+            if let Some(oldest) = self.activation.iter().min_by_key(|(_, t)| **t).map(|(s, _)| s.clone()) {
+                self.activation.remove(&oldest);
+            }
+        }
+    }
+
+    /// Did the user interact with `site` within the last 45 days?
+    pub fn activated(&self, site: &str, now_ms: i64) -> bool {
+        self.activation.get(site).is_some_and(|t| now_ms - *t <= ACTIVATION_TTL_MS)
+    }
+
+    /// Once (an update from a version without activations): every site of the history counts
+    /// as activated now, so nothing the user has been using is purged by the new rule.
+    pub fn seed_activation(&mut self, sites: &HashSet<String>, now_ms: i64) {
+        if self.activation_seeded {
+            return;
+        }
+        for site in sites {
+            self.activation.entry(site.clone()).or_insert(now_ms);
+        }
+        self.activation_seeded = true;
+    }
+
+    /// Forgets what is too old (hops past the window, activations past 45 days, stored-state
+    /// marks of sites no longer watched) and returns the bounce trackers due for purging:
+    /// stateful hops seen at least `grace_ms` ago, with no activation in 45 days, not `exempt`.
+    pub fn trackers(&mut self, now_ms: i64, grace_ms: i64, exempt: impl Fn(&str) -> bool) -> Vec<Tracker> {
         self.hops.retain(|_, t| now_ms - *t <= BOUNCE_WINDOW_MS);
-        let mut due: Vec<String> = self
+        self.activation.retain(|_, t| now_ms - *t <= ACTIVATION_TTL_MS);
+        let hops = &self.hops;
+        self.stateful.retain(|s, m| hops.contains_key(s) && now_ms - m.ms <= BOUNCE_WINDOW_MS);
+        let mut due: Vec<Tracker> = self
             .hops
             .iter()
-            .filter(|(site, t)| now_ms - **t >= BOUNCE_GRACE_MS && !visited.contains(*site))
-            .map(|(s, _)| s.clone())
+            .filter(|(site, t)| now_ms - **t >= grace_ms && !self.activated(site, now_ms) && !exempt(site))
+            .filter_map(|(site, _)| {
+                let m = self.stateful.get(site)?;
+                Some(Tracker { site: site.clone(), kind: m.kind, state: m.state })
+            })
             .collect();
-        // A visited site is never a bounce tracker: forget it.
-        self.hops.retain(|s, _| !visited.contains(s));
-        due.sort();
+        due.sort_by(|a, b| a.site.cmp(&b.site));
         due
     }
 
@@ -303,6 +435,7 @@ impl Bounces {
     pub fn cleared(&mut self, sites: &[String], now_ms: i64) {
         for s in sites {
             self.hops.remove(s);
+            self.stateful.remove(s);
         }
         self.cleaned_total = self.cleaned_total.saturating_add(sites.len() as u32);
         self.last_cleanup_ms = now_ms;
@@ -310,6 +443,35 @@ impl Bounces {
 
     pub fn cleanup_due(&self, now_ms: i64, interval_ms: i64) -> bool {
         now_ms - self.last_cleanup_ms >= interval_ms
+    }
+}
+
+/// What the host knows about a top-level navigation that leaves a committed page (0.36.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Leaving {
+    /// When the page committed (Unix ms; 0 = nothing committed yet).
+    pub committed_ms: i64,
+    pub now_ms: i64,
+    /// The engine reported a user gesture for this navigation.
+    pub gesture: bool,
+    /// The user clicked or typed in the page since it committed.
+    pub activated_since_commit: bool,
+    /// A server redirect (a hop of its own, recorded on the network side).
+    pub redirected: bool,
+    /// Krunk started it (address bar, back/forward, a tab it opened, a reload).
+    pub host: bool,
+}
+
+impl Leaving {
+    /// A client bounce: the page went on by itself, without a gesture, within `window_ms`
+    /// ([`CLIENT_BOUNCE_MS`]) of its commit.
+    pub fn is_client_bounce(&self, window_ms: i64) -> bool {
+        self.committed_ms > 0
+            && !self.gesture
+            && !self.activated_since_commit
+            && !self.redirected
+            && !self.host
+            && (0..=window_ms).contains(&(self.now_ms - self.committed_ms))
     }
 }
 
@@ -410,27 +572,176 @@ mod tests {
         );
     }
 
+    const T0: i64 = 1_000_000_000_000;
+    const DAY: i64 = 24 * 3600 * 1000;
+
+    fn sites(t: &[Tracker]) -> Vec<&str> {
+        t.iter().map(|t| t.site.as_str()).collect()
+    }
+
     #[test]
     fn bounce_bookkeeping() {
         let mut b = Bounces::default();
-        let t0 = 1_000_000_000_000;
-        assert!(b.record_hop("https://go.tracker.example/r?u=1", "https://shop.example/", t0));
-        assert!(!b.record_hop("http://shop.example/", "https://www.shop.example/", t0), "within the site");
-        assert!(!b.record_hop("krunk://newtab", "https://shop.example/", t0));
-        b.record_hop("https://link.other.example/x", "https://shop.example/", t0 + 1);
-        let visited: HashSet<String> = sites_of(&["https://www.other.example/".to_string()]);
-        assert!(b.candidates(t0 + 1000, &visited).is_empty(), "within the grace period");
-        assert!(!b.hops.contains_key("other.example"), "a visited site is forgotten");
-        let due = b.candidates(t0 + BOUNCE_GRACE_MS, &HashSet::new());
-        assert_eq!(due, ["tracker.example"]);
-        b.cleared(&due, t0 + BOUNCE_GRACE_MS);
-        assert!(b.hops.is_empty() && b.cleaned_total == 1);
-        assert!(!b.cleanup_due(t0 + BOUNCE_GRACE_MS + 10, BOUNCE_INTERVAL_STANDARD_MS));
-        assert!(b.cleanup_due(t0 + BOUNCE_GRACE_MS + BOUNCE_INTERVAL_STANDARD_MS, BOUNCE_INTERVAL_STANDARD_MS));
-        b.record_hop("https://old.example/", "https://x.example/", t0);
-        assert!(b.candidates(t0 + BOUNCE_WINDOW_MS + 1, &HashSet::new()).is_empty(), "too old: dropped");
+        assert!(b.record_hop("https://go.tracker.example/r?u=1", "https://shop.example/", T0));
+        assert!(!b.record_hop("http://shop.example/", "https://www.shop.example/", T0), "within the site");
+        assert!(!b.record_hop("krunk://newtab", "https://shop.example/", T0));
+        assert_eq!(
+            b.record_bounce(
+                "https://c.tracker2.example/p",
+                "https://shop.example/",
+                BounceKind::Client,
+                Some(StateKind::Storage),
+                T0
+            ),
+            Some("tracker2.example".into())
+        );
+        assert_eq!(b.hops.len(), 2);
+        b.cleared(&["tracker2.example".to_string()], T0 + 5);
+        assert!(!b.hops.contains_key("tracker2.example") && !b.stateful.contains_key("tracker2.example"));
+        assert_eq!((b.cleaned_total, b.last_cleanup_ms), (1, T0 + 5));
+        assert!(!b.cleanup_due(T0 + 10, BOUNCE_INTERVAL_MS));
+        assert!(b.cleanup_due(T0 + 5 + BOUNCE_INTERVAL_MS, BOUNCE_INTERVAL_MS));
+        assert_eq!(
+            Protection::preset(Level::Standard).bounce_interval_ms(),
+            BOUNCE_INTERVAL_MS,
+            "hourly at every level"
+        );
         let json = b.to_json();
         assert_eq!(Bounces::from_json(&json), b);
         assert_eq!(Bounces::from_json("garbage"), Bounces::default());
+    }
+
+    #[test]
+    fn only_stateful_bounces_are_trackers() {
+        let mut b = Bounces::default();
+        b.record_bounce(
+            "https://go.cookie.example/r",
+            "https://shop.example/",
+            BounceKind::Server,
+            Some(StateKind::Cookie),
+            T0,
+        );
+        b.record_bounce(
+            "https://c.store.example/p",
+            "https://shop.example/",
+            BounceKind::Client,
+            Some(StateKind::Storage),
+            T0,
+        );
+        b.record_bounce("https://plain.example/r", "https://shop.example/", BounceKind::Server, None, T0);
+        b.record_bounce("https://c.plain2.example/", "https://shop.example/", BounceKind::Client, None, T0);
+        let due = b.trackers(T0 + BOUNCE_GRACE_MS, BOUNCE_GRACE_MS, |_| false);
+        assert_eq!(sites(&due), ["cookie.example", "store.example"], "stateless hops are not classified");
+        assert_eq!(due[0].log_line(), "bounce: tracker site=cookie.example kind=server state=cookie");
+        assert_eq!(due[1].log_line(), "bounce: tracker site=store.example kind=client state=storage");
+        assert!(b.hops.contains_key("plain.example"), "a stateless hop stays watched");
+        // A later stateless hop keeps the earlier evidence.
+        b.record_bounce("https://go.cookie.example/r", "https://shop.example/", BounceKind::Server, None, T0 + 1);
+        assert_eq!(b.stateful["cookie.example"].ms, T0);
+    }
+
+    #[test]
+    fn grace_period() {
+        let mut b = Bounces::default();
+        b.record_bounce("https://t.example/", "https://shop.example/", BounceKind::Server, Some(StateKind::Cookie), T0);
+        assert!(b.trackers(T0 + BOUNCE_GRACE_MS - 1, BOUNCE_GRACE_MS, |_| false).is_empty(), "within the grace");
+        assert_eq!(sites(&b.trackers(T0 + BOUNCE_GRACE_MS, BOUNCE_GRACE_MS, |_| false)), ["t.example"]);
+        // A new bounce starts the grace again; the test switch scales it.
+        b.record_bounce("https://t.example/", "https://shop.example/", BounceKind::Server, None, T0 + DAY);
+        assert!(b.trackers(T0 + DAY + 1_000, BOUNCE_GRACE_MS, |_| false).is_empty());
+        assert_eq!(sites(&b.trackers(T0 + DAY + 5_000, 5_000, |_| false)), ["t.example"]);
+        // Hops past the window are forgotten with their evidence.
+        assert!(b.trackers(T0 + DAY + BOUNCE_WINDOW_MS + 1, BOUNCE_GRACE_MS, |_| false).is_empty());
+        assert!(b.hops.is_empty() && b.stateful.is_empty());
+    }
+
+    #[test]
+    fn activation_within_and_past_45_days() {
+        let mut b = Bounces::default();
+        b.activate("t.example", T0);
+        b.record_bounce(
+            "https://t.example/",
+            "https://shop.example/",
+            BounceKind::Client,
+            Some(StateKind::Cookie),
+            T0 + DAY,
+        );
+        let at = T0 + DAY + BOUNCE_GRACE_MS;
+        assert!(b.activated("t.example", at));
+        assert!(b.trackers(at, BOUNCE_GRACE_MS, |_| false).is_empty(), "activated within 45 days");
+        let late = T0 + ACTIVATION_TTL_MS + 1;
+        b.record_bounce(
+            "https://t.example/",
+            "https://shop.example/",
+            BounceKind::Client,
+            Some(StateKind::Cookie),
+            late - BOUNCE_GRACE_MS,
+        );
+        assert!(!b.activated("t.example", late));
+        assert_eq!(sites(&b.trackers(late, BOUNCE_GRACE_MS, |_| false)), ["t.example"], "activation past 45 days");
+        assert!(!b.activation.contains_key("t.example"), "an expired activation is forgotten");
+        b.activate("", T0);
+        assert!(b.activation.is_empty());
+    }
+
+    #[test]
+    fn exemptions_are_respected() {
+        let mut b = Bounces::default();
+        for host in ["challenges.cloudflare.com", "accounts.idp.example", "t.example"] {
+            b.record_bounce(
+                &format!("https://{host}/"),
+                "https://shop.example/",
+                BounceKind::Server,
+                Some(StateKind::Cookie),
+                T0,
+            );
+        }
+        let exempt = |s: &str| s == "cloudflare.com" || s == "idp.example";
+        assert_eq!(sites(&b.trackers(T0 + BOUNCE_GRACE_MS, BOUNCE_GRACE_MS, exempt)), ["t.example"]);
+        assert!(b.hops.contains_key("cloudflare.com"), "an exempt site is never purged, only skipped");
+    }
+
+    #[test]
+    fn seeding_activation_once() {
+        let mut b = Bounces::default();
+        let visited: HashSet<String> = sites_of(&["https://www.used.example".to_string()]);
+        b.seed_activation(&visited, T0);
+        assert!(b.activated("used.example", T0) && b.activation_seeded);
+        b.activation.clear();
+        b.seed_activation(&visited, T0);
+        assert!(b.activation.is_empty(), "only once");
+    }
+
+    #[test]
+    fn old_json_parses() {
+        // 0.35.0 and older: no activation, stateful or seeded fields.
+        let old = r#"{"hops":{"tracker.example":1000},"lastCleanupMs":5,"cleanedTotal":3}"#;
+        let b = Bounces::from_json(old);
+        assert_eq!((b.hops.len(), b.last_cleanup_ms, b.cleaned_total), (1, 5, 3));
+        assert!(b.activation.is_empty() && b.stateful.is_empty() && !b.activation_seeded);
+        let mut b2 = b.clone();
+        b2.activate("x.example", 9);
+        b2.record_bounce("https://t.example/", "https://x.example/", BounceKind::Client, Some(StateKind::Storage), 9);
+        let json = b2.to_json();
+        assert!(json.contains("\"activation\":{\"x.example\":9}"), "{json}");
+        assert!(
+            json.contains("\"stateful\":{\"t.example\":{\"ms\":9,\"kind\":\"client\",\"state\":\"storage\"}}"),
+            "{json}"
+        );
+        assert_eq!(Bounces::from_json(&json), b2);
+    }
+
+    #[test]
+    fn client_bounce_rule() {
+        let base = Leaving { committed_ms: T0, now_ms: T0 + 2_000, ..Leaving::default() };
+        assert!(base.is_client_bounce(CLIENT_BOUNCE_MS));
+        assert!(!Leaving { now_ms: T0 + CLIENT_BOUNCE_MS + 1, ..base }.is_client_bounce(CLIENT_BOUNCE_MS), "too late");
+        assert!(Leaving { now_ms: T0 + CLIENT_BOUNCE_MS, ..base }.is_client_bounce(CLIENT_BOUNCE_MS));
+        assert!(!Leaving { gesture: true, ..base }.is_client_bounce(CLIENT_BOUNCE_MS));
+        assert!(!Leaving { activated_since_commit: true, ..base }.is_client_bounce(CLIENT_BOUNCE_MS));
+        assert!(!Leaving { redirected: true, ..base }.is_client_bounce(CLIENT_BOUNCE_MS), "a server hop");
+        assert!(!Leaving { host: true, ..base }.is_client_bounce(CLIENT_BOUNCE_MS), "Krunk's own navigation");
+        assert!(!Leaving { committed_ms: 0, ..base }.is_client_bounce(CLIENT_BOUNCE_MS), "nothing committed");
+        assert!(!Leaving { now_ms: T0 - 1, ..base }.is_client_bounce(CLIENT_BOUNCE_MS), "clock went back");
     }
 }

@@ -1178,6 +1178,24 @@ pub const DISABLED_FEATURES: &[&str] = &[
     "HttpsUpgrades",
 ];
 
+/// 0.36.0 (S4): the engine's own bounce-tracking mitigation (content-layer BTM, feature "DIPS").
+/// It deletes only while third-party cookies are blocked (Krunk's Strict level), ignores Krunk's
+/// bot-check, sign-in and shield exemptions and logs nothing per site; Krunk's own detection
+/// (`Bounces`) is the single mechanism while this is true. One constant, so the decision can be
+/// flipped after the engine spike.
+pub const DISABLE_ENGINE_BTM: bool = true;
+/// The engine's feature name for BTM (Bounce Tracking Mitigations, formerly DIPS).
+pub const ENGINE_BTM_FEATURE: &str = "DIPS";
+
+/// The features Krunk always disables, plus the engine's BTM when `disable_btm`.
+pub fn always_disabled_features(disable_btm: bool) -> Vec<&'static str> {
+    let mut v = DISABLED_FEATURES.to_vec();
+    if disable_btm {
+        v.push(ENGINE_BTM_FEATURE);
+    }
+    v
+}
+
 /// Engine features Krunk always turns on (`--enable-features`, merged with the user's).
 /// 0.26.0: `NoStatePrefetchHoldback` makes every `<link rel=prerender>` NoStatePrefetch a
 /// holdback (nothing is fetched). Those prefetches ran in a hidden WebContents with no CEF
@@ -1766,7 +1784,7 @@ impl Settings {
         if self.send_gpc {
             enabled.push(GPC_FEATURE);
         }
-        let mut disabled_features = DISABLED_FEATURES.to_vec();
+        let mut disabled_features = always_disabled_features(DISABLE_ENGINE_BTM);
         let mut disabled_blink = String::new();
         if !self.casting {
             disabled_features.push(MEDIA_ROUTER_FEATURE);
@@ -2837,7 +2855,10 @@ mod tests {
         let sw = s.browser_switches();
         assert_eq!(sw.iter().filter(|a| a.starts_with("--disable-blink-features=")).count(), 1);
         assert!(sw.contains(&"--disable-blink-features=Foo,Bar".to_string()), "{sw:?}");
-        assert!(sw.contains(&format!("--disable-features={},Y", DISABLED_FEATURES.join(","))), "{sw:?}");
+        assert!(
+            sw.contains(&format!("--disable-features={},Y", always_disabled_features(DISABLE_ENGINE_BTM).join(","))),
+            "{sw:?}"
+        );
         // Casting on (the default): the router is the engine's default, enabling it changes nothing.
         assert!(sw.contains(&"--enable-features=NoStatePrefetchHoldback,X,MediaRouter".to_string()), "{sw:?}");
         // Casting off: MediaRouter is disabled by Krunk and enabling it is ignored.
@@ -2906,7 +2927,23 @@ mod tests {
         }
         assert_eq!(s.browser_arguments(), switches.join(" "));
         let disabled = switches.iter().find(|a| a.starts_with("--disable-features=")).unwrap();
-        assert!(disabled.ends_with(",AimServerRequestOnStartupEnabled,HttpsUpgrades,Foo"), "{disabled}");
+        let tail = if DISABLE_ENGINE_BTM { ",HttpsUpgrades,DIPS,Foo" } else { ",HttpsUpgrades,Foo" };
+        assert!(disabled.ends_with(&format!(",AimServerRequestOnStartupEnabled{tail}")), "{disabled}");
+    }
+
+    #[test]
+    fn engine_btm_follows_the_constant() {
+        // S4: with the constant on, the engine's BTM ("DIPS") is off and Krunk's own detection
+        // is the only mechanism; with it off, the engine's list is untouched.
+        let on = always_disabled_features(true);
+        assert_eq!(on.last(), Some(&ENGINE_BTM_FEATURE));
+        assert_eq!(on.len(), DISABLED_FEATURES.len() + 1);
+        let off = always_disabled_features(false);
+        assert_eq!(off, DISABLED_FEATURES.to_vec());
+        assert!(!off.contains(&ENGINE_BTM_FEATURE));
+        let disabled =
+            Settings::default().browser_switches().into_iter().find(|a| a.starts_with("--disable-features=")).unwrap();
+        assert_eq!(disabled.split(['=', ',']).any(|f| f == ENGINE_BTM_FEATURE), DISABLE_ENGINE_BTM, "{disabled}");
     }
 
     #[test]
