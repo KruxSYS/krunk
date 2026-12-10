@@ -290,7 +290,7 @@ mod tests {
         assert!(files.len() > 30, "{}", files.len());
         assert_eq!(
             to_hex(&files["libcef.dll"]),
-            "479fcdd3e1336c50c02bee6cc9f8538dd0a78e186045fd983cb3a21aeb65472d",
+            "a0af0546b185bb5c56385a46c6d3e84b76f13851c0149f9aa5fcc130f6499fab",
             "libcef.dll must be the self-built CEF 156.0.15 with codecs and Krunk's patches (cef.lock)"
         );
         assert!(files.contains_key("locales/en-US.pak") && files.contains_key("snapshot_blob.bin"));
