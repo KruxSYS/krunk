@@ -285,6 +285,14 @@ pub enum TabAction {
     /// Mute or unmute every tab of this tab's site, and remember it for the site.
     MuteSite,
     UnmuteSite,
+    /// 0.36.0: pin (compact, at the left) or unpin.
+    Pin,
+    Unpin,
+    /// 0.36.0: unload the tab (it keeps its back/forward list and loads again when shown).
+    Unload,
+    /// 0.36.0: close the window's other tabs with the same address (never the active or a
+    /// pinned one).
+    CloseDuplicates,
 }
 
 /// What the context menu of an extension's toolbar icon can do (0.16.0).
@@ -477,6 +485,9 @@ pub enum PopupContent {
     Menu {
         zoom: f64,
         can_reopen: bool,
+        /// 0.36.0: a closed window can be reopened ("Reopen closed window").
+        #[serde(default)]
+        can_reopen_window: bool,
         /// The active tab has a video (the Picture-in-Picture item; 0.6.0).
         #[serde(default)]
         has_video: bool,
@@ -659,6 +670,15 @@ pub enum PopupContent {
         /// The tab is on a site (the mute items apply).
         #[serde(default)]
         has_site: bool,
+        /// 0.36.0: the tab is pinned (the menu offers "Unpin tab").
+        #[serde(default)]
+        pinned: bool,
+        /// 0.36.0: the tab can be unloaded (live and not the active tab).
+        #[serde(default)]
+        can_unload: bool,
+        /// 0.36.0: the window has duplicate tabs to close.
+        #[serde(default)]
+        has_duplicates: bool,
     },
     /// The context menu of extension `id`'s toolbar icon (0.16.0). The host fills it in from
     /// the installed extension: `has_options`: it has an options page; `enabled`: it is on
@@ -699,7 +719,14 @@ pub enum PopupContent {
         private: bool,
     },
     /// Right-click on the window's title bar or the empty tab strip (Krunk 0.6.0).
-    CaptionMenu { maximized: bool, can_reopen: bool, can_bookmark_all: bool },
+    CaptionMenu {
+        maximized: bool,
+        can_reopen: bool,
+        can_bookmark_all: bool,
+        /// 0.36.0: "Reopen closed window".
+        #[serde(default)]
+        can_reopen_window: bool,
+    },
     /// The bookmarks bar's context menu: on bookmark or folder `id`, or on the bar itself
     /// (`id` none). `children`: a folder's bookmarks (for "Open all"); `can_add`: the page
     /// can be bookmarked here ("Add this page").
@@ -1005,6 +1032,8 @@ pub enum Request {
         id: u32,
     },
     ReopenClosedTab,
+    /// 0.36.0: the window closed last comes back with its tabs and their histories.
+    ReopenClosedWindow,
     /// Address-bar input for the active tab (URL or search terms).
     Navigate {
         input: String,
@@ -2001,6 +2030,18 @@ pub enum Request {
 
     // ---- about / https-only ----
     GetAbout,
+    /// 0.36.0, `krunk://restore` (after two unclean exits in a row): the saved windows and
+    /// their tabs (titles and addresses), as the page lists them.
+    RestoreSessionInfo,
+    /// The user's choice on `krunk://restore`: `picks[w]` = the indexes of the tabs of saved
+    /// window `w` to restore (an empty list leaves that window out); `fresh`: restore nothing
+    /// and start over.
+    RestoreSessionChoose {
+        #[serde(default)]
+        picks: Vec<Vec<usize>>,
+        #[serde(default)]
+        fresh: bool,
+    },
     /// From the HTTPS-only interstitial: load this http:// URL once.
     HttpsOnlyProceed {
         url: String,
@@ -2388,6 +2429,7 @@ impl Sender {
                     | R::DevToolsDock { .. }
                     | R::DevToolsClose
                     | R::ReopenClosedTab
+                    | R::ReopenClosedWindow
                     | R::Navigate { .. }
                     | R::Back
                     | R::Forward
@@ -2460,6 +2502,7 @@ impl Sender {
                     | R::FolderItemDragOut { .. }
                     | R::NewTab { .. }
                     | R::ReopenClosedTab
+                    | R::ReopenClosedWindow
                     | R::Zoom { .. }
                     | R::ShieldAllowSite { .. }
                     | R::OpenSiteData
@@ -2686,6 +2729,8 @@ impl Sender {
             Sender::Page(Page::Source) => matches!(req, R::SourceGet {}),
             // The crash page only reloads its address (an ordinary navigation).
             Sender::Page(Page::Crashed) => false,
+            // 0.36.0: only the restore page reads and chooses the crashed session.
+            Sender::Page(Page::Restore) => matches!(req, R::RestoreSessionInfo | R::RestoreSessionChoose { .. }),
             Sender::Agent => matches!(
                 req,
                 R::AgentSend { .. }
@@ -2999,6 +3044,9 @@ pub struct TabInfo {
     /// 0.15.0: the tab waits for an HTTP sign-in (a key badge; its dialog shows with the tab).
     #[serde(default)]
     pub auth_pending: bool,
+    /// 0.36.0: pinned (compact, at the left of the strip).
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// The tab a drag from another window would drop: the target strip shows it in its gap.
@@ -5266,7 +5314,12 @@ mod tests {
         for p in Page::ALL {
             assert!(!Sender::Page(p).permits(&mute) && !Sender::Page(p).permits(&all), "{p:?}");
         }
-        let c = PopupContent::CaptionMenu { maximized: false, can_reopen: true, can_bookmark_all: true };
+        let c = PopupContent::CaptionMenu {
+            maximized: false,
+            can_reopen: true,
+            can_bookmark_all: true,
+            can_reopen_window: false,
+        };
         assert_eq!(c.kind(), PopupKind::CaptionMenu);
         assert!(PopupKind::CaptionMenu.takes_focus());
         let info = TabInfo {
@@ -5280,6 +5333,7 @@ mod tests {
             audible: true,
             muted: false,
             auth_pending: false,
+            pinned: false,
         };
         assert!(serde_json::to_string(&info).unwrap().contains("\"audible\":true"));
         let menu = serde_json::to_value(TabAction::MuteSite).unwrap();
@@ -5545,6 +5599,9 @@ mod tests {
             can_close_right: true,
             muted_site: false,
             has_site: true,
+            pinned: false,
+            can_unload: false,
+            has_duplicates: false,
         };
         assert_eq!(menu.kind(), PopupKind::TabMenu);
         let json = serde_json::to_string(&menu).unwrap();
@@ -5748,6 +5805,7 @@ mod tests {
         let menu = PopupContent::Menu {
             zoom: 1.0,
             can_reopen: false,
+            can_reopen_window: false,
             has_video: false,
             update: None,
             account: Some(String::new()),
@@ -5984,6 +6042,7 @@ mod tests {
                     audible: false,
                     muted: false,
                     auth_pending: false,
+                    pinned: false,
                 }],
                 active: Some(1),
             },
@@ -6021,6 +6080,7 @@ mod tests {
                 content: PopupContent::Menu {
                     zoom: 1.0,
                     can_reopen: true,
+                    can_reopen_window: false,
                     has_video: false,
                     update: None,
                     account: None,
@@ -6032,6 +6092,7 @@ mod tests {
                 content: PopupContent::Menu {
                     zoom: 1.0,
                     can_reopen: false,
+                    can_reopen_window: false,
                     has_video: false,
                     update: Some("0.7.9".into()),
                     account: Some("a@b.c".into()),

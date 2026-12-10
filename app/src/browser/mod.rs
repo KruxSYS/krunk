@@ -95,6 +95,7 @@ mod pointer;
 mod power;
 mod scripts_page;
 mod segmented;
+mod session_history;
 mod sessionlog;
 mod settings_host;
 mod siteinfo;
@@ -524,6 +525,8 @@ pub struct Browser {
     /// The session was saved for the last time (exit): frames are going away, so later saves
     /// would lose their places.
     session_final: Cell<bool>,
+    /// 0.36.0: tabs' back/forward lists, closed windows, the restore page.
+    history: session_history::HistHost,
     /// "Save image as…" (0.12.2): image addresses whose download asks where to save it next,
     /// with the time they were asked for.
     save_image_as: RefCell<Vec<(String, i64)>>,
@@ -648,6 +651,7 @@ impl Browser {
             bar_drag: Cell::new(None),
             menu_from_folder: Cell::new(None),
             session_final: Cell::new(false),
+            history: session_history::HistHost::default(),
             save_image_as: RefCell::new(Vec::new()),
             vpn: vpn::VpnHost::default(),
             cast: cast::CastHost::default(),
@@ -1005,10 +1009,21 @@ impl Browser {
             Bounds { x: r.x, y: r.y, width: r.width, height: r.height }
         };
         let mut launch = launch.into_iter();
+        // 0.36.0: after two unclean exits in a row, krunk://restore offers the session instead
+        // of restoring it (a page in it may be what crashes Krunk).
+        let offer = self.history_start() == lb_core::tabs::history::StartRestore::Offer
+            && startup == Startup::RestoreSession
+            && saved.as_ref().is_some_and(|s| !s.windows().is_empty());
+        if offer {
+            if let Some(s) = saved.clone() {
+                info!("start: two or more unclean exits in a row; the session is offered on krunk://restore");
+                self.history_set_offer(s);
+            }
+        }
         let ops = {
             let mut ws = self.ws.borrow_mut();
             let restored = match (startup, &saved) {
-                (Startup::RestoreSession, Some(session)) => ws.restore(session, now, fit),
+                (Startup::RestoreSession, Some(session)) if !offer => ws.restore(session, now, fit),
                 _ => Vec::new(),
             };
             // Without restored tabs the window still opens where the last one was (0.15.4):
@@ -1021,6 +1036,8 @@ impl Browser {
             if !restored.is_empty() {
                 info!("session restored: {} window(s)", ws.len());
                 restored
+            } else if offer {
+                ws.open_window(&Page::Restore.url(), false, bounds, maximized, now).2
             } else if let Some(first) = launch.next() {
                 ws.open_window(&first, false, bounds, maximized, now).2
             } else if startup == Startup::Homepage && !homepage.is_empty() {
@@ -1304,12 +1321,16 @@ impl Browser {
         self.agent_attach_tab(id, &view);
         self.hook_downloads(&view, Some(id));
         // A popup's browser is being created by the engine already.
+        // 0.36.0: a tab with a stored back/forward list starts blank and gets it back.
+        let restore = if popup || ahead { None } else { self.history_for_new_view(id, &url) };
         if !popup {
             host_navigation.set(true);
             // With edited headers the tab starts blank and navigates once the engine has
             // acknowledged the override, so even the first request carries it.
             let first = if self.headers_overridden() {
                 self.first_url.borrow_mut().insert(id, url.clone());
+                "about:blank".to_string()
+            } else if restore.is_some() {
                 "about:blank".to_string()
             } else {
                 url.clone()
@@ -1319,6 +1340,9 @@ impl Browser {
             if let Err(e) = started {
                 warning!("tab {id}: {e}");
             }
+        }
+        if let Some(h) = restore {
+            self.history_restore(id, h, url.clone(), 0);
         }
         // The active tab's new view is shown at once only if nothing else shows in the window;
         // otherwise the tab switch that follows keeps the old page until this one has loaded
@@ -1452,6 +1476,7 @@ impl Browser {
                 b.tab_changed(id);
                 if !state.loading {
                     b.address_focus_loaded(id);
+                    b.history_snapshot_soon(id);
                     // Krunk's own pages are revealed by their `ready`, sent once they have
                     // painted (0.15.0): the load can end a frame before that (a #121212 frame
                     // of an unstyled dark canvas on the VM).
@@ -1512,6 +1537,7 @@ impl Browser {
                 b.apply_site_mute(id, &url);
                 b.apply_notification_setting(id, &url);
                 b.tab_changed(id);
+                b.history_snapshot_soon(id);
             }
         });
         let weak = self.me.clone();
@@ -2024,6 +2050,10 @@ impl Browser {
             }
             self.perf_recs.borrow_mut().insert(to, lb_core::perftrace::Rec::new(kind, to, qpc_in));
         }
+        // 0.36.0: the tab left keeps its back/forward list as it is now.
+        if let Some(f) = from.filter(|f| *f != to) {
+            self.history_tab_left(f);
+        }
         // The tab left is still on screen: its hover-card picture now (0.15.0).
         if let Some(f) = from.filter(|f| *f != to) {
             {
@@ -2480,7 +2510,7 @@ impl Browser {
             x: (f64::from(sx - ox) / scale).max(0.0),
             y: (f64::from(sy - oy) / scale).max(0.0),
             width: 250.0,
-            height: 352.0,
+            height: 382.0,
         };
         let can_bookmark_all = self
             .ws
@@ -2491,6 +2521,7 @@ impl Browser {
             maximized: f.window.is_maximized(),
             can_reopen: self.ws.borrow().closed_count() > 0,
             can_bookmark_all,
+            can_reopen_window: self.closed_window_count() > 0,
         };
         self.show_popup(content, Some(rect));
     }
@@ -2668,10 +2699,24 @@ impl Browser {
             None => lb_core::windows::Placement::default(),
         });
         drop(ws);
-        if let Ok(json) = serde_json::to_string(&session) {
-            if let Ok(store) = self.store.try_borrow() {
-                let _ = store.kv_set(SESSION_KEY, &json);
+        // 0.36.0: with the tabs' back/forward lists and the closed tabs and windows, in one
+        // transaction. While krunk://restore waits for the user, the crashed session stays.
+        let json = if self.history_offer_pending() { None } else { serde_json::to_string(&session).ok() };
+        self.history_save(json.as_deref());
+    }
+
+    /// Where window `win` is, for the session and the closed-window list.
+    fn placement_of(&self, win: WindowId) -> lb_core::windows::Placement {
+        match self.frame(win) {
+            Some(f) => {
+                let (r, maximized) = f.window.placement();
+                lb_core::windows::Placement {
+                    bounds: Some(Bounds { x: r.x, y: r.y, width: r.width, height: r.height }),
+                    maximized,
+                    dpi: Some(f.window.dpi()),
+                }
             }
+            None => lb_core::windows::Placement::default(),
         }
     }
 
@@ -3345,6 +3390,12 @@ impl Browser {
                 self.update_current(|m| m.duplicate(id, now).map(|(_, e)| e).unwrap_or_default())
             }
             Request::ReopenClosedTab => self.run_command(Command::ReopenClosedTab),
+            Request::ReopenClosedWindow => {
+                self.hide_popup();
+                self.reopen_closed_window();
+            }
+            Request::RestoreSessionInfo => self.reply(tab, Event::ok(req_id, self.restore_session_info())),
+            Request::RestoreSessionChoose { picks, fresh } => self.restore_session_choose(tab, picks, fresh),
             Request::Navigate { input } => {
                 if sender == Sender::Page(Page::NewTab) {
                     // The new tab page's box may send words to another search engine.
@@ -3504,9 +3555,19 @@ impl Browser {
                 let state = self.window_of(id).and_then(|w| {
                     let ws = self.ws.borrow();
                     let m = ws.model(w)?;
-                    Some((m.len() > 1, !m.close_many_ids(id, CloseMany::Right).is_empty()))
+                    let t = m.get(id)?;
+                    let can_unload = t.is_live() && m.active_id() != Some(id);
+                    Some((
+                        m.len() > 1,
+                        !m.close_many_ids(id, CloseMany::Right).is_empty(),
+                        t.pinned,
+                        can_unload,
+                        !m.duplicate_ids().is_empty(),
+                    ))
                 });
-                if let (Some((can_move, can_close_right)), true) = (state, rect.is_valid()) {
+                if let (Some((can_move, can_close_right, pinned, can_unload, has_duplicates)), true) =
+                    (state, rect.is_valid())
+                {
                     let rect = layout::tab_menu_rect(rect.x, rect.y);
                     let origin = self.tab(id).and_then(|t| urlclean::origin_of(&t.url));
                     let muted_site = origin.as_deref().is_some_and(|o| self.site_muted(o));
@@ -3517,6 +3578,9 @@ impl Browser {
                             can_close_right,
                             muted_site,
                             has_site: origin.is_some(),
+                            pinned,
+                            can_unload,
+                            has_duplicates,
                         },
                         Some(rect),
                     );
@@ -3555,6 +3619,9 @@ impl Browser {
                     TabAction::CloseOthers => self.close_many(id, CloseMany::Others),
                     TabAction::CloseRight => self.close_many(id, CloseMany::Right),
                     TabAction::MuteSite | TabAction::UnmuteSite => self.mute_site(id, action == TabAction::MuteSite),
+                    TabAction::Pin | TabAction::Unpin => self.set_tab_pinned(id, action == TabAction::Pin),
+                    TabAction::Unload => self.unload_tab(id),
+                    TabAction::CloseDuplicates => self.close_duplicate_tabs(id),
                 }
             }
             Request::HitMap { map } => {
@@ -3815,6 +3882,7 @@ impl Browser {
         PopupContent::Menu {
             zoom,
             can_reopen: self.ws.borrow().closed_count() > 0,
+            can_reopen_window: self.closed_window_count() > 0,
             has_video,
             update: self.update_notice(),
             account: self.account_menu_label(),
@@ -4398,6 +4466,7 @@ impl Browser {
     /// one's destruction shuts the browser down.
     fn destroy_frames(&self) {
         self.save_session();
+        self.history_clean_exit();
         self.session_final.set(true);
         for f in self.all_frames() {
             f.window.destroy();
@@ -4786,7 +4855,8 @@ impl WindowEvents for FrameEvents {
         info!("window {}: close requested ({} open)", self.win, b.frames.borrow().len());
         if b.frames.borrow().len() > 1 {
             // Another window stays open: this one goes with its tabs.
-            let ops = b.ws.borrow_mut().close_window(self.win);
+            let place = b.placement_of(self.win);
+            let ops = b.ws.borrow_mut().close_window(self.win, place, now_ms());
             b.apply(ops);
             return false;
         }
@@ -4809,6 +4879,7 @@ impl WindowEvents for FrameEvents {
         };
         if only_this {
             b.save_session();
+            b.history_clean_exit();
             b.session_final.set(true);
         }
         let last = {

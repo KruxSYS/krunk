@@ -167,8 +167,9 @@ What is not done, not verified or different from Chrome, release by release. Par
   distributor's responsibility; see the 0.5.2 release notes.
 - **Size:** about 423 MB unpacked (184 MB zipped), against about 6 MB for the WebView2 build. All
   CEF locales and SwiftShader (software rendering for machines without a usable GPU) are kept.
-- **Discarding loses back/forward history.** A discarded tab reloads its last URL; its history
-  and any unsaved form input are lost. Discard is off by default.
+- **A discarded tab's form input (0.36.0):** an unloaded tab keeps its back/forward history and
+  small form contents, but a page sent with a form is not sent again (it shows the address only),
+  and form contents of a page over 64 KiB of state are not kept.
 - **Cosmetic filtering of generic rules** is limited to the first 2000 class names and ids a
   page reports.
 - **uBO's procedural cosmetic filters** (`:has-text()`, `:upward()`, `:remove()` and similar) are not
@@ -201,8 +202,6 @@ What is not done, not verified or different from Chrome, release by release. Par
   or drag it there within the dropdown.
 - **The vault does not detect rollback.** Replacing `vault.json` with an older copy is not
   detected. See `docs/SECURITY.md` for the full threat model and what is out of scope.
-- **No tab pinning in the UI.** The memory policy supports pinned tabs, but the tab strip
-  cannot pin yet.
 - **Platform support:** no Windows on ARM build. Extensions run in Krunk's own Manifest V3
   subset (see Usage): a Web Store extension that needs an API Krunk does not provide works
   only in part, and `krunk://extensions` says which calls those are.

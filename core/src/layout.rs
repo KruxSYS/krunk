@@ -487,9 +487,9 @@ pub fn restore_window(saved: Rect, saved_dpi: Option<u32>, monitors: &[Monitor])
     r
 }
 
-/// The tab context menu (CSS px): seven items (30 px each) and two separators (11 px), plus
-/// padding and border.
-pub const TAB_MENU_SIZE: (f64, f64) = (240.0, 256.0);
+/// The tab context menu (CSS px): eleven items (30 px each) and three separators (11 px), plus
+/// padding and border (0.36.0: Pin, Unload and Close duplicate tabs are new).
+pub const TAB_MENU_SIZE: (f64, f64) = (240.0, 376.0);
 
 /// Where the tab context menu opens: at the click (CSS px of the shell).
 pub fn tab_menu_rect(x: f64, y: f64) -> PopupRect {
@@ -570,7 +570,7 @@ pub fn prompt_rect(kind: PopupKind, entries: usize, shell_width_css: f64) -> Pop
         // The size the window is first asked for (the menu with its update item fits; 0.16.0:
         // one row more, Session usage; 0.19.0: another, the WASM memory inspector); the popup then reports its content's height and the
         // host places it again. The shell asks with the same size (shell.js POPUP_SIZES).
-        PopupKind::Menu => (280.0, 730.0),
+        PopupKind::Menu => (280.0, 760.0), // 0.36.0: Reopen closed window
         PopupKind::Shield => (300.0, 226.0),
         PopupKind::SiteInfo => (360.0, 260.0),
         PopupKind::Suggest | PopupKind::CardFill => (300.0, 160.0),
@@ -1097,7 +1097,7 @@ mod tests {
     #[test]
     fn main_menu_is_asked_for_with_a_row_more() {
         let r = prompt_rect(PopupKind::Menu, 0, 1280.0);
-        assert_eq!((r.width, r.height), (280.0, 730.0));
+        assert_eq!((r.width, r.height), (280.0, 760.0));
         assert!(r.is_valid());
     }
 
