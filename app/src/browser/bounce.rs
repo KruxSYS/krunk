@@ -66,9 +66,7 @@ thread_local! {
 
 /// Parses `--bounce-test-seconds=N` (N > 0).
 pub fn test_seconds_from_args(args: &[String]) -> Option<u64> {
-    args.iter()
-        .find_map(|a| a.strip_prefix("--bounce-test-seconds=").and_then(|v| v.parse().ok()))
-        .filter(|n| *n > 0)
+    args.iter().find_map(|a| a.strip_prefix("--bounce-test-seconds=").and_then(|v| v.parse().ok())).filter(|n| *n > 0)
 }
 
 impl Browser {
@@ -177,7 +175,8 @@ impl Browser {
         let late = PAGES.with(|p| {
             let p = p.borrow();
             let (from, to, at) = p.get(&id)?.bounced.clone()?;
-            (now - at <= LATE_STORED_MS && urlclean::origin_of(&from).as_deref() == Some(origin)).then_some((from, to, at))
+            (now - at <= LATE_STORED_MS && urlclean::origin_of(&from).as_deref() == Some(origin))
+                .then_some((from, to, at))
         });
         if let Some((from, to, at)) = late {
             let mut b = self.bounces();
@@ -230,9 +229,7 @@ impl Browser {
             }
         });
         let state = stored.or_else(|| {
-            self.net
-                .cookie_saved_since(&site, committed_ms - COOKIE_BEFORE_COMMIT_MS)
-                .then_some(StateKind::Cookie)
+            self.net.cookie_saved_since(&site, committed_ms - COOKIE_BEFORE_COMMIT_MS).then_some(StateKind::Cookie)
         });
         let mut b = self.bounces();
         if let Some(site) = b.record_bounce(current, &nav.url, BounceKind::Client, state, now) {

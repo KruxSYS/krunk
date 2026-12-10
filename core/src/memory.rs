@@ -212,7 +212,9 @@ impl LowMemoryPick {
     /// skipped M (…)`), or for finding nothing to unload.
     pub fn log_line(&self, tab: Option<crate::tabs::TabId>) -> String {
         match tab {
-            Some(id) => format!("low-memory: discard tab {id} (lru, idle {}s); {}", self.idle_ms / 1000, self.skipped_text()),
+            Some(id) => {
+                format!("low-memory: discard tab {id} (lru, idle {}s); {}", self.idle_ms / 1000, self.skipped_text())
+            }
             None => format!("low-memory: nothing to discard; {}", self.skipped_text()),
         }
     }

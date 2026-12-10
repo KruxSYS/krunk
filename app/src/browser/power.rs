@@ -2,9 +2,9 @@
 //! the `--mem-report` log. The decisions come from `core::memory::decide`.
 
 use super::Browser;
+use crate::ffi::memwatch::{Low, MemWatch};
 use crate::ffi::procmem;
 use crate::log::info;
-use crate::ffi::memwatch::{Low, MemWatch};
 use lb_core::memory::{
     decide, needs_wake, pick_low_memory_with, Action, MemorySample, Policy, Stage, TabState,
     LOW_MEMORY_MIN_BACKGROUND_MS,
