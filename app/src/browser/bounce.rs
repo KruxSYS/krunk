@@ -53,6 +53,9 @@ struct PageState {
     /// The last client bounce away from this tab's page: (from URL, to URL, when). The page's
     /// last `stored` (sent as it is left) can arrive after the navigation started.
     bounced: Option<(String, String, i64)>,
+    /// 0.36.2: a navigation to a new document started (`on_before_browse`; same-document
+    /// changes never pass there): the next commit starts afresh even on the same site.
+    new_document: bool,
 }
 
 /// How long after a client bounce a late `stored` from the page it left still counts.
@@ -117,7 +120,9 @@ impl Browser {
             // A same-site address change (including the same document's history.pushState) keeps
             // what the page did; another site starts afresh.
             let same_site = protection::host_site(&page.url).is_some_and(|s| Some(s) == protection::host_site(url));
-            if !same_site {
+            // 0.36.2: a new document starts afresh even on the same site. Before, a click on one
+            // page of a site carried over to the site's next page, whose bounce then went unseen.
+            if !same_site || std::mem::take(&mut page.new_document) {
                 page.activated = false;
                 page.stored = None;
             }
@@ -206,9 +211,12 @@ impl Browser {
     /// a client bounce when the page goes on by itself soon after its commit.
     pub(super) fn bounce_leaving(&self, id: TabId, current: &str, nav: &NavigationStart, host: bool) {
         let now = now_ms();
-        let Some((committed_ms, activated, stored)) =
-            PAGES.with(|p| p.borrow().get(&id).map(|page| (page.committed_ms, page.activated, page.stored)))
-        else {
+        let Some((committed_ms, activated, stored)) = PAGES.with(|p| {
+            p.borrow_mut().get_mut(&id).map(|page| {
+                page.new_document = true;
+                (page.committed_ms, page.activated, page.stored)
+            })
+        }) else {
             return;
         };
         let leaving = Leaving {
