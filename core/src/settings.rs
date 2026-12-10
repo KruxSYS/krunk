@@ -1171,6 +1171,11 @@ pub const DISABLED_FEATURES: &[&str] = &[
     "AimEnabled",
     "AimServerEligibilityEnabled",
     "AimServerRequestOnStartupEnabled",
+    // 0.35.0: Chrome's own HTTPS-Upgrades (on in CEF 156, which runs Chrome's browser client).
+    // Krunk's HTTPS-First (`core::https_first`) does the upgrade instead: it follows the
+    // setting, keeps its exceptions with the site data and logs its decisions. With both on,
+    // the engine re-upgraded Krunk's fallback and the exception was never kept (VM, 0.35.0).
+    "HttpsUpgrades",
 ];
 
 /// Engine features Krunk always turns on (`--enable-features`, merged with the user's).

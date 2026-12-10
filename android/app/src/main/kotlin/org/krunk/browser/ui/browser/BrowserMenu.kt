@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.krunk.ffi.cleanLink
 import org.krunk.browser.BuildConfig
 import org.krunk.browser.R
 import org.krunk.browser.cast.CastDecision
@@ -200,6 +202,11 @@ fun BrowserMenu(
             Item(stringResource(R.string.menu_share), Icons.Outlined.Share, enabled = hasPage) {
                 onDismiss()
                 if (tab != null) Share.text(context, tab.url, tab.title, shareTitle)
+            }
+            // 0.17.0: the page's address without tracking parameters.
+            Item(stringResource(R.string.ctx_copy_clean_link), Icons.Outlined.Link, enabled = hasPage) {
+                onDismiss()
+                if (tab != null) Share.copy(context, "URL", cleanLink(tab.url), tab.private)
             }
         }
         // Casting (0.15.0): phones and tablets only (CastMenu).
