@@ -3,6 +3,12 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## Unreleased
+
+- **Fixed:** an update started within two minutes of opening Krunk could fail with "cannot start
+  the installer" (a clean-up of old update downloads removed the new one); "Try again" worked.
+  Krunk now only removes installers of earlier versions.
+
 ## 0.36.1 — 2026-12-10
 
 - **Fixed:** choosing a "Switch to tab" suggestion in the address bar of a new tab closed Krunk

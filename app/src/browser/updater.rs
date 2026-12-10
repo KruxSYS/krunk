@@ -78,6 +78,26 @@ fn download_dir() -> PathBuf {
     std::env::temp_dir().join("Krunk-update")
 }
 
+/// Deletes the installers of earlier updates from the download folder (and the folder once it is
+/// empty); a newer installer (an update under way) stays.
+fn remove_previous_installers() {
+    let dir = download_dir();
+    let Ok(entries) = std::fs::read_dir(&dir) else { return };
+    let running = current_version();
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if update::is_previous_installer(&name, &running) && std::fs::remove_file(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        info!("update: removed the previous installer download");
+    }
+    // Only when nothing else is in it.
+    let _ = std::fs::remove_dir(&dir);
+}
+
 impl UpdateHost {
     pub fn new(status_path: PathBuf) -> UpdateHost {
         let status = std::fs::read_to_string(&status_path).map(|j| Status::from_json(&j)).unwrap_or_default();
@@ -102,12 +122,10 @@ impl Browser {
         // started by that installer, the installer is still exiting and holds its
         // own file for a moment: try again a little later.
         let _ = std::fs::remove_dir_all(download_dir());
+        // 0.36.1: only installers of earlier updates; an update started meanwhile downloads a
+        // newer one into the same folder (it lost its installer to this clean-up before).
         for delay in [30_000, 120_000] {
-            crate::ffi::cef::post_ui_delayed(delay, || {
-                if download_dir().exists() && std::fs::remove_dir_all(download_dir()).is_ok() {
-                    info!("update: removed the previous installer download");
-                }
-            });
+            crate::ffi::cef::post_ui_delayed(delay, remove_previous_installers);
         }
         match &self.updates.config {
             Ok(c) => info!(

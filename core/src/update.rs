@@ -262,6 +262,20 @@ fn parse_manifest(bytes: &[u8], cfg: &Config) -> Result<Manifest, UpdateError> {
     Ok(Manifest { version, released: raw.released, url, sha256, size: raw.size, notes_url, min_supported, files })
 }
 
+/// Is `file_name` (in the update download folder) the installer of an earlier update, which the
+/// clean-up after a start may delete? Only `Krunk-Setup-<version>.exe` with a version up to the
+/// running one: an installer for a newer version is the download of an update under way or about
+/// to start. (0.36.1: the clean-up 30 s and 120 s after a start removed the whole folder, and an
+/// update clicked in that window lost its installer: "cannot start the installer: The system
+/// cannot find the path specified".)
+pub fn is_previous_installer(file_name: &str, running: &Version) -> bool {
+    file_name
+        .strip_prefix("Krunk-Setup-")
+        .and_then(|r| r.strip_suffix(".exe"))
+        .and_then(|v| Version::parse(v).ok())
+        .is_some_and(|v| v <= *running)
+}
+
 pub fn parse_version(v: &str) -> Result<Version, UpdateError> {
     Version::parse(v.trim()).map_err(|_| UpdateError::BadVersion(v.chars().take(40).collect()))
 }
@@ -369,6 +383,19 @@ pub fn check_due(last_ms: i64, now_ms: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_earlier_installers_are_cleaned_up() {
+        let running = parse_version("0.36.1").unwrap();
+        assert!(is_previous_installer("Krunk-Setup-0.36.0.exe", &running));
+        assert!(is_previous_installer("Krunk-Setup-0.36.1.exe", &running), "the one that installed this version");
+        assert!(!is_previous_installer("Krunk-Setup-0.36.2.exe", &running), "a download under way");
+        assert!(!is_previous_installer("Krunk-Setup-0.37.0.exe", &running));
+        for other in ["notes.txt", "Krunk-Setup-x.exe", "Krunk-Setup-0.36.0.exe.part", "krunk-setup-0.36.0.exe", ""] {
+            assert!(!is_previous_installer(other, &running), "{other}");
+        }
+    }
+
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
 
