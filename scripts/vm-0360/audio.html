@@ -1,0 +1,5 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Audio</title></head><body><h1>Audio</h1>
+<p>Click anywhere: a quiet tone plays in a loop (the low-memory check must skip this tab).</p>
+<audio id="a" src="tone.wav" loop></audio>
+<script>addEventListener('pointerdown', () => { const a = document.getElementById('a'); a.volume = 0.05; a.play(); });</script>
+</body></html>

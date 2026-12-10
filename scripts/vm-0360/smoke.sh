@@ -50,7 +50,7 @@ deploy)
   # A fixture server from an older deploy has no access log: it goes.
   ssh windows "Get-NetTCPConnection -LocalPort 18116 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id \$_.OwningProcess -Force -ErrorAction SilentlyContinue }" || true
   ssh windows "New-Item -ItemType Directory -Force C:/pipeline/krunk/v0360 | Out-Null"
-  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py serve.py p1.html p2.html p3.html; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
+  for f in start.ps1 close.ps1 act.ps1 shot.ps1 update.ps1 setprof.py serve.py p1.html p2.html p3.html cb.html nb.html land.html audio.html tone.wav; do scp -q "$here/$f" "windows:C:/pipeline/krunk/v0360/$f"; done
   ssh windows "Remove-Item -Recurse -Force C:/pipeline/krunk/v0360/shots -ErrorAction SilentlyContinue; Get-ChildItem C:/pipeline/krunk/v0360 | Select-Object Name"
   ;;
 run)
@@ -185,6 +185,44 @@ lazy)
   echo "lazy tab list: $(D nav lazy=2)"
   ssh windows "Get-Content C:/pipeline/krunk/v0360/access.log" | awk '/^--- restart ---$/ {buf=""} {buf=buf $0 "\n"} END {printf "%s", buf}' | tee "$ev/access-lazy.txt"
   scp -q 'windows:C:/pipeline/krunk/v0360/shots/lz-*' "$ev/"
+  ;;
+m10)
+  # M10: low-memory unload and bounce trackers, with their test switches.
+  APP=${2:-app360f}
+  U=http://127.0.0.1:18116
+  log "(g) low memory (--low-memory-test=20): LRU order, pinned / audio / active skipped"
+  R start.ps1 -App "$APP" -Prof lm -Dev -Args "--low-memory-test=20" -Url "$U/p1.html?lm=pinned"
+  tunnel
+  R shot.ps1 -Name m10-fw -Esc
+  tabmenu 0 'Pin tab'
+  A -Keys '^t' -Type "$U/audio.html"
+  A -Cx 640 -Cy 400 -Wait 2000
+  A -Keys '^t' -Type "$U/p2.html?lm=older"
+  A -Keys '^t' -Type "$U/p3.html?lm=newer"
+  A -Keys '^t' -Type "$U/p1.html?lm=active"
+  echo "strip at the start: $(D strip)"
+  sleep 80
+  A -Name g1-low-memory
+  echo "strip after 80 s: $(D strip)"
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-lm/Krunk/krunk.log -Pattern 'low-memory|discarded|media playing' | ForEach-Object { \$_.Line }" | tee "$ev/low-memory-log.txt"
+  log "(h) bounce trackers (--bounce-test-seconds=20): a cookie bounce is classified and purged, a plain one is not"
+  R start.ps1 -App "$APP" -Prof bt -Dev -Args "--bounce-test-seconds=20"
+  tunnel
+  R shot.ps1 -Name m10-fw2 -Esc
+  # The first cleanup tick seeds activation from the history (empty here): bounce after it.
+  sleep 30
+  A -Keys '^l' -Type "$U/cb.html"
+  sleep 5
+  A -Keys '^t' -Type "http://localhost:18116/nb.html"
+  sleep 5
+  A -Name h1-bounced
+  echo "cookie on 127.0.0.1 before the purge: $(D pval 'land.html?from=plain' 'document.cookie')"
+  sleep 75
+  A -Keys '^t' -Type "$U/land.html?after=purge"
+  echo "cookie on 127.0.0.1 after the purge: $(D pval 'land.html?after=purge' 'document.cookie')"
+  A -Name h2-after-purge
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-bt/Krunk/krunk.log -Pattern 'bounce' | ForEach-Object { \$_.Line }" | tee "$ev/bounce-log.txt"
+  scp -q 'windows:C:/pipeline/krunk/v0360/shots/[gh]*' "$ev/"
   ;;
 release)
   R start.ps1 -App "${2:-app360r}" -Prof r1 -Url http://127.0.0.1:18116/p1.html
