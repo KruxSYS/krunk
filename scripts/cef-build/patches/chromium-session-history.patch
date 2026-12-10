@@ -1,0 +1,321 @@
+--- a/third_party/blink/public/devtools_protocol/domains/Page.pdl
++++ b/third_party/blink/public/devtools_protocol/domains/Page.pdl
+@@ -372,6 +372,30 @@
+       # Transition type.
+       TransitionType transitionType
+ 
++  # Krunk: one back/forward entry as kept across restarts (krunkGetNavigationState,
++  # krunkRestoreNavigation).
++  experimental type KrunkNavigationEntry extends object
++    properties
++      # URL of the entry.
++      string url
++      # Title of the entry.
++      string title
++      # Referrer URL (empty when there is none).
++      string referrerUrl
++      # network::mojom::ReferrerPolicy as an integer.
++      integer referrerPolicy
++      # Raw ui::PageTransition value, qualifiers included.
++      integer transitionType
++      # When the entry was last committed, in milliseconds since the Unix epoch (0 = unknown).
++      number timestamp
++      # The URL first requested, before redirects.
++      string originalRequestUrl
++      # Whether the entry came from a POST (never resubmitted on restore).
++      boolean hasPostData
++      # Base64 of the entry's encoded blink::PageState (scroll position, form contents,
++      # subframes). Left out for POST entries and for states over 256 KiB.
++      optional string pageState
++
+   # Screencast frame metadata.
+   experimental type ScreencastFrameMetadata extends object
+     properties
+@@ -953,6 +977,24 @@
+       # Unique id (in the source page's history) of the entry to go to.
+       integer entryId
+ 
++  # Krunk: this page's back/forward list with what is needed to rebuild it after a
++  # restart (krunkRestoreNavigation).
++  experimental command krunkGetNavigationState
++    returns
++      # Index of the current entry in `entries`.
++      integer currentIndex
++      # The back/forward list, oldest first.
++      array of KrunkNavigationEntry entries
++
++  # Krunk: gives this page (a new tab that has no history of its own yet) the saved
++  # back/forward list and loads the current entry, as session restore does.
++  experimental command krunkRestoreNavigation
++    parameters
++      # The back/forward list, oldest first (1 to 50 entries).
++      array of KrunkNavigationEntry entries
++      # Index of the entry to load.
++      integer currentIndex
++
+   # Print page as PDF.
+   command printToPDF
+     parameters
+--- a/content/browser/devtools/protocol_config.json
++++ b/content/browser/devtools/protocol_config.json
+@@ -161,7 +161,7 @@
+             },
+             {
+                 "domain": "Page",
+-                "include": ["enable", "disable", "reload", "navigate", "stopLoading", "getNavigationHistory", "navigateToHistoryEntry", "krunkCloneNavigationFrom", "resetNavigationHistory", "captureScreenshot",
++                "include": ["enable", "disable", "reload", "navigate", "stopLoading", "getNavigationHistory", "navigateToHistoryEntry", "krunkCloneNavigationFrom", "krunkGetNavigationState", "krunkRestoreNavigation", "resetNavigationHistory", "captureScreenshot",
+                     "startScreencast", "stopScreencast", "startScreenRecording", "stopScreenRecording", "screencastFrameAck", "handleJavaScriptDialog", "setColorPickerEnabled",
+                     "bringToFront", "setDownloadBehavior", "getAppManifest", "crash", "close", "setWebLifecycleState", "captureSnapshot", "getInstallabilityErrors", "getManifestIcons", "setBypassCSP", "getAppId", "getSubApps", "getSiblingSubApps", "addCompilationCache", "setPrerenderingAllowed", "getAnnotatedPageContent",
+                     "addScriptToEvaluateOnNewDocument", "removeScriptToEvaluateOnNewDocument", "addScriptToEvaluateOnLoad", "removeScriptToEvaluateOnLoad"],
+--- a/third_party/blink/renderer/core/inspector/inspector_protocol_config.json
++++ b/third_party/blink/renderer/core/inspector/inspector_protocol_config.json
+@@ -91,7 +91,7 @@
+             },
+             {
+                 "domain": "Page",
+-                "exclude": ["getNavigationHistory", "navigateToHistoryEntry", "krunkCloneNavigationFrom", "resetNavigationHistory", "captureScreenshot", "startScreencast", "stopScreencast", "screencastFrameAck", "handleJavaScriptDialog", "setColorPickerEnabled",
++                "exclude": ["getNavigationHistory", "navigateToHistoryEntry", "krunkCloneNavigationFrom", "krunkGetNavigationState", "krunkRestoreNavigation", "resetNavigationHistory", "captureScreenshot", "startScreencast", "stopScreencast", "screencastFrameAck", "handleJavaScriptDialog", "setColorPickerEnabled",
+                             "getAppManifest", "getAnnotatedPageContent", "setControlNavigations", "processNavigation", "printToPDF", "bringToFront", "setDownloadBehavior", "navigate", "crash", "close", "setWebLifecycleState", "captureSnapshot", "getInstallabilityErrors", "getManifestIcons", "getAppId", "getSubApps", "getSiblingSubApps", "setSPCTransactionMode", "setRPHRegistrationMode", "setPrerenderingAllowed", "startScreenRecording", "stopScreenRecording"],
+                 "pass_associated_data": [
+                     "addScriptToEvaluateOnNewDocument",
+--- a/content/browser/devtools/protocol/page_handler.h
++++ b/content/browser/devtools/protocol/page_handler.h
+@@ -150,6 +150,13 @@
+   Response NavigateToHistoryEntry(int entry_id) override;
+   Response KrunkCloneNavigationFrom(const std::string& target_id,
+                                     int entry_id) override;
++  using KrunkNavigationEntries = protocol::Array<Page::KrunkNavigationEntry>;
++  Response KrunkGetNavigationState(
++      int* current_index,
++      std::unique_ptr<KrunkNavigationEntries>* entries) override;
++  Response KrunkRestoreNavigation(
++      std::unique_ptr<KrunkNavigationEntries> entries,
++      int current_index) override;
+   Response ResetNavigationHistory() override;
+ 
+   void CaptureScreenshot(
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -5,6 +5,7 @@
+ #include "content/browser/devtools/protocol/page_handler.h"
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <memory>
+ #include <optional>
+ #include <sstream>
+@@ -12,6 +13,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/base64.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+@@ -56,7 +58,9 @@
+ #include "content/public/browser/file_select_listener.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/navigation_entry_restore_context.h"
+ #include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/restore_type.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_contents_delegate.h"
+@@ -67,6 +71,8 @@
+ #include "content/public/common/url_utils.h"
+ #include "net/base/filename_util.h"
+ #include "third_party/blink/public/common/manifest/manifest_util.h"
++#include "third_party/blink/public/common/page_state/page_state.h"
++#include "third_party/blink/public/common/page_state/page_state_serialization.h"
+ #include "third_party/blink/public/mojom/back_forward_cache_not_restored_reasons.mojom.h"
+ #include "third_party/blink/public/mojom/content_extraction/ai_page_content.mojom.h"
+ #include "third_party/blink/public/mojom/frame/back_forward_cache_controller.mojom.h"
+@@ -1402,6 +1408,187 @@
+   return Response::Success();
+ }
+ 
++// Krunk: session history across restarts. krunkGetNavigationState gives the
++// back/forward list with what session restore keeps (referrer, transition,
++// timestamp, the encoded PageState with scroll position and form contents);
++// krunkRestoreNavigation rebuilds it in a fresh tab the way
++// ContentSerializedNavigationBuilder::ToNavigationEntries does.
++namespace {
++constexpr size_t kKrunkMaxPageStateBytes = 256 * 1024;
++constexpr size_t kKrunkMaxRestoredEntries = 50;
++}  // namespace
++
++Response PageHandler::KrunkGetNavigationState(
++    int* current_index,
++    std::unique_ptr<KrunkNavigationEntries>* entries) {
++  Response response = AssureTopLevelActiveFrame();
++  if (response.IsError()) {
++    return response;
++  }
++  NavigationController& controller = host_->frame_tree()->controller();
++  *entries = std::make_unique<KrunkNavigationEntries>();
++  // A page that has loaded nothing has only its initial entry: no history.
++  if (controller.GetEntryCount() == 1 &&
++      controller.GetEntryAtIndex(0)->IsInitialEntry()) {
++    *current_index = -1;
++    return Response::Success();
++  }
++  *current_index = controller.GetCurrentEntryIndex();
++  for (int i = 0; i != controller.GetEntryCount(); ++i) {
++    NavigationEntry* entry = controller.GetEntryAtIndex(i);
++    // As in GetNavigationHistory: a client that may not navigate to a URL
++    // does not learn it either. Such entries stay (the index keeps matching)
++    // but are empty.
++    const bool may_disclose =
++        !CheckNavigationAllowed(entry->GetURL()).IsError() &&
++        !CheckNavigationAllowed(entry->GetOriginalRequestURL()).IsError();
++    const Referrer& referrer = entry->GetReferrer();
++    std::unique_ptr<Page::KrunkNavigationEntry> item =
++        Page::KrunkNavigationEntry::Create()
++            .SetUrl(may_disclose ? entry->GetURL().possibly_invalid_spec()
++                                 : std::string())
++            .SetTitle(may_disclose ? base::UTF16ToUTF8(entry->GetTitle())
++                                   : std::string())
++            .SetReferrerUrl(may_disclose
++                                ? referrer.url.possibly_invalid_spec()
++                                : std::string())
++            .SetReferrerPolicy(static_cast<int>(referrer.policy))
++            .SetTransitionType(static_cast<int>(entry->GetTransitionType()))
++            .SetTimestamp(entry->GetTimestamp().InMillisecondsFSinceUnixEpoch())
++            .SetOriginalRequestUrl(
++                may_disclose
++                    ? entry->GetOriginalRequestURL().possibly_invalid_spec()
++                    : std::string())
++            .SetHasPostData(entry->GetHasPostData())
++            .Build();
++    // POST entries are never resubmitted, so their state (which holds the
++    // body) is not kept.
++    if (may_disclose && !entry->GetHasPostData()) {
++      const std::string& state = entry->GetPageState().ToEncodedData();
++      if (!state.empty() && state.size() <= kKrunkMaxPageStateBytes) {
++        item->SetPageState(base::Base64Encode(state));
++      }
++    }
++    (*entries)->emplace_back(std::move(item));
++  }
++  return Response::Success();
++}
++
++Response PageHandler::KrunkRestoreNavigation(
++    std::unique_ptr<KrunkNavigationEntries> entries,
++    int current_index) {
++  Response response = AssureTopLevelActiveFrame();
++  if (response.IsError()) {
++    return response;
++  }
++  if (!entries || entries->empty() ||
++      entries->size() > kKrunkMaxRestoredEntries) {
++    return Response::InvalidParams("entries must hold 1 to 50 entries");
++  }
++  if (current_index < 0 ||
++      current_index >= static_cast<int>(entries->size())) {
++    return Response::InvalidParams("currentIndex is out of range");
++  }
++  NavigationControllerImpl& controller = host_->frame_tree()->controller();
++  // Only a fresh page, as for krunkCloneNavigationFrom: its initial entry, or
++  // one about:blank, and nothing pending.
++  NavigationEntry* last = controller.GetLastCommittedEntry();
++  if (controller.GetEntryCount() > 1 || controller.GetPendingEntry() ||
++      (last && !last->IsInitialEntry() && !last->GetURL().IsAboutBlank())) {
++    return Response::ServerError("This page has a history of its own");
++  }
++
++  BrowserContext* browser_context = controller.GetBrowserContext();
++  // One context for the whole list, so that entries sharing a history item
++  // (subframes, same-document navigations) share it again.
++  std::unique_ptr<NavigationEntryRestoreContext> restore_context =
++      NavigationEntryRestoreContext::Create();
++  std::vector<std::unique_ptr<NavigationEntry>> restored;
++  restored.reserve(entries->size());
++  for (const std::unique_ptr<Page::KrunkNavigationEntry>& item : *entries) {
++    GURL url(item->GetUrl());
++    if (!url.is_valid()) {
++      return Response::InvalidParams("Invalid URL in entries");
++    }
++    if (CheckNavigationAllowed(url).IsError()) {
++      return Response::InvalidParams(
++          "Navigating to an entry's URL is not allowed");
++    }
++    if (!ui::IsValidPageTransitionType(item->GetTransitionType())) {
++      return Response::InvalidParams("Invalid transitionType in entries");
++    }
++    std::string state;
++    if (item->HasPageState()) {
++      if (!base::Base64Decode(item->GetPageState(std::string()), &state)) {
++        return Response::InvalidParams("pageState is not base64");
++      }
++      if (state.size() > kKrunkMaxPageStateBytes) {
++        return Response::InvalidParams("pageState is over 256 KiB");
++      }
++      // A state naming local files (a file input's selection) would grant the
++      // page read access to them on load: keep the URL only.
++      blink::ExplodedPageState exploded;
++      if (blink::DecodePageState(state, &exploded) &&
++          !exploded.referenced_files.empty()) {
++        state.clear();
++      }
++    }
++    GURL referrer_url(item->GetReferrerUrl());
++    Referrer referrer(referrer_url.is_valid() ? referrer_url : GURL(),
++                      Referrer::ConvertToPolicy(item->GetReferrerPolicy()));
++    const ui::PageTransition transition =
++        ui::PageTransitionFromInt(item->GetTransitionType());
++    std::unique_ptr<NavigationEntry> entry =
++        NavigationController::CreateNavigationEntry(
++            url, referrer, /*initiator_origin=*/std::nullopt,
++            /*initiator_base_url=*/std::nullopt, transition,
++            /*is_renderer_initiated=*/false, /*extra_headers=*/std::string(),
++            browser_context, /*blob_url_loader_factory=*/nullptr);
++    if (state.empty()) {
++      entry->SetPageState(blink::PageState::CreateFromURL(
++                              entry->GetURL().is_empty() ? url
++                                                         : entry->GetURL()),
++                          restore_context.get());
++      entry->SetReferrer(referrer);
++    } else {
++      entry->SetPageState(blink::PageState::CreateFromEncodedData(state),
++                          restore_context.get());
++      // The state carries its own URL: it must pass the same checks.
++      if (!entry->GetURL().is_valid() ||
++          CheckNavigationAllowed(entry->GetURL()).IsError()) {
++        return Response::InvalidParams(
++            "pageState names a URL that is not allowed");
++      }
++    }
++    entry->SetTitle(base::UTF8ToUTF16(item->GetTitle()));
++    entry->SetTransitionType(transition);
++    const double timestamp = item->GetTimestamp();
++    entry->SetTimestamp(std::isfinite(timestamp) && timestamp > 0
++                            ? base::Time::FromMillisecondsSinceUnixEpoch(
++                                  timestamp)
++                            : base::Time());
++    GURL original_url(item->GetOriginalRequestUrl());
++    entry->SetOriginalRequestURL(original_url.is_valid() ? original_url
++                                                         : url);
++    // Never resubmit a form: a POST entry comes back as a plain load.
++    entry->SetHasPostData(false);
++    restored.push_back(std::move(entry));
++  }
++
++  // Restore() drops an initial entry by itself but keeps any other one: the
++  // committed about:blank a new tab is created with would stay at index 0 and
++  // the selected index would point one entry too early. Restore behind it,
++  // then remove it (it is not the last committed entry any more).
++  const bool drop_blank = last && !last->IsInitialEntry();
++  controller.Restore(drop_blank ? current_index + 1 : current_index,
++                     RestoreType::kRestored, &restored);
++  if (drop_blank) {
++    controller.RemoveEntryAtIndex(0);
++  }
++  controller.LoadIfNecessary();
++  return Response::Success();
++}
++
+ static bool ReturnTrue(NavigationEntry* entry) {
+   return true;
+ }
