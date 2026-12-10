@@ -3330,7 +3330,7 @@ function settingsMock(defaults) {
   const PRESETS = { standard: { thirdPartyCookies: 'trackers' }, strict: { thirdPartyCookies: 'all' } };
   const sync = (s) => { const p = s.protection || { level: 'standard' }; const eff = p.level === 'custom' ? p : PRESETS[p.level]; s.blockThirdPartyCookies = eff.thirdPartyCookies === 'all'; return s; };
   const restart = (s) => ['hardwareAcceleration', 'proxy', 'extraFlags', 'blockThirdPartyCookies', 'engineSecurityComponents', 'protectedContent'].some((k) => sync(s)[k] !== running[k]);
-  window.__bounce = { watched: 2, cleanedTotal: 5, lastCleanupMs: Date.now() - 3600e3 };
+  window.__bounce = { watched: 2, stateful: 1, cleanedTotal: 5, lastCleanupMs: Date.now() - 3600e3 };
   h.bounceStatus = () => window.__bounce;
   // 0.12.1: Krunk as the default browser.
   window.__default = { installed: true, isDefault: false };
@@ -3353,7 +3353,7 @@ function settingsMock(defaults) {
     if (!ea[m.site].length) delete ea[m.site];
     return { settings: clone(st.settings) };
   };
-  h.bounceCleanNow = () => { window.__bounce = { watched: 0, cleanedTotal: 7, lastCleanupMs: Date.now() }; return { cleaned: 2 }; };
+  h.bounceCleanNow = () => { window.__bounce = { watched: 0, stateful: 0, cleanedTotal: 7, lastCleanupMs: Date.now() }; return { cleaned: 2 }; };
   const UA_DEFAULT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36';
   const UAS = [
     { id: 'chrome-windows', label: 'Chrome 157 on Windows', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36' },
@@ -3692,7 +3692,7 @@ async function testSettings(browser) {
   check(await page.locator('.protection-part [data-key]').count() === 7 && await page.locator('.protection-part [data-key]:disabled').count() === 7, 'the seven parts are shown disabled under a preset');
   check(!(await page.isChecked('[data-key="protection.socialEmbeds"]')) && (await page.textContent('#embed-rows')).includes('None.'), 'Standard: social embeds load; no embed allows yet');
   check(await page.inputValue('[data-key="protection.thirdPartyCookies"]') === 'trackers' && await page.inputValue('[data-key="protection.referrer"]') === 'origin' && !(await page.isChecked('[data-key="protection.fingerprinting"]')) && await page.isChecked('[data-key="protection.cryptomining"]'), 'Standard: trackers\' cookies, origin referrer, no fingerprinting list, NoCoin on');
-  check((await page.textContent('#bounce-status')).startsWith('2 sites seen only as a redirect · 5 cleared so far · last cleanup '), 'bounce-tracker status (' + await page.textContent('#bounce-status') + ')');
+  check((await page.textContent('#bounce-status')).startsWith('2 sites seen as a redirect (1 stored data) · 5 cleared so far · last cleanup '), 'bounce-tracker status (' + await page.textContent('#bounce-status') + ')');
   await page.check('input[name=plevel][value=strict]');
   await page.waitForTimeout(60);
   {
@@ -3718,7 +3718,7 @@ async function testSettings(browser) {
   }
   await page.click('#bounce-clean');
   await page.waitForTimeout(80);
-  check((await lastSent(page, 'bounceCleanNow')) !== undefined && (await page.textContent('#bounce-status')).startsWith('0 sites seen only as a redirect · 7 cleared'), 'Clean now clears the due bounce trackers and refreshes the status');
+  check((await lastSent(page, 'bounceCleanNow')) !== undefined && (await page.textContent('#bounce-status')).startsWith('0 sites seen as a redirect (0 stored data) · 7 cleared'), 'Clean now clears the due bounce trackers and refreshes the status');
   // 0.28.0: embed allows listed per site; Remove goes through the host and the list follows.
   // (The host adds them from a placeholder: the next save's reply carries them.)
   await page.evaluate(() => {
@@ -4928,6 +4928,43 @@ async function testPaintedScript(browser) {
   await context.close();
 }
 
+// 0.36.0: bounce.js says `activated` once, for a trusted press only, and `stored` once per kind
+// when the page writes a cookie or storage; nothing from frames or Krunk's own pages.
+async function testBounceScript(browser) {
+  console.log('injected bounce script');
+  const context = await browser.newContext();
+  await context.route('**/*', (r) => r.fulfill({ status: 200, headers: { 'content-type': 'text/html' },
+    body: '<!doctype html><body><button id="b" style="width:200px;height:80px">x</button><iframe srcdoc="<p>frame</p>"></iframe></body>' }));
+  await context.addInitScript(() => {
+    window.__posted = [];
+    window.__lbHostForTest = { postMessage: (m) => window.__posted.push(m), addEventListener: () => {} };
+  });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'inject', 'bounce.js'), 'utf8');
+  await context.addInitScript({ content: '(function (__lbHost) {\n' + src + '\n})(window.__lbHostForTest);' });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto('https://bounce.example/');
+  const posted = (kind) => page.evaluate((k) => window.__posted.filter((m) => m.lb === k), kind);
+  await page.evaluate(() => document.getElementById('b').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+  check((await posted('activated')).length === 0, 'bounce: an untrusted pointerdown is no activation');
+  await page.click('#b');
+  await page.click('#b');
+  check((await posted('activated')).length === 1, 'bounce: one activation for the first trusted press');
+  await page.evaluate(() => { document.cookie = 'id=1'; localStorage.setItem('k', 'v'); localStorage.setItem('k2', 'v'); });
+  await page.waitForTimeout(1300);
+  const stored = (await posted('stored')).map((m) => m.what).sort().join(',');
+  check(stored === 'cookie,storage', 'bounce: a cookie and a storage write, each once (' + stored + ')');
+  const frame = await page.frames()[1].evaluate(() => (window.__posted || []).length);
+  check(frame === 0, 'bounce: nothing from a frame (' + frame + ')');
+  await page.goto('https://krunk.invalid/newtab.html');
+  await page.click('#b');
+  check((await page.evaluate(() => window.__posted.length)) === 0, 'bounce: nothing from Krunk\'s own pages');
+  check(!(await page.evaluate(() => Object.keys(window).some((k) => /^(press|check|cookies|host|storageSize|databases)$/.test(k)))), 'bounce: no globals');
+  check(errors.length === 0, 'bounce script raises no page errors (' + errors.join(' | ') + ')');
+  await context.close();
+}
+
 // 0.6.0: krunk://extensions (the list, the scope and API survey, toggles, remove, the three
 // install paths) and the shell's extension buttons.
 async function testExtensions(browser) {
@@ -6056,6 +6093,7 @@ async function testHttpAuth(browser) {
     if (!ONLY || ONLY.includes('Gpu')) await testGpu(browser);
     if (!ONLY || ONLY.includes('About')) await testAbout(browser);
     if (!ONLY || ONLY.includes('PaintedScript')) await testPaintedScript(browser);
+    if (!ONLY || ONLY.includes('BounceScript')) await testBounceScript(browser);
     if (!ONLY || ONLY.includes('NoHints')) await testNoHintsScript(browser);
     if (!ONLY || ONLY.includes('LinkSweep')) await testLinkSweep(browser);
     if (!ONLY || ONLY.includes('WebStore')) await testWebStoreScript(browser);

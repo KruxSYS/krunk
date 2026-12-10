@@ -32,7 +32,7 @@ pub use scriptlets::set_scriptlets;
 pub use view::{
     with_batched_moves, AuthChallenge, AuthResponder, CertErrorSeen, ClearKinds, DownloadControl, DownloadStart,
     DownloadStatus, DownloadUpdate, JsDialogRequest, JsDialogResponder, KeyPress, LoadingState, Menu, MessageSource,
-    NewWindow, OpenIn, Role, Scripts, View, ViewOptions, AUTH_TIMEOUT_MS,
+    NavigationStart, NewWindow, OpenIn, Role, Scripts, View, ViewOptions, AUTH_TIMEOUT_MS,
 };
 
 use crate::log::{info, warning};

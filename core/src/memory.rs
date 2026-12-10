@@ -128,6 +128,130 @@ pub fn needs_wake(stage: Stage) -> bool {
     stage != Stage::Awake
 }
 
+/// 0.36.0: a tab must have been in the background this long before a low-memory unload.
+pub const LOW_MEMORY_MIN_BACKGROUND_MS: i64 = 10 * 60_000;
+
+/// Why a live tab was not unloaded on low memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Skip {
+    Active,
+    Pinned,
+    /// Playing sound or media, or using the camera or the microphone.
+    Media,
+    Downloading,
+    /// DevTools is open for it.
+    Inspected,
+    /// The only live private tab (unloading it would end the private session).
+    LastPrivate,
+    /// In the background for less than the minimum.
+    Recent,
+}
+
+impl Skip {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Skip::Active => "active",
+            Skip::Pinned => "pinned",
+            Skip::Media => "media",
+            Skip::Downloading => "downloading",
+            Skip::Inspected => "devtools",
+            Skip::LastPrivate => "last private",
+            Skip::Recent => "recent",
+        }
+    }
+}
+
+/// Why `t` may not be unloaded on low memory (`None`: it may). Tabs without a view are not
+/// counted at all.
+pub fn low_memory_skip(t: &TabState, now: i64, min_background_ms: i64) -> Option<Skip> {
+    if t.active {
+        Some(Skip::Active)
+    } else if t.pinned {
+        Some(Skip::Pinned)
+    } else if t.playing_audio {
+        Some(Skip::Media)
+    } else if t.downloading {
+        Some(Skip::Downloading)
+    } else if t.inspecting {
+        Some(Skip::Inspected)
+    } else if t.private && t.last_live_private {
+        Some(Skip::LastPrivate)
+    } else if now.saturating_sub(t.last_active) < min_background_ms {
+        Some(Skip::Recent)
+    } else {
+        None
+    }
+}
+
+/// The low-memory choice: which tab to unload (an index into the slice given), how long it
+/// was idle, and what was skipped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LowMemoryPick {
+    pub index: Option<usize>,
+    pub idle_ms: i64,
+    /// Skipped live tabs per reason, in [`Skip`] order.
+    pub skipped: Vec<(Skip, usize)>,
+}
+
+impl LowMemoryPick {
+    pub fn skipped_total(&self) -> usize {
+        self.skipped.iter().map(|(_, n)| n).sum()
+    }
+
+    /// `skipped M (pinned 1, recent 2)` for the log line.
+    pub fn skipped_text(&self) -> String {
+        let parts: Vec<String> = self.skipped.iter().map(|(s, n)| format!("{} {n}", s.as_str())).collect();
+        if parts.is_empty() {
+            "skipped 0".into()
+        } else {
+            format!("skipped {} ({})", self.skipped_total(), parts.join(", "))
+        }
+    }
+
+    /// The krunk.log line for unloading tab `tab` (`low-memory: discard tab N (lru, idle Xs);
+    /// skipped M (…)`), or for finding nothing to unload.
+    pub fn log_line(&self, tab: Option<crate::tabs::TabId>) -> String {
+        match tab {
+            Some(id) => format!("low-memory: discard tab {id} (lru, idle {}s); {}", self.idle_ms / 1000, self.skipped_text()),
+            None => format!("low-memory: nothing to discard; {}", self.skipped_text()),
+        }
+    }
+}
+
+/// 0.36.0 (Windows reports low memory): the least recently used live tab that may be unloaded.
+/// Skips the active, pinned, media, downloading and DevTools-inspected tabs, the last live
+/// private tab and tabs in the background for less than `min_background_ms`
+/// ([`LOW_MEMORY_MIN_BACKGROUND_MS`]; the test switch scales it).
+pub fn pick_low_memory_with(tabs: &[TabState], now: i64, min_background_ms: i64) -> LowMemoryPick {
+    let mut skipped = std::collections::BTreeMap::new();
+    let mut best: Option<(usize, i64)> = None;
+    for (i, t) in tabs.iter().enumerate().filter(|(_, t)| t.live) {
+        if let Some(why) = low_memory_skip(t, now, min_background_ms) {
+            *skipped.entry(why).or_insert(0) += 1;
+            continue;
+        }
+        if best.is_none_or(|(_, last)| t.last_active < last) {
+            best = Some((i, t.last_active));
+        }
+    }
+    LowMemoryPick {
+        index: best.map(|(i, _)| i),
+        idle_ms: best.map_or(0, |(_, last)| now.saturating_sub(last)),
+        skipped: skipped.into_iter().collect(),
+    }
+}
+
+/// [`pick_low_memory_with`] with the 10-minute minimum.
+pub fn pick_low_memory(tabs: &[TabState], now: i64) -> LowMemoryPick {
+    pick_low_memory_with(tabs, now, LOW_MEMORY_MIN_BACKGROUND_MS)
+}
+
+/// 0.36.0: is the system's commit headroom low? Below 5 % of the commit limit or below 512 MB
+/// available (`GlobalMemoryStatusEx`: available and total page file). Unknown (0 total): no.
+pub fn commit_low(avail_commit: u64, total_commit: u64) -> bool {
+    total_commit > 0 && (avail_commit < 512 * 1_048_576 || avail_commit.saturating_mul(100) < total_commit * 5)
+}
+
 /// All processes descended from `root` (children, grandchildren, ...),
 /// given `(pid, parent pid)` pairs from a process snapshot. Robust against
 /// cycles caused by PID reuse.
@@ -347,6 +471,98 @@ mod tests {
             s.line(5, "tick"),
             "5 tick: tabs=10 live=3 asleep=2 suspended=1 unloaded=7 processes=9 renderers=4 working_set_mb=300.0 private_mb=150.0"
         );
+    }
+
+    #[test]
+    fn low_memory_picks_the_least_recently_used() {
+        let now = 100 * MIN;
+        let tabs = [
+            bg(Stage::Awake, 80 * MIN, 0),
+            bg(Stage::Suspended, 20 * MIN, 0),
+            bg(Stage::LowMemory, 50 * MIN, 0),
+            TabState { live: false, ..bg(Stage::Awake, 0, 0) },
+        ];
+        let p = pick_low_memory(&tabs, now);
+        assert_eq!(p.index, Some(1), "the oldest live one; a tab without a view is never picked");
+        assert_eq!(p.idle_ms, 80 * MIN);
+        assert_eq!(p.skipped_total(), 0, "a tab without a view is not counted");
+        assert_eq!(p.log_line(Some(7)), "low-memory: discard tab 7 (lru, idle 4800s); skipped 0");
+        assert_eq!(pick_low_memory(&[], now), LowMemoryPick::default());
+    }
+
+    #[test]
+    fn low_memory_skip_reasons() {
+        let now = 100 * MIN;
+        let old = bg(Stage::Awake, 0, 0);
+        for (why, t) in [
+            (Skip::Active, TabState { active: true, ..old }),
+            (Skip::Pinned, TabState { pinned: true, ..old }),
+            (Skip::Media, TabState { playing_audio: true, ..old }),
+            (Skip::Downloading, TabState { downloading: true, ..old }),
+            (Skip::Inspected, TabState { inspecting: true, ..old }),
+            (Skip::LastPrivate, TabState { private: true, last_live_private: true, ..old }),
+            (Skip::Recent, bg(Stage::Awake, now - LOW_MEMORY_MIN_BACKGROUND_MS + 1, 0)),
+        ] {
+            assert_eq!(low_memory_skip(&t, now, LOW_MEMORY_MIN_BACKGROUND_MS), Some(why), "{why:?}");
+            let p = pick_low_memory(&[t], now);
+            assert_eq!((p.index, p.skipped.clone()), (None, vec![(why, 1)]), "{why:?}");
+        }
+        // Exactly the minimum in the background is enough.
+        let edge = bg(Stage::Awake, now - LOW_MEMORY_MIN_BACKGROUND_MS, 0);
+        assert_eq!(pick_low_memory(&[edge], now).index, Some(0));
+    }
+
+    #[test]
+    fn low_memory_last_private_tab() {
+        let now = 100 * MIN;
+        let private = |last| TabState { private: true, last_live_private: last, ..bg(Stage::Awake, 0, 0) };
+        assert_eq!(pick_low_memory(&[private(true)], now).index, None, "the private session stays");
+        assert_eq!(pick_low_memory(&[private(false)], now).index, Some(0), "another private tab keeps it");
+        // A normal tab used more recently goes before the last private one is even considered.
+        let tabs = [private(true), bg(Stage::Awake, 50 * MIN, 0)];
+        assert_eq!(pick_low_memory(&tabs, now).index, Some(1));
+    }
+
+    #[test]
+    fn low_memory_order_and_summary() {
+        let now = 100 * MIN;
+        let tabs = [
+            TabState { pinned: true, ..bg(Stage::Awake, 0, 0) },
+            TabState { pinned: true, ..bg(Stage::Awake, 1, 0) },
+            TabState { active: true, ..bg(Stage::Awake, 2, 0) },
+            bg(Stage::Awake, 99 * MIN, 0),
+            bg(Stage::Awake, 40 * MIN, 0),
+            bg(Stage::Awake, 30 * MIN, 0),
+        ];
+        let p = pick_low_memory(&tabs, now);
+        assert_eq!(p.index, Some(5), "pinned and active tabs are older but kept");
+        assert_eq!(p.skipped, vec![(Skip::Active, 1), (Skip::Pinned, 2), (Skip::Recent, 1)]);
+        assert_eq!(
+            p.log_line(Some(12)),
+            "low-memory: discard tab 12 (lru, idle 4200s); skipped 4 (active 1, pinned 2, recent 1)"
+        );
+        // The test switch scales the minimum: 5 s.
+        let p = pick_low_memory_with(&tabs, now, 5_000);
+        assert_eq!((p.index, p.skipped.len()), (Some(5), 2));
+        let none = pick_low_memory(&tabs[..3], now);
+        assert_eq!(none.log_line(None), "low-memory: nothing to discard; skipped 3 (active 1, pinned 2)");
+    }
+
+    #[test]
+    fn commit_headroom() {
+        const MB: u64 = 1_048_576;
+        assert!(!commit_low(0, 0), "unknown");
+        assert!(commit_low(511 * MB, 64_000 * MB), "below 512 MB");
+        assert!(!commit_low(4_000 * MB, 64_000 * MB), "6 % and 4 GB");
+        assert!(commit_low(3_000 * MB, 64_000 * MB), "below 5 %");
+        assert!(!commit_low(600 * MB, 8_000 * MB), "7.5 % and over 512 MB");
+    }
+
+    #[test]
+    fn unload_on_low_memory_is_on_by_default() {
+        assert!(Settings::default().unload_on_low_memory);
+        assert!(!Settings::from_json_lenient(r#"{"unloadOnLowMemory":false}"#).unload_on_low_memory);
+        assert!(Settings::from_json_lenient(r#"{"theme":"dark"}"#).unload_on_low_memory, "old files: on");
     }
 
     #[test]

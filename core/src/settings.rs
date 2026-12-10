@@ -508,6 +508,10 @@ pub struct Settings {
     pub auto_pip: bool,
     /// Minutes in the background before a tab's browser view is unloaded.
     pub tab_discard_minutes: u32,
+    /// 0.36.0: when Windows reports low memory, the least recently used background tab (in the
+    /// background 10 minutes or more) is unloaded, one per check (on by default; independent of
+    /// `tab_discard_enabled`, see `core::memory::pick_low_memory`).
+    pub unload_on_low_memory: bool,
     /// 0.26.0 "Preload pages for faster browsing" (on by default, like Chrome): the engine's
     /// network prediction in normal tabs (the page's own preconnect / DNS-prefetch hints,
     /// preconnect when a link is pressed, the site's usual hosts on a new visit, speculation-rules
@@ -1038,6 +1042,7 @@ impl Default for Settings {
             tab_discard_enabled: false,
             auto_pip: false,
             tab_discard_minutes: 30,
+            unload_on_low_memory: true,
             adblock_enabled: true,
             filter_lists: FILTER_LISTS.iter().map(|s| s.to_string()).collect(),
             custom_lists: Vec::new(),

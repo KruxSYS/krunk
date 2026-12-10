@@ -206,7 +206,7 @@ wrap_life_span_handler! {
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             _popup_features: Option<&PopupFeatures>,
             window_info: Option<&mut WindowInfo>,
             client: Option<&mut Option<Client>>,
@@ -217,6 +217,9 @@ wrap_life_span_handler! {
             let url = text(target_url);
             let foreground = target_disposition != WindowOpenDisposition::NEW_BACKGROUND_TAB;
             let Some(view) = lookup(self.key) else { return 1 };
+            if user_gesture != 0 && self.role == Role::Tab {
+                view.ev.user_activation.with(|f| f());
+            }
             if self.role != Role::Tab {
                 // Links in the browser's own UI open as tabs.
                 view.ev.open_tab.with(|f| f(url, true));
@@ -534,6 +537,10 @@ wrap_keyboard_handler! {
                 alt: e.modifiers & 8 != 0,
                 repeat,
             };
+            // 0.36.0: a key in the page is a user activation of its site (only tabs listen).
+            if let Some(v) = lookup(self.key) {
+                v.ev.user_activation.with(|f| f());
+            }
             let handled = lookup(self.key).and_then(|v| v.ev.key.with(|f| f(press))).unwrap_or(false);
             c_int::from(handled)
         }
@@ -609,6 +616,12 @@ wrap_permission_handler! {
     }
 }
 
+/// `cef_transition_type_t` bits of navigations the browser started: back/forward, a direct load,
+/// the home page, a load through the API (0.36.0, client-bounce detection).
+const BROWSER_INITIATED_FLAGS: u32 = 0x0100_0000 | 0x0200_0000 | 0x0400_0000 | 0x0800_0000;
+/// `TT_RELOAD`, the source part (low byte) of the transition type.
+const TT_RELOAD: u32 = 8;
+
 wrap_request_handler! {
     struct Requests {
         key: u64,
@@ -620,18 +633,27 @@ wrap_request_handler! {
             _browser: Option<&mut Browser>,
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
-            _user_gesture: c_int,
+            user_gesture: c_int,
             is_redirect: c_int,
         ) -> c_int {
             if !is_main(&frame) {
                 return 0;
             }
+            // 0.36.0: back/forward, reloads and loads through the API are not the page's doing
+            // (no client bounce). The transition type is a flag set: its raw bits.
+            let transition = request.as_ref().map(|r| *r.transition_type().as_ref() as i32 as u32).unwrap_or(0);
+            let browser_initiated = transition & BROWSER_INITIATED_FLAGS != 0 || transition & 0xff == TT_RELOAD;
             let url = request.map(|r| CefString::from(&r.url()).to_string()).unwrap_or_default();
             if let Some(view) = lookup(self.key) {
                 // A new navigation: the last certificate error no longer describes the page.
                 *view.cert_error.borrow_mut() = None;
+                // 0.36.0: a link followed with a gesture activates the page it leaves.
+                if user_gesture != 0 {
+                    view.ev.user_activation.with(|f| f());
+                }
             }
-            let nav = NavigationStart { url, redirected: is_redirect == 1 };
+            let nav =
+                NavigationStart { url, redirected: is_redirect == 1, user_gesture: user_gesture != 0, browser_initiated };
             // Fail closed: no view or no policy = no navigation.
             let allow = lookup(self.key).and_then(|v| v.ev.before_browse.with(|f| f(&nav))).unwrap_or(false);
             c_int::from(!allow)
@@ -682,7 +704,7 @@ wrap_request_handler! {
             _frame: Option<&mut Frame>,
             target_url: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
-            _user_gesture: c_int,
+            user_gesture: c_int,
         ) -> c_int {
             let foreground = target_disposition != WindowOpenDisposition::NEW_BACKGROUND_TAB;
             let new_tab = [
@@ -696,6 +718,9 @@ wrap_request_handler! {
                 return 0;
             }
             if let Some(view) = lookup(self.key) {
+                if user_gesture != 0 {
+                    view.ev.user_activation.with(|f| f());
+                }
                 view.ev.open_tab.with(|f| f(text(target_url), foreground));
             }
             1

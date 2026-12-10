@@ -784,6 +784,16 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
   have not zoomed.
 - **Memory:** background tabs go to sleep after 5 minutes. Optionally they can be unloaded
   completely after a longer time; turn this on in Settings → Performance.
+  - **Low memory (0.36.0):** when Windows reports low memory (or less than 5 % or 512 MB of its
+    commit limit is left), Krunk unloads the background tab you used least recently, one per
+    check while memory stays low. Tabs in the background for less than 10 minutes, pinned tabs,
+    tabs that play sound or media or use the camera or microphone, downloading tabs, tabs with
+    DevTools open and the last private tab are kept. On by default, independent of the timed
+    unload: Settings → Performance → Unload tabs when memory runs low. krunk.log says
+    `low-memory: discard tab N (lru, idle Xs); skipped M (…)`.
+- **Bounce trackers (0.36.0):** sites that only redirect you on and store a cookie or data on the
+  way lose their cookies and storage, unless you clicked or typed on them in the last 45 days
+  (Settings → Privacy → Tracking protection; details in `docs/TRACKING_PROTECTION.md`).
 - **Games (pointer lock and full screen):** `requestPointerLock()` works as in Chrome. The cursor is
   hidden and confined to the page, movement keeps coming at the screen edge (smoothly, also
   while mouse buttons and keys are held; since 0.7.2 the turn per frame is as even as in Chrome
@@ -802,6 +812,8 @@ Command-line options (all optional):
 | `--update-filters` | Update the filter lists and run a blocking self-test, without opening a window |
 | `--mem-report` | Log the memory of the browser's process tree to `memory-report.log` every 10 s |
 | `--sleep-test-seconds=N` | Testing only: run the tab sleep/discard timers in seconds instead of minutes |
+| `--low-memory-test=N` | Testing only: signal low memory every N s; a tab needs only N s in the background to be unloaded |
+| `--bounce-test-seconds=N` | Testing only: bounce-tracker grace, purge interval and timer in N seconds instead of an hour |
 | `--log-blocked` | Diagnostics: log each blocked or replaced request (without its query string) to `krunk.log` |
 
 Chromium switches typed on the command line are ignored: only the browser itself, through its

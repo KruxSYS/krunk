@@ -467,7 +467,8 @@
   function loadBounceStatus() {
     LB.request('bounceStatus').then(function (b) {
       const last = b.lastCleanupMs ? new Date(b.lastCleanupMs).toLocaleString() : 'never';
-      $('bounce-status').textContent = b.watched + (b.watched === 1 ? ' site' : ' sites') + ' seen only as a redirect · ' + b.cleanedTotal + ' cleared so far · last cleanup ' + last;
+      const stored = typeof b.stateful === 'number' ? ' (' + b.stateful + ' stored data)' : '';
+      $('bounce-status').textContent = b.watched + (b.watched === 1 ? ' site' : ' sites') + ' seen as a redirect' + stored + ' · ' + b.cleanedTotal + ' cleared so far · last cleanup ' + last;
     }).catch(function () {});
   }
   $('bounce-clean').addEventListener('click', function () {

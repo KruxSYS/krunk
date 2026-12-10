@@ -398,6 +398,8 @@ fn context_created(scripts: Scripts, frame: &mut Frame, context: &mut V8Context)
     }
     // First paint, for the tab switch (0.7.0).
     eval_with_bridge(context, assets::inject_script("painted.js"), host.as_ref());
+    // 0.36.0: bounce trackers: the first trusted pointer press and stored cookies or storage.
+    eval_with_bridge(context, assets::inject_script("bounce.js"), host.as_ref());
 }
 
 /// Runs the scriptlets matching the frame's document. About:blank and

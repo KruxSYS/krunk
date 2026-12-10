@@ -1140,6 +1140,8 @@ mod tests {
             "proxy",
             "tabDiscardEnabled",
             "tabDiscardMinutes",
+            // 0.36.0: this machine's memory.
+            "unloadOnLowMemory",
             "tabSleepMinutes",
             "userAgent",
             // 0.11.0: how this device's unlock lasts is this device's choice.
