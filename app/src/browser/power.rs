@@ -109,7 +109,7 @@ impl Browser {
                 let state = TabState {
                     live: true,
                     active: active.contains(&t.id),
-                    pinned: false,
+                    pinned: t.pinned,
                     // 0.20.1: also a call (camera or microphone in use), and media that
                     // plays without sound unless the user turned that off.
                     playing_audio: v.audio.get()

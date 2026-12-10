@@ -94,7 +94,7 @@ impl Browser {
         }
     }
 
-    fn tab_is_private(&self, id: TabId) -> bool {
+    fn bounce_tab_private(&self, id: TabId) -> bool {
         self.tab(id).is_none_or(|t| t.private)
     }
 
@@ -135,7 +135,7 @@ impl Browser {
             Some(page.url.clone())
         });
         let Some(site) = url.as_deref().and_then(protection::host_site) else { return };
-        if self.tab_is_private(id) {
+        if self.bounce_tab_private(id) {
             return;
         }
         let now = now_ms();
@@ -219,7 +219,7 @@ impl Browser {
             redirected: nav.redirected,
             host: host || nav.browser_initiated,
         };
-        if !leaving.is_client_bounce(CLIENT_BOUNCE_MS) || self.tab_is_private(id) {
+        if !leaving.is_client_bounce(CLIENT_BOUNCE_MS) || self.bounce_tab_private(id) {
             return;
         }
         let Some(site) = protection::host_site(current) else { return };
