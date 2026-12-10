@@ -2,7 +2,7 @@
 #   -Phase find     start the installed Krunk, wait for "<Want> is available" in krunk.log, open ⋮, shot
 #   -Phase click -X -Y   click at screen X,Y (the menu's update item, then the prompt's button), shot
 #   -Phase wait     wait until the installed version is -Want and Krunk runs again, shot + log lines
-param([string]$Phase = 'find', [string]$Want = '0.36.1', [int]$X = -1, [int]$Y = -1, [string]$Name = 'u-click')
+param([string]$Phase = 'find', [string]$Want = '0.36.2', [int]$X = -1, [int]$Y = -1, [string]$Name = 'u-click')
 . C:\pipeline\krunk\lib.ps1
 $Shots = 'C:\pipeline\krunk\v0360\shots'
 $inst = Join-Path $env:LOCALAPPDATA 'Programs\Krunk'
