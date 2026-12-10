@@ -1181,25 +1181,17 @@ pub const DISABLED_FEATURES: &[&str] = &[
     // setting, keeps its exceptions with the site data and logs its decisions. With both on,
     // the engine re-upgraded Krunk's fallback and the exception was never kept (VM, 0.35.0).
     "HttpsUpgrades",
+    // 0.36.0 (S4): the engine's own bounce-tracking mitigation (content-layer BTM,
+    // `content_features.cc`: `BASE_FEATURE(kBtm, "DIPS", …)`). The VM spike found it on and
+    // recording in CEF 156 (also Krunk's own krunk.invalid origin); it deletes only while
+    // third-party cookies are blocked (Strict), ignores Krunk's bot-check, sign-in and shield
+    // exemptions and logs nothing per site. Krunk's own detection (`protection::Bounces`:
+    // activation + stateful bounces) is the single mechanism (.pipeline/evidence-0.36.0/btm-spike.md).
+    ENGINE_BTM_FEATURE,
 ];
 
-/// 0.36.0 (S4): the engine's own bounce-tracking mitigation (content-layer BTM, feature "DIPS").
-/// It deletes only while third-party cookies are blocked (Krunk's Strict level), ignores Krunk's
-/// bot-check, sign-in and shield exemptions and logs nothing per site; Krunk's own detection
-/// (`Bounces`) is the single mechanism while this is true. One constant, so the decision can be
-/// flipped after the engine spike.
-pub const DISABLE_ENGINE_BTM: bool = true;
 /// The engine's feature name for BTM (Bounce Tracking Mitigations, formerly DIPS).
 pub const ENGINE_BTM_FEATURE: &str = "DIPS";
-
-/// The features Krunk always disables, plus the engine's BTM when `disable_btm`.
-pub fn always_disabled_features(disable_btm: bool) -> Vec<&'static str> {
-    let mut v = DISABLED_FEATURES.to_vec();
-    if disable_btm {
-        v.push(ENGINE_BTM_FEATURE);
-    }
-    v
-}
 
 /// Engine features Krunk always turns on (`--enable-features`, merged with the user's).
 /// 0.26.0: `NoStatePrefetchHoldback` makes every `<link rel=prerender>` NoStatePrefetch a
@@ -1789,7 +1781,7 @@ impl Settings {
         if self.send_gpc {
             enabled.push(GPC_FEATURE);
         }
-        let mut disabled_features = always_disabled_features(DISABLE_ENGINE_BTM);
+        let mut disabled_features = DISABLED_FEATURES.to_vec();
         let mut disabled_blink = String::new();
         if !self.casting {
             disabled_features.push(MEDIA_ROUTER_FEATURE);
@@ -2860,10 +2852,7 @@ mod tests {
         let sw = s.browser_switches();
         assert_eq!(sw.iter().filter(|a| a.starts_with("--disable-blink-features=")).count(), 1);
         assert!(sw.contains(&"--disable-blink-features=Foo,Bar".to_string()), "{sw:?}");
-        assert!(
-            sw.contains(&format!("--disable-features={},Y", always_disabled_features(DISABLE_ENGINE_BTM).join(","))),
-            "{sw:?}"
-        );
+        assert!(sw.contains(&format!("--disable-features={},Y", DISABLED_FEATURES.join(","))), "{sw:?}");
         // Casting on (the default): the router is the engine's default, enabling it changes nothing.
         assert!(sw.contains(&"--enable-features=NoStatePrefetchHoldback,X,MediaRouter".to_string()), "{sw:?}");
         // Casting off: MediaRouter is disabled by Krunk and enabling it is ignored.
@@ -2932,23 +2921,36 @@ mod tests {
         }
         assert_eq!(s.browser_arguments(), switches.join(" "));
         let disabled = switches.iter().find(|a| a.starts_with("--disable-features=")).unwrap();
-        let tail = if DISABLE_ENGINE_BTM { ",HttpsUpgrades,DIPS,Foo" } else { ",HttpsUpgrades,Foo" };
-        assert!(disabled.ends_with(&format!(",AimServerRequestOnStartupEnabled{tail}")), "{disabled}");
+        assert!(disabled.ends_with(",AimServerRequestOnStartupEnabled,HttpsUpgrades,DIPS,Foo"), "{disabled}");
     }
 
     #[test]
-    fn engine_btm_follows_the_constant() {
-        // S4: with the constant on, the engine's BTM ("DIPS") is off and Krunk's own detection
-        // is the only mechanism; with it off, the engine's list is untouched.
-        let on = always_disabled_features(true);
-        assert_eq!(on.last(), Some(&ENGINE_BTM_FEATURE));
-        assert_eq!(on.len(), DISABLED_FEATURES.len() + 1);
-        let off = always_disabled_features(false);
-        assert_eq!(off, DISABLED_FEATURES.to_vec());
-        assert!(!off.contains(&ENGINE_BTM_FEATURE));
-        let disabled =
-            Settings::default().browser_switches().into_iter().find(|a| a.starts_with("--disable-features=")).unwrap();
-        assert_eq!(disabled.split(['=', ',']).any(|f| f == ENGINE_BTM_FEATURE), DISABLE_ENGINE_BTM, "{disabled}");
+    fn engine_btm_is_off_at_every_level_in_one_switch() {
+        // S4: the engine's BTM ("DIPS") is off and Krunk's own detection is the only mechanism,
+        // at every protection level, in the one merged --disable-features switch (also with the
+        // user's own disabled features and casting off).
+        assert_eq!(ENGINE_BTM_FEATURE, "DIPS");
+        for level in
+            [crate::protection::Level::Standard, crate::protection::Level::Strict, crate::protection::Level::Custom]
+        {
+            let mut s =
+                Settings { extra_flags: "--disable-features=Mine".into(), casting: false, ..Settings::default() };
+            s.protection.level = level;
+            let sw = s.browser_switches();
+            let lists: Vec<&String> = sw.iter().filter(|a| a.starts_with("--disable-features=")).collect();
+            assert_eq!(lists.len(), 1, "{level:?}: {sw:?}");
+            let features: Vec<&str> = lists[0]["--disable-features=".len()..].split(',').collect();
+            assert_eq!(features.iter().filter(|f| **f == "DIPS").count(), 1, "{level:?}: {features:?}");
+            assert!(features.contains(&"Mine") && features.contains(&MEDIA_ROUTER_FEATURE), "{features:?}");
+        }
+        // The user can't turn it back on through the extra flags' enable list either way: it
+        // stays in the disable list (Chromium lets --disable-features win).
+        let s = Settings { extra_flags: "--enable-features=DIPS".into(), ..Settings::default() };
+        let sw = s.browser_switches();
+        assert!(
+            sw.iter().any(|a| a.starts_with("--disable-features=") && a.split([',', '=']).any(|f| f == "DIPS")),
+            "{sw:?}"
+        );
     }
 
     #[test]

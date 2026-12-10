@@ -84,11 +84,15 @@ Krunk does the same in `core::protection::Bounces` and `app/src/browser/bounce.r
   N seconds.
 
 **The engine's own BTM.** CEF 156 contains Chromium's content-layer BTM (`content/browser/btm/`,
-feature `DIPS`, on by default; 45-day TTL, 1-hour grace and timer). It deletes only while
-third-party cookies are blocked (`btm_service_impl.cc`: `!are_3pcs_generally_enabled`), that is
-only under Krunk's Strict level, it ignores Krunk's bot-check, sign-in and shield exemptions, and
-it cannot be logged per site. So Krunk switches it off (`--disable-features=DIPS`, behind the one
-constant `core::settings::DISABLE_ENGINE_BTM`) and its own detection is the only mechanism.
+feature `DIPS`, on by default; 45-day TTL, 1-hour grace and timer). A spike on the test VM (0.36.0,
+`.pipeline/evidence-0.36.0/btm-spike.md`) found it on and recording under Standard: it kept its
+own database of bounces (including Krunk's own `krunk.invalid` origin) and its timer ran. From
+the source it deletes only while third-party cookies are blocked (`btm_service_impl.cc`:
+`!are_3pcs_generally_enabled`), that is only under Krunk's Strict level; it ignores Krunk's
+bot-check, sign-in and shield exemptions, and with Krunk's `--log-severity=warning` it logs
+nothing per site. So Krunk switches it off at every level (`DIPS` in
+`core::settings::DISABLED_FEATURES`, one merged `--disable-features` switch) and its own
+detection is the only mechanism.
 
 ## Clean links and HTTPS-First (0.35.0)
 
