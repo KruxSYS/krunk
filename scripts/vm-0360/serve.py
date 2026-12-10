@@ -3,7 +3,8 @@
 # cache first), each request logged with its time to access.log (flushed at once). GET /__mark?x
 # writes a marker line "--- x ---" (the harness marks "restart" and "click" this way).
 import http.server, sys, time, os, urllib.parse
-root = sys.argv[1]; log = open(os.path.join(root, 'access.log'), 'a', buffering=1)
+root = sys.argv[1]; bind = sys.argv[2] if len(sys.argv) > 2 else '127.0.0.1'
+log = open(os.path.join(root, 'access.log' if bind == '127.0.0.1' else 'access-%s.log' % bind), 'a', buffering=1)
 class H(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory=root, **k)
     def end_headers(self):
@@ -16,4 +17,4 @@ class H(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
     def log_message(self, fmt, *args):
         log.write('%s %s\n' % (time.strftime('%H:%M:%S'), fmt % args))
-http.server.ThreadingHTTPServer(('127.0.0.1', 18116), H).serve_forever()
+http.server.ThreadingHTTPServer((bind, 18116), H).serve_forever()

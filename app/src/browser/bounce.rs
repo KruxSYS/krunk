@@ -332,10 +332,9 @@ impl Browser {
         }
         let due: Vec<String> = trackers.into_iter().map(|t| t.site).collect();
         info!("bounce trackers: clearing {} site(s)", due.len());
-        let origins: Vec<String> = due
-            .iter()
-            .flat_map(|s| [format!("https://{s}"), format!("https://www.{s}"), format!("http://{s}")])
-            .collect();
+        // 0.36.0: only origins with their host (an IP site's "www." origin made the engine
+        // delete every cookie of the profile).
+        let origins: Vec<String> = due.iter().flat_map(|s| protection::purge_origins(s)).collect();
         if let Some(shell) = self.shell() {
             for origin in origins {
                 shell.devtools_call(

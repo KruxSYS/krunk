@@ -475,6 +475,35 @@ impl Leaving {
     }
 }
 
+/// The origins whose data a bounce-tracker purge of `site` clears (`Storage.clearDataForOrigin`):
+/// `https://site`, `https://www.site` and `http://site`, but only those whose host parses back
+/// to exactly that host. The engine deletes **every** cookie of the profile for an origin
+/// without a host (its cookie filter then has no host name), and `www.` in front of an IP
+/// address is no valid host: before 0.36.0 purging an IP-address site (`127.0.0.1`, `[::1]`)
+/// cleared all cookies (found on the VM, 0.36.0).
+pub fn purge_origins(site: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if site.is_empty() || site.contains(['/', '?', '#', '@']) {
+        return out;
+    }
+    let is_ip = site.parse::<std::net::Ipv4Addr>().is_ok() || site.starts_with('[');
+    let mut candidates = vec![("https", site.to_string()), ("http", site.to_string())];
+    if !is_ip {
+        candidates.insert(1, ("https", format!("www.{site}")));
+    }
+    for (scheme, host) in candidates {
+        let origin = format!("{scheme}://{host}");
+        let ok = url::Url::parse(&origin)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .is_some_and(|h| !h.is_empty() && h.eq_ignore_ascii_case(&host));
+        if ok {
+            out.push(origin);
+        }
+    }
+    out
+}
+
 /// The registrable domain of a web URL's host.
 pub fn host_site(url: &str) -> Option<String> {
     let u = url::Url::parse(url).ok()?;
@@ -491,6 +520,34 @@ pub fn sites_of(origins: &[String]) -> HashSet<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn purge_origins_never_name_an_origin_without_its_host() {
+        assert_eq!(
+            purge_origins("tracker.example"),
+            vec!["https://tracker.example", "https://www.tracker.example", "http://tracker.example"]
+        );
+        // IP addresses: no www. variant (it parses to no host, and the engine then deletes every
+        // cookie of the profile).
+        assert_eq!(purge_origins("127.0.0.1"), vec!["https://127.0.0.1", "http://127.0.0.1"]);
+        assert_eq!(purge_origins("[::1]"), vec!["https://[::1]", "http://[::1]"]);
+        assert!(url::Url::parse("https://www.127.0.0.1")
+            .map(|u| u.host_str().map(str::to_string))
+            .ok()
+            .flatten()
+            .is_none_or(|h| h != "www.127.0.0.1"));
+        // Nothing that is not a plain host.
+        for bad in ["", "a/b", "x@y", "::1", "a?b", "a#b"] {
+            assert!(
+                purge_origins(bad)
+                    .iter()
+                    .all(|o| url::Url::parse(o).unwrap().host_str().is_some_and(|h| !h.is_empty())),
+                "{bad}"
+            );
+        }
+        assert!(purge_origins("").is_empty() && purge_origins("a/b").is_empty());
+    }
+
     use super::*;
 
     #[test]

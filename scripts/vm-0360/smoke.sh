@@ -191,7 +191,7 @@ m10)
   APP=${2:-app360f}
   U=http://127.0.0.1:18116
   log "(g) low memory (--low-memory-test=20): LRU order, pinned / audio / active skipped"
-  R start.ps1 -App "$APP" -Prof lm -Dev -Args "--low-memory-test=20" -Url "$U/p1.html?lm=pinned"
+  R start.ps1 -App "$APP" -Prof lm -Dev -Extra "--low-memory-test=20" -Url "$U/p1.html?lm=pinned"
   tunnel
   R shot.ps1 -Name m10-fw -Esc
   tabmenu 0 'Pin tab'
@@ -213,7 +213,7 @@ m10)
   R start.ps1 -App "$APP" -Prof lm2
   R close.ps1
   ssh windows "& 'C:\Program Files\Python312\python.exe' C:/pipeline/krunk/v0360/setprof.py C:/pipeline/krunk/p0360-lm2/Krunk/browser.db unloadOnLowMemory=false"
-  R start.ps1 -App "$APP" -Prof lm2 -Dev -KeepProfile -Args "--low-memory-test=20" -Url "$U/p2.html?lm2=a"
+  R start.ps1 -App "$APP" -Prof lm2 -Dev -KeepProfile -Extra "--low-memory-test=20" -Url "$U/p2.html?lm2=a"
   tunnel
   A -Keys '^t' -Type "$U/p3.html?lm2=b"
   A -Keys '^t' -Type "$U/p1.html?lm2=active"
@@ -222,16 +222,15 @@ m10)
   echo "strip with the setting off: $(D strip)"
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-lm2/Krunk/krunk.log -Pattern 'low-memory|discarded' | ForEach-Object { \$_.Line }" | tee "$ev/low-memory-off-log.txt"
   log "(h) bounce trackers (--bounce-test-seconds=20): a cookie bounce is classified and purged, a plain one is not"
-  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; \$c = Get-Content \$h -Raw; if (\$c -notmatch 'krunk-bounce-act') { Add-Content -Path \$h -Value \"\`r\`n127.0.0.1 krunk-bounce-act.com\" }; ipconfig /flushdns | Out-Null; 'hosts ok'"
-  R start.ps1 -App "$APP" -Prof bt -Dev -Args "--bounce-test-seconds=20"
+  R start.ps1 -App "$APP" -Prof bt -Dev -Extra "--bounce-test-seconds=20"
   tunnel
   R shot.ps1 -Name m10-fw2 -Esc
   # The first cleanup tick seeds activation from the history (empty here): bounce after it.
   sleep 30
   # A site the user clicked on (activation) that then bounces with a cookie: exempt.
-  A -Keys '^l' -Type "http://krunk-bounce-act.com:18116/land.html?act=1"
+  A -Keys '^l' -Type "http://127.0.0.2:18116/land.html?act=1"
   A -Cx 640 -Cy 400 -Wait 1500
-  A -Keys '^l' -Type "http://krunk-bounce-act.com:18116/cba.html"
+  A -Keys '^l' -Type "http://127.0.0.2:18116/cba.html"
   sleep 5
   A -Keys '^l' -Type "$U/cb.html"
   sleep 5
@@ -244,11 +243,55 @@ m10)
   echo "cookie on 127.0.0.1 after the purge: $(D pval 'land.html?after=purge' 'document.cookie')"
   A -Name h2-after-purge
   ssh windows "Select-String -Path C:/pipeline/krunk/p0360-bt/Krunk/krunk.log -Pattern 'bounce' | ForEach-Object { \$_.Line }" | tee "$ev/bounce-log.txt"
-  A -Keys '^t' -Type "http://krunk-bounce-act.com:18116/land.html?check=1"
+  A -Keys '^t' -Type "http://127.0.0.2:18116/land.html?check=1"
   echo "cookie on the activated site after the purge: $(D pval 'land.html?check=1' 'document.cookie')"
   A -Name h3-activated-site-kept
-  ssh windows "\$h='C:/Windows/System32/drivers/etc/hosts'; \$c = @(Get-Content \$h); Set-Content -Path \$h -Value @(\$c | Where-Object { \$_ -notmatch 'krunk-bounce-act' }); ipconfig /flushdns | Out-Null; 'hosts restored'"
   scp -q 'windows:C:/pipeline/krunk/v0360/shots/[gh]*' "$ev/"
+  ;;
+act)
+  # (h3) an activated site's stateful bounce: recorded, but never classified or purged.
+  APP=${2:-app360f}
+  R start.ps1 -App "$APP" -Prof bt2 -Dev -Extra "--bounce-test-seconds=20"
+  tunnel
+  R shot.ps1 -Name h3-fw -Esc
+  sleep 30
+  A -Keys '^l' -Type "http://127.0.0.2:18116/land.html?act=1"
+  A -Cx 640 -Cy 400 -Wait 1500
+  # A new tab: a fresh page, so the bounce is a hop of its own.
+  A -Keys '^t' -Type "http://127.0.0.2:18116/cba.html"
+  sleep 5
+  A -Keys '^t' -Type "http://127.0.0.2:18116/land.html?pre=1"
+  echo "cookie on 127.0.0.2 before the purge window: $(D pval 'land.html?pre=1' 'document.cookie')"
+  sleep 75
+  A -Keys '^t' -Type "http://127.0.0.2:18116/land.html?post=1"
+  echo "cookie on 127.0.0.2 after the purge window: $(D pval 'land.html?post=1' 'document.cookie')"
+  A -Name h3-activated-site-kept
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-bt2/Krunk/krunk.log -Pattern 'bounce' | ForEach-Object { \$_.Line }" | tee "$ev/bounce-activated-log.txt"
+  scp -q 'windows:C:/pipeline/krunk/v0360/shots/h3*' "$ev/"
+  ;;
+act2)
+  # Does purging 127.0.0.1 leave another site's (127.0.0.2, activated) cookie alone?
+  APP=${2:-app360f}
+  R start.ps1 -App "$APP" -Prof bt3 -Dev -Extra "--bounce-test-seconds=20"
+  tunnel
+  R shot.ps1 -Name h4-fw -Esc
+  sleep 30
+  A -Keys '^l' -Type "http://127.0.0.2:18116/land.html?act=1"
+  A -Cx 640 -Cy 400 -Wait 1500
+  A -Keys '^t' -Type "http://127.0.0.2:18116/cba.html"
+  sleep 4
+  A -Keys '^t' -Type "http://127.0.0.1:18116/cb.html"
+  sleep 4
+  A -Keys '^t' -Type "http://127.0.0.2:18116/land.html?pre=1"
+  echo "127.0.0.2 before: $(D pval 'land.html?pre=1' 'document.cookie')"
+  sleep 75
+  A -Keys '^t' -Type "http://127.0.0.2:18116/land.html?post=1"
+  echo "127.0.0.2 after: $(D pval 'land.html?post=1' 'document.cookie')"
+  A -Keys '^t' -Type "http://127.0.0.1:18116/land.html?post=1"
+  echo "127.0.0.1 after: $(D pval '127.0.0.1:18116/land.html?post=1' 'document.cookie')"
+  A -Name h4-both-sites
+  ssh windows "Select-String -Path C:/pipeline/krunk/p0360-bt3/Krunk/krunk.log -Pattern 'bounce' | ForEach-Object { \$_.Line }" | tee "$ev/bounce-two-sites-log.txt"
+  scp -q 'windows:C:/pipeline/krunk/v0360/shots/h4*' "$ev/"
   ;;
 release)
   R start.ps1 -App "${2:-app360r}" -Prof r1 -Url http://127.0.0.1:18116/p1.html
