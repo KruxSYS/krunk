@@ -801,13 +801,13 @@ Old `lb://` addresses (from LightBrowser) open the matching `krunk://` page.
 - **Zoom** is remembered per site, as in Chrome. "Default zoom" in Settings applies to sites you
   have not zoomed.
 - **Memory:** background tabs go to sleep after 5 minutes. Optionally they can be unloaded
-  completely after a longer time; turn this on in Settings → Performance.
+  completely after a longer time; turn this on in Settings → General → Tabs and memory.
   - **Low memory (0.36.0):** when Windows reports low memory (or less than 5 % or 512 MB of its
     commit limit is left), Krunk unloads the background tab you used least recently, one per
     check while memory stays low. Tabs in the background for less than 10 minutes, pinned tabs,
     tabs that play sound or media or use the camera or microphone, downloading tabs, tabs with
     DevTools open and the last private tab are kept. On by default, independent of the timed
-    unload: Settings → Performance → Unload tabs when memory runs low. krunk.log says
+    unload: Settings → General → Tabs and memory → Unload tabs when memory runs low. krunk.log says
     `low-memory: discard tab N (lru, idle Xs); skipped M (…)`.
 - **Bounce trackers (0.36.0):** sites that only redirect you on and store a cookie or data on the
   way lose their cookies and storage, unless you clicked or typed on them in the last 45 days

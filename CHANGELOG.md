@@ -26,7 +26,7 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   tab you used least recently, one at a time, and it comes back with its history when you click
   it. Tabs you left less than 10 minutes ago, pinned tabs, tabs that play sound or use the camera
   or microphone, downloads, DevTools and your last private tab are kept. On by default:
-  Settings → Performance → "Unload tabs when memory runs low".
+  Settings → General → Tabs and memory → "Unload tabs when memory runs low".
 - **Smarter bounce-tracker clearing.** A site that only passes you on to another site and stores a
   cookie or data on the way loses its cookies and storage, unless you clicked or typed on it in
   the last 45 days. Sites that pass you on without storing anything are left alone. Checked every
