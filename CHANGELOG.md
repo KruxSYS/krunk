@@ -3,7 +3,7 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
-## Unreleased (0.36.0)
+## 0.36.0 — 2026-12-10
 
 - **Tabs keep their back/forward history.** After a restart, after a tab was unloaded, and when
   you reopen a closed tab or window, Back and Forward work as before, with the scroll position
