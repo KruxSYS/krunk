@@ -26,6 +26,8 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   cookie or data on the way loses its cookies and storage, unless you clicked or typed on it in
   the last 45 days. Sites that pass you on without storing anything are left alone. Checked every
   hour, at every protection level.
+- **Fixed:** clearing a bounce tracker whose address was a plain IP address (such as 127.0.0.1)
+  deleted the cookies of every site, not only that one. This had been possible since 0.6.0.
 
 ## 0.35.0 — 2026-12-10
 
