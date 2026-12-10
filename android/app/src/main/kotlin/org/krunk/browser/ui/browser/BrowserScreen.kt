@@ -612,7 +612,15 @@ fun BrowserScreen(vm: BrowserViewModel) {
 
                     ContextAction.COPY_LINK -> if (!Share.copy(context, "URL", link, private)) toast(copied)
 
-                    ContextAction.COPY_CLEAN_LINK -> if (!Share.copy(context, "URL", cleanLink(link), private)) toast(copied)
+                    ContextAction.COPY_CLEAN_LINK -> if (!Share.copy(
+                            context,
+                            "URL",
+                            cleanLink(link),
+                            private,
+                        )
+                    ) {
+                        toast(copied)
+                    }
 
                     ContextAction.SHARE_LINK -> Share.text(context, link, target.copyableText, shareTitle)
 

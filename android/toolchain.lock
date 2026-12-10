@@ -18,7 +18,7 @@ AVD_DEVICE=pixel_6
 # JDK
 JDK_MIN=17
 # Rust side
-RUST_TARGETS=aarch64-linux-android,x86_64-linux-android
+RUST_TARGETS=aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
 CARGO_NDK=4.1.2
 UNIFFI=0.32.2
 # Gradle side (informational; the authoritative pins are in the Gradle files)

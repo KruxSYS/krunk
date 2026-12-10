@@ -25,12 +25,12 @@ import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Masks
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Password
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import org.krunk.ffi.cleanLink
 import org.krunk.browser.BuildConfig
 import org.krunk.browser.R
 import org.krunk.browser.cast.CastDecision
@@ -84,6 +83,7 @@ import org.krunk.browser.ui.Screen
 import org.krunk.browser.ui.theme.KrunkColors
 import org.krunk.browser.ui.tv.LocalIsTv
 import org.krunk.ffi.NavItem
+import org.krunk.ffi.cleanLink
 
 /** The ⋮ menu of the toolbar. */
 @Composable

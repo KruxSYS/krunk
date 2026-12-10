@@ -162,6 +162,24 @@ val LICENSES: List<LicenseEntry> = listOf(
         "https://github.com/rustls/webpki-roots",
     ),
     LicenseEntry(
+        "Web Compatibility Interventions (`webcompat@mozilla.org`, 0.17.0)",
+        "MPL-2.0",
+        "Mozilla's site fixes for Gecko on Android, as Firefox for Android ships it; built in, unmodified.",
+        "https://github.com/mozilla-firefox/firefox/tree/main/browser/extensions/webcompat",
+    ),
+    LicenseEntry(
+        "Firefox strip-on-share list (0.17.0)",
+        "MPL-2.0",
+        "\"Copy clean link\": the tracking parameters removed from shared links.",
+        "https://github.com/mozilla-firefox/firefox/tree/main/toolkit/components/antitracking/StripOnShareLists",
+    ),
+    LicenseEntry(
+        "Apple password-manager-resources (0.17.0)",
+        "MIT",
+        "Per-site password rules and shared-login lists in the shared core (used by Krunk for Windows).",
+        "https://github.com/apple/password-manager-resources",
+    ),
+    LicenseEntry(
         "Rust crates of the shared core",
         "MIT or Apache-2.0 unless noted",
         "serde, serde_json, url, psl, RustCrypto argon2 and chacha20poly1305 and the rest of Cargo.lock.",

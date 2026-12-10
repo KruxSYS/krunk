@@ -105,7 +105,8 @@ val webcompatLock = file(System.getenv("KRUNK_WEBCOMPAT_LOCK") ?: rootDir.resolv
 val webcompatProps = Properties().apply { webcompatLock.inputStream().use { load(it) } }
 val webcompatVersion: String = webcompatProps.getProperty("WEBCOMPAT_VERSION")
 val webcompatAarUrl: String = webcompatProps.getProperty("WEBCOMPAT_AAR")
-val webcompatCacheDir = System.getenv("KRUNK_WEBCOMPAT_CACHE") ?: "${System.getProperty("user.home")}/.cache/krunk/webcompat"
+val webcompatCacheDir =
+    System.getenv("KRUNK_WEBCOMPAT_CACHE") ?: "${System.getProperty("user.home")}/.cache/krunk/webcompat"
 val webcompatAar = file("$webcompatCacheDir/$webcompatVersion/${webcompatAarUrl.substringAfterLast('/')}")
 val webcompatDst = layout.projectDirectory.dir("src/main/assets/extensions/webcompat")
 
@@ -344,8 +345,8 @@ android {
         applicationId = "org.krunk.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.16.2"
+        versionCode = 30
+        versionName = "0.17.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Devices (arm64-v8a; armeabi-v7a since 0.12.0 for 32-bit Android TV devices) and the

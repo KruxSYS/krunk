@@ -11,8 +11,16 @@ class EnginePrivacyTest {
 
     @Test
     fun defaultsTurnOnBounceProtectionStrippingAndPrivateFingerprinting() {
-        val p = EnginePrivacy.from(stripTrackingParams = true, strictProtection = false, sendGpc = false, stripList = list)
-        assertEquals(ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED, p.bounceTrackingMode)
+        val p = EnginePrivacy.from(
+            stripTrackingParams = true,
+            strictProtection = false,
+            sendGpc = false,
+            stripList = list,
+        )
+        assertEquals(
+            ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED,
+            p.bounceTrackingMode,
+        )
         assertTrue(p.stripEnabled)
         assertTrue(p.stripPrivate)
         assertEquals(list, p.stripList)
@@ -23,14 +31,27 @@ class EnginePrivacyTest {
 
     @Test
     fun strictLevelGpcAndTheStrippingSwitch() {
-        val strict = EnginePrivacy.from(stripTrackingParams = true, strictProtection = true, sendGpc = true, stripList = list)
+        val strict = EnginePrivacy.from(
+            stripTrackingParams = true,
+            strictProtection = true,
+            sendGpc = true,
+            stripList = list,
+        )
         assertTrue(strict.fingerprintingNormal)
         assertTrue(strict.globalPrivacyControl)
-        val noStrip = EnginePrivacy.from(stripTrackingParams = false, strictProtection = false, sendGpc = false, stripList = list)
+        val noStrip = EnginePrivacy.from(
+            stripTrackingParams = false,
+            strictProtection = false,
+            sendGpc = false,
+            stripList = list,
+        )
         assertFalse(noStrip.stripEnabled)
         assertFalse(noStrip.stripPrivate)
         // Bounce protection and private fingerprinting stay on whatever the switches say.
-        assertEquals(ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED, noStrip.bounceTrackingMode)
+        assertEquals(
+            ContentBlocking.BounceTrackingProtectionMode.BOUNCE_TRACKING_PROTECTION_MODE_ENABLED,
+            noStrip.bounceTrackingMode,
+        )
         assertTrue(noStrip.fingerprintingPrivate)
     }
 }
