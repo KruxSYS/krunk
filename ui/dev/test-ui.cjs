@@ -5339,7 +5339,7 @@ async function testTabWindows(browser) {
   check(errors.length === 0, 'shell: no console errors (' + errors.join(' | ') + ')');
 
   // The popup's tab menu.
-  ({ page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 240, height: 256 }, 1));
+  ({ page, errors } = await openPage(browser, 'https://shell.krunk.invalid/popup.html', { width: 240, height: 376 }, 1));
   await page.evaluate(() => { window.__host.autoSimulate = false; });
   await emit(page, { event: 'popup', content: { kind: 'downloads', items: [
     { id: 3, url: 'https://x.example/big.bin', fileName: 'big.bin', path: 'C:\\d\\big.bin', state: 'inProgress', received: 25000000, total: 64000000, started: 1, speed: 4200000, eta: 9, connections: 4, partProgress: [{ done: 16000000, len: 16000000, start: 0, conn: 0 }, { done: 6000000, len: 16000000, start: 16000000, conn: 1 }, { done: 3000000, len: 16000000, start: 32000000, conn: 2 }, { done: 0, len: 16000000, start: 48000000, conn: 3 }] },
@@ -6079,7 +6079,9 @@ async function testHttpAuth(browser) {
       // 0.31.0: the toolbar's buttons in Settings → Appearance and krunk://extensions.
       'test-0310-pages.cjs', 'test-0310-toolbar.cjs',
       // 0.35.0: switch-to-tab and synced rows, modes, removal, clean link (passwords: test-0350-passwords.cjs, standalone).
-      'test-0350-address.cjs']) {
+      'test-0350-address.cjs',
+      // 0.36.0: pinned tabs, the tab menu's new items, Reopen closed window, krunk://restore.
+      'test-0360-tabs.cjs']) {
       const file = path.join(__dirname, f);
       if (!fs.existsSync(file)) continue;
       const tests = require(file)({ openPage, check, sent, lastSent, emit, shot, acceptInPage, settleTabs, SHOTS, UI });

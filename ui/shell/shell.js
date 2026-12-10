@@ -48,7 +48,7 @@
       oncontextmenu: function (e) {
         e.preventDefault();
         hoverHide();
-        LB.post('showTabMenu', { id: id, rect: { x: e.clientX, y: e.clientY, width: 240, height: 256 } });
+        LB.post('showTabMenu', { id: id, rect: { x: e.clientX, y: e.clientY, width: 240, height: 376 } });
         setPopup('tabMenu');
       },
     });
@@ -58,7 +58,7 @@
 
   function fillTabNode(node, t, index) {
     const active = t.id === state.active;
-    node.className = 'tab' + (active ? ' active' : '') + (t.private ? ' private' : '') +
+    node.className = 'tab' + (active ? ' active' : '') + (t.private ? ' private' : '') + (t.pinned ? ' pinned' : '') +
       (t.sleeping && !active ? ' sleeping' : '') + (node.classList.contains('opening') ? ' opening' : '') +
       (node.classList.contains('dragging') ? ' dragging' : '');
     node.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -349,6 +349,7 @@
   // Narrow tabs hide inactive close buttons; the active tab stays in view
   // when the row scrolls; the host gets the new hit-test map.
   const TAB_WIDTH = 256, TAB_GAP = 2, TABS_PAD = 10; // TABS_PAD: shell.css --tabs-pad
+  const PINNED_WIDTH = 40; // 0.36.0: shell.css .tab.pinned
   function layoutTabs(revealActive) {
     const box = $('tabs');
     // While the row animates its widths it is as wide as its tabs (so "+" follows them; only the
@@ -362,9 +363,10 @@
     // The row asks for every tab at full width and shrinks (evenly, through
     // the tabs' own flex-shrink) when the window is narrower.
     const n = box.querySelectorAll('.tab:not(.closing)').length; // 0.32.0: a closing tab has left the row
+    const pinned = box.querySelectorAll('.tab.pinned:not(.closing)').length; // 0.36.0: compact
     // With frozen widths the row is as wide as its tabs, so "+" follows the last one.
-    box.style.flexBasis = widthsFrozen ? 'auto' : n ? (n * TAB_WIDTH + (n - 1) * TAB_GAP + 2 * TABS_PAD) + 'px' : (2 * TABS_PAD) + 'px';
-    const first = box.querySelector('.tab:not(.closing)');
+    box.style.flexBasis = widthsFrozen ? 'auto' : n ? ((n - pinned) * TAB_WIDTH + pinned * PINNED_WIDTH + (n - 1) * TAB_GAP + 2 * TABS_PAD) + 'px' : (2 * TABS_PAD) + 'px';
+    const first = box.querySelector('.tab:not(.closing):not(.pinned)');
     box.classList.toggle('narrow', !!first && first.getBoundingClientRect().width < 100);
     updateOverflow();
     // 0.32.0: opening and closing tabs no longer change the widths (they fade): the row has its

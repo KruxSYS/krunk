@@ -64,6 +64,7 @@
       item('New window', 'Ctrl+N', () => command('newWindow')),
       item('New private tab', 'Ctrl+Shift+N', () => command('newPrivateTab')),
       item('Reopen closed tab', 'Ctrl+Shift+T', () => command('reopenClosedTab')),
+      item('Reopen closed window', '', () => LB.post('reopenClosedWindow'), !c.canReopenWindow),
       sep(),
       item('History', 'Ctrl+H', () => command('history')),
       item('Bookmarks', 'Ctrl+Shift+O', () => command('bookmarks')),
@@ -103,6 +104,9 @@
     return [
       item('Reload', 'Ctrl+R', () => act('reload')),
       item('Duplicate', '', () => act('duplicate')),
+      // 0.36.0: pinned tabs are compact and stay at the left; an unloaded tab keeps its history.
+      item(c.pinned ? 'Unpin tab' : 'Pin tab', '', () => act(c.pinned ? 'unpin' : 'pin')),
+      item('Unload tab', '', () => act('unload'), !c.canUnload),
       item('Move to new window', '', () => act('moveToNewWindow'), !c.canMove),
       sep(),
       item('New window', 'Ctrl+N', () => command('newWindow')),
@@ -113,6 +117,7 @@
       // "Other tabs" exist exactly when the tab could move to a window of its own.
       item('Close other tabs', '', () => act('closeOthers'), !c.canMove),
       item('Close tabs to the right', '', () => act('closeRight'), !c.canCloseRight),
+      item('Close duplicate tabs', '', () => act('closeDuplicates'), !c.hasDuplicates),
     ];
   }
 
@@ -381,6 +386,7 @@
       item('New window', 'Ctrl+N', () => command('newWindow')),
       item('New private window', '', () => command('newPrivateWindow')),
       item('Reopen closed tab', 'Ctrl+Shift+T', () => command('reopenClosedTab'), !c.canReopen),
+      item('Reopen closed window', '', () => LB.post('reopenClosedWindow'), !c.canReopenWindow),
       sep(),
       item('Bookmark all tabs…', '', () => { LB.post('bookmarkAllTabs'); close(); }, !c.canBookmarkAll),
       item('Task manager', 'Shift+Esc', () => command('taskManager')),

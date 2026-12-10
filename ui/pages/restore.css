@@ -1,0 +1,12 @@
+/* krunk://restore (0.36.0): the session after two unclean exits in a row, to pick from. */
+.restore { max-width: 720px; margin: 8vh auto 40px; padding: 0 24px; }
+.restore h1 { font-size: 1.6rem; margin: 0 0 12px; }
+.restore > p { line-height: 1.5; color: var(--fg-muted); }
+.restore .windows { margin: 20px 0; display: flex; flex-direction: column; gap: 14px; }
+.restore .window { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--bg-raised); }
+.restore .window > label { font-weight: 600; display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.restore .tabs { list-style: none; margin: 4px 0 0; padding: 0 0 0 26px; }
+.restore .tabs li label { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; min-width: 0; }
+.restore .tabs .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restore .tabs .u { color: var(--fg-muted); font-size: .85em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.restore .actions { display: flex; gap: 8px; }

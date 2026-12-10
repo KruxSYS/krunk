@@ -33,6 +33,9 @@ body { display: flex; flex-direction: column; background: transparent; }
 /* Narrow tabs: only the active (or hovered) tab keeps its close button. */
 #tabs.narrow .tab:not(.active):not(:hover) .close { display: none; }
 #tabs.narrow .tab { padding: 0 4px 0 8px; gap: 4px; }
+/* 0.36.0: pinned tabs are compact (the icon only) and stay at the left; they never shrink. */
+#tabs .tab.pinned, #tabs.narrow .tab.pinned { flex: 0 0 40px; min-width: 40px; padding: 0; gap: 0; justify-content: center; }
+#tabs .tab.pinned :is(.title, .close, .private-mark, .auth-badge) { display: none; }
 /* 0.32.0/0.34.0 motion: a new tab grows in from nothing as it fades in; a closed tab shrinks to
    nothing as it fades out; the others and "+" follow through the layout (shell.js rowAnimate eases
    flex-basis). The dragged tab follows the cursor with transforms. */
