@@ -3,6 +3,11 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.36.1 — 2026-12-10
+
+- **Fixed:** choosing a "Switch to tab" suggestion in the address bar of a new tab closed Krunk
+  (since 0.35.0). Now the open tab comes to the front and the empty new tab closes, as intended.
+
 ## 0.36.0 — 2026-12-10
 
 - **Tabs keep their back/forward history.** After a restart, after a tab was unloaded, and when

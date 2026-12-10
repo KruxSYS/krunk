@@ -405,10 +405,17 @@ impl Browser {
         if self.tab(tab).is_none_or(|t| t.url != url) {
             return;
         }
-        let from = self.active_tab().filter(|t| t.id != tab).filter(|t| {
-            lb_core::pages::Page::from_url(&t.url) == Some(lb_core::pages::Page::NewTab)
-                && self.views.borrow().get(&t.id).is_none_or(|v| !v.can_go_back)
-        });
+        // 0.36.1: only the id. 0.35.0–0.36.0 kept the tab itself (a borrow of the workspace) and
+        // then changed the workspace: "RefCell already borrowed", Krunk ended whenever a "Switch to
+        // tab" row was picked on a new tab page.
+        let from: Option<lb_core::tabs::TabId> = self
+            .active_tab()
+            .filter(|t| t.id != tab)
+            .filter(|t| {
+                lb_core::pages::Page::from_url(&t.url) == Some(lb_core::pages::Page::NewTab)
+                    && self.views.borrow().get(&t.id).is_none_or(|v| !v.can_go_back)
+            })
+            .map(|t| t.id);
         info!("address bar: switch to tab {tab}");
         let ops = self
             .ws
@@ -421,7 +428,7 @@ impl Browser {
         self.post_shell(&Event::AddressNavigated);
         self.post_shell(&Event::BlurAddressBar);
         if let Some(t) = from {
-            self.close_tab(t.id);
+            self.close_tab(t);
         }
         self.focus_page_after_navigation();
     }

@@ -107,9 +107,9 @@ impl Browser {
 
     /// Caches a read list for the next save (a tab that only has its one page deletes it).
     fn history_store(&self, id: TabId, h: Option<NavHistory>) {
-        let Some(tab) = self.tab(id).filter(|t| !t.private) else { return };
+        let Some(hid) = self.tab(id).filter(|t| !t.private).map(|t| t.hid.clone()) else { return };
         let keep = h.filter(NavHistory::worth_storing);
-        self.history.pending.borrow_mut().insert(tab.hid.clone(), keep);
+        self.history.pending.borrow_mut().insert(hid, keep);
         self.schedule_session_save();
     }
 
