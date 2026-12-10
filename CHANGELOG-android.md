@@ -3,6 +3,26 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.17.0 — 2026-12-10
+
+- **A smarter address bar.** Suggestions now favour the sites you use now over the ones you used
+  a lot long ago. Pages you typed or bookmarked, and pages you stayed on for a while, count more.
+  Krunk also remembers what you pick for what you type, and offers it first the next time.
+- **Fewer trackers, without any list from Mozilla.**
+  - Tracking parameters (`utm_…`, `fbclid` and the rest of Krunk's list) are now also removed by
+    the engine itself, in normal and private tabs.
+  - Bounce-tracking protection: sites that only ever pass you on to another site and store
+    something on the way lose that data after a while, unless you used them yourself.
+  - Fingerprinting protection in private tabs: what a site can read about your phone (such as
+    canvas drawings) is made less unique. With the Strict protection level (set on Windows and
+    synced) it runs in normal tabs too.
+  - Global Privacy Control follows Krunk's setting (off by default).
+- **Sites that work better.** Krunk now includes Mozilla's site fixes for Firefox on Android (the
+  web compatibility add-on), which repair sites that break on this engine. It fetches nothing on
+  its own.
+- **Copy clean link.** Long-press a link, or open the page menu, and choose "Copy clean link" to
+  copy the address without its tracking parts.
+
 ## 0.16.2 — 2026-12-01
 
 - **No more "Krunk isn't responding" when you switch apps.** Coming back to Krunk from Recents or
