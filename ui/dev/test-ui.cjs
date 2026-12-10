@@ -5334,7 +5334,7 @@ async function testTabWindows(browser) {
   const t3 = page.locator('.tab[data-id="' + ids[2] + '"] .title');
   await t3.click({ button: 'right' });
   const tm = await lastSent(page, 'showTabMenu');
-  check(tm && tm.id === ids[2] && tm.rect.width === 240 && tm.rect.height === 256 && tm.rect.y > 0, 'right-click sends showTabMenu{id, rect} (got ' + JSON.stringify(tm) + ')');
+  check(tm && tm.id === ids[2] && tm.rect.width === 240 && tm.rect.height === 376 && tm.rect.y > 0, 'right-click sends showTabMenu{id, rect} (got ' + JSON.stringify(tm) + ')');
   check(!(await sent(page)).some((m) => m.cmd === 'showPopup' && m.popup === 'tabMenu'), 'not through showPopup');
   check(errors.length === 0, 'shell: no console errors (' + errors.join(' | ') + ')');
 
@@ -5454,10 +5454,10 @@ async function testTabWindows(browser) {
   // The title bar's menu.
   await emit(page, { event: 'popup', content: { kind: 'captionMenu', maximized: false, canReopen: true, canBookmarkAll: true } });
   await page.waitForTimeout(50);
-  check(await page.locator('.item').count() === 9 && (await page.textContent('#root')).includes('Maximize') && (await page.textContent('#root')).includes('Task manager'), 'caption menu: 9 items incl. Maximize and Task manager');
+  check(await page.locator('.item').count() === 10 && (await page.textContent('#root')).includes('Maximize') && (await page.textContent('#root')).includes('Task manager'), 'caption menu: 10 items incl. Maximize, Task manager and (0.36.0) Reopen closed window');
   {
     const fit = await lastSent(page, 'popupResize');
-    check(fit && fit.height > 200 && fit.height < 352, 'the caption menu fits its content (' + (fit && fit.height) + ')');
+    check(fit && fit.height > 200 && fit.height < 382, 'the caption menu fits its content (' + (fit && fit.height) + ')');
   }
   await page.click('.item:has-text("Minimize")');
   await page.waitForTimeout(20);
@@ -5467,7 +5467,7 @@ async function testTabWindows(browser) {
   }
   await emit(page, { event: 'popup', content: { kind: 'captionMenu', maximized: true, canReopen: false, canBookmarkAll: false } });
   await page.waitForTimeout(30);
-  check((await page.textContent('#root')).includes('Restore') && await page.locator('.item[disabled]').count() === 2, 'maximized: "Restore"; Reopen and Bookmark all disabled when nothing to do');
+  check((await page.textContent('#root')).includes('Restore') && await page.locator('.item[disabled]').count() === 3, 'maximized: "Restore"; Reopen (tab and window) and Bookmark all disabled when nothing to do');
   await page.click('.item:has-text("Task manager")');
   await page.waitForTimeout(20);
   {
@@ -5490,14 +5490,14 @@ async function testTabWindows(browser) {
   await emit(page, { event: 'popup', content: { kind: 'tabMenu', tabId: 7, canMove: false, canCloseRight: false } });
   await page.waitForSelector('.item');
   const labels = await page.$$eval('.item .label', (ns) => ns.map((n) => n.textContent));
-  check(JSON.stringify(labels) === JSON.stringify(['Reload', 'Duplicate', 'Move to new window', 'New window', 'Mute site', 'Close tab', 'Close other tabs', 'Close tabs to the right']), 'tab menu items (' + labels.join(', ') + ')');
+  check(JSON.stringify(labels) === JSON.stringify(['Reload', 'Duplicate', 'Pin tab', 'Unload tab', 'Move to new window', 'New window', 'Mute site', 'Close tab', 'Close other tabs', 'Close tabs to the right', 'Close duplicate tabs']), 'tab menu items (' + labels.join(', ') + ')');
   check(await page.locator('.item', { hasText: 'Move to new window' }).isDisabled(), '"Move to new window" is disabled for a window\'s only tab');
   check(await page.locator('.item', { hasText: 'Close other tabs' }).isDisabled(), '"Close other tabs" is disabled for a window\'s only tab');
   check(await page.locator('.item', { hasText: 'Close tabs to the right' }).isDisabled(), '"Close tabs to the right" is disabled with nothing to the right');
-  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= 256 && document.documentElement.scrollWidth <= 240);
-  check(fits, 'the tab menu fits 240x256 (no scrolling)');
+  const fits = await page.evaluate(() => document.documentElement.scrollHeight <= 376 && document.documentElement.scrollWidth <= 240);
+  check(fits, 'the tab menu fits 240x376 (no scrolling)');
   await shot(page, 'popup-tab-menu-single.png');
-  await page.locator('.item', { hasText: 'Duplicate' }).click();
+  await page.locator('.item', { hasText: /^Duplicate$/ }).click();
   let a = await lastSent(page, 'tabMenuAction');
   check(a && a.id === 7 && a.action === 'duplicate' && (await lastSent(page, 'hidePopup')) !== undefined, 'Duplicate sends tabMenuAction{duplicate} and closes');
   await emit(page, { event: 'popup', content: { kind: 'tabMenu', tabId: 8, canMove: true } });
