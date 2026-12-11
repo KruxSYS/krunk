@@ -179,8 +179,11 @@ const shadowInput = (name) => `document.querySelector('x-input[name="${name}"]')
     check(got === want, `${sel} is ${want} (${got})`);
   }
   // Fill from a saved address: every field of the focused form, the country <select> too.
+  // (A press on Krunk's dropdown blurs the field before the fill arrives, as on the VM.)
   await page.evaluate(() => { document.activeElement.blur(); document.getElementById('g').focus(); });
   await page.waitForTimeout(1050);
+  await page.evaluate(() => document.getElementById('g').blur());
+  await page.waitForTimeout(50);
   const ann = { givenName: 'Ann', familyName: 'Smith', organization: 'ACME', street: '1 Main St\nFlat 2', city: 'Springfield', postalCode: '62701', country: 'US', countryName: 'United States', phone: '+1 555 0100', email: 'ann@example.com' };
   await page.evaluate((a) => window.__emit({ lbFill: { address: a } }), ann);
   await page.waitForTimeout(50);
@@ -194,6 +197,7 @@ const shadowInput = (name) => `document.querySelector('x-input[name="${name}"]')
   const de = await page.evaluate(() => ['vorname', 'nachname', 'strasse', 'plz', 'ort', 'land', 'telefon', 'q'].map((n) => document.querySelector('#de [name=' + n + ']').value));
   check(JSON.stringify(de) === JSON.stringify(['Jörg', 'Müller', 'Hauptstraße 5', '1010', 'Wien', 'at', '+43 1 234', '']), 'German field names and a country <select> by code (' + JSON.stringify(de) + ')');
   check(await page.evaluate(() => document.getElementById('g').value) === 'Ann', 'the other form is left alone');
+  check(await page.evaluate(() => document.querySelector('#de [name=vorname]').value) === 'Jörg', 'and the first fill left the German form alone');
   // Submitting: the address goes to Krunk for "Save address?".
   await page.evaluate(() => { document.getElementById('l2').value = ''; document.getElementById('co').value = 'DE'; });
   await page.locator('#ac button').click();

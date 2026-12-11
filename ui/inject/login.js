@@ -385,9 +385,14 @@
     }
     return null;
   }
+  // The address field the dropdown was opened for: a press on the dropdown blurs the page's field
+  // (so `focused` is gone by the time the fill arrives), and the fill must stay in its form.
+  var addressAnchor = null;
   function fillAddress(a) {
-    var scope = (focused && scopeOf(focused)) || document;
-    var list = addressFields(scope);
+    var anchor = focused || (addressAnchor && addressAnchor.isConnected ? addressAnchor : null);
+    var first = anchor ? null : addressFields(null)[0];
+    var scope = anchor ? scopeOf(anchor) : first ? scopeOf(first.el) : document;
+    var list = addressFields(scope === document ? null : scope);
     if (!list.length) return;
     var lines = String(a.street || '').split('\n');
     var full = [a.givenName, a.additionalName, a.familyName].filter(Boolean).join(' ');
@@ -510,6 +515,7 @@
     var kind = fieldKind(t);
     if (!kind) { blur(); return; }
     focused = t;
+    if (kind === 'address') addressAnchor = t;
     if (Date.now() < quietUntil) return;
     report(t, kind);
   }, true);
