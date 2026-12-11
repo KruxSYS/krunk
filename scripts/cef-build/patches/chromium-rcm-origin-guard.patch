@@ -1,0 +1,27 @@
+--- a/content/browser/storage_partition_impl.cc
++++ b/content/browser/storage_partition_impl.cc
+@@ -1707,6 +1707,24 @@
+     mojo::PendingReceiver<network::mojom::RestrictedCookieManager> receiver,
+     mojo::PendingRemote<network::mojom::CookieAccessObserver> cookie_observer) {
+   CHECK(initialized_, base::NotFatalUntil::M159);
++  // Krunk (0.37.0): the network service CHECKs that a script cookie manager's
++  // origin is the frame origin of its IsolationInfo
++  // (RestrictedCookieManager's constructor); a mismatch crashed the whole
++  // network service, every tab with it (seen twice on 2026-12-10, trigger
++  // unknown). The commit path in RenderFrameHostImpl already skips binding in
++  // that case ("it is fine for it to be null"): do the same for every caller.
++  // The frame then sees no cookies instead of every page failing to load.
++  if (role == network::mojom::RestrictedCookieManagerRole::SCRIPT &&
++      (!isolation_info.frame_origin().has_value() ||
++       !origin.IsSameOriginWith(isolation_info.frame_origin().value()))) {
++    LOG(WARNING) << "Krunk: cookie manager not bound (role SCRIPT, origin "
++                 << origin.GetDebugString() << ", frame origin "
++                 << (isolation_info.frame_origin().has_value()
++                         ? isolation_info.frame_origin()->GetDebugString()
++                         : std::string("none"))
++                 << ", service worker " << is_service_worker << ")";
++    return;
++  }
+   if (!GetContentClient()->browser()->WillCreateRestrictedCookieManager(
+           role, browser_context_, origin, isolation_info, is_service_worker,
+           process_id, routing_id, prefer_bound_cookie_context, &receiver)) {

@@ -28,8 +28,10 @@ TOOLCHAIN_HASH_KEY=3bfcb536c8      # TOOLCHAIN_HASH in src/build/vs_toolchain.py
 # -cast since 0.30.0 (patches/krunk-cast-bridge.patch, chromium-cast-dialog.patch: Krunk's own
 # device picker on Chromium's Media Router); -cast2 since 0.30.1 (chromium-cast-dialog.patch also keeps
 # Windows from starting device discovery at launch when the firewall allows it); -hist since 0.36.0
-# (patches/chromium-session-history.patch: Page.krunkGetNavigationState / krunkRestoreNavigation).
-CEF_FLAVOR=krunk-codecs-hidden-brand-private-nav-preconnect-ua-audible-chips-kx-xml-cast2-hist${CEF_FLAVOR_SUFFIX:-}
+# (patches/chromium-session-history.patch: Page.krunkGetNavigationState / krunkRestoreNavigation); -rcm
+# since 0.37.0 (patches/chromium-rcm-origin-guard.patch: a script cookie manager whose origin is not
+# its frame origin is not bound, instead of crashing the network service).
+CEF_FLAVOR=krunk-codecs-hidden-brand-private-nav-preconnect-ua-audible-chips-kx-xml-cast2-hist-rcm${CEF_FLAVOR_SUFFIX:-}
 PATCHES=$(cd "$(dirname "$0")" && pwd)/patches
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$ROOT/chromium_git/chromium/src
@@ -214,7 +216,7 @@ EOF2
     cd "$SRC"
     # KRUNK_EXTRA_TARGETS: more ninja targets (v8-snapshot/v8-snapshot.sh adds the generator).
     # shellcheck disable=SC2086
-    autoninja -C out/Release_GN_x64 cefsimple bootstrap bootstrapc ${KRUNK_EXTRA_TARGETS:-}
+    autoninja ${KRUNK_NINJA_JOBS:+-j $KRUNK_NINJA_JOBS} -C out/Release_GN_x64 cefsimple bootstrap bootstrapc ${KRUNK_EXTRA_TARGETS:-}
     ls -la out/Release_GN_x64/libcef.dll out/Release_GN_x64/bootstrap.exe
     ;;
   distrib)
