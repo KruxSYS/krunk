@@ -3,6 +3,26 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.37.0 — 2026-12-11
+
+- **Addresses.** Krunk now fills names, postal addresses, phone numbers and e-mail addresses, not
+  only logins and payment cards. When you send a form with your name and address (or a phone
+  number or e-mail), Krunk offers to save it; the next time you click into such a field, pick
+  the saved address and every field of the form is filled, the country list too. Addresses are
+  kept in your encrypted passwords vault, open only with your master password, and sync
+  end-to-end encrypted with your passwords. Manage them under Settings → Passwords → Addresses;
+  switch the offer off under Settings → Passwords → "Offer to save addresses". Importing
+  addresses from other browsers is not available yet. A vault with saved addresses can no longer
+  be opened by Krunk 0.36 or earlier.
+- **Better login detection.** Saved logins are now suggested, filled and offered for saving on
+  sites that build their sign-in and sign-up forms from web components (such as Reddit), on
+  forms without a real form element, and on forms that sign in without loading a new page.
+- **Fixed:** Cut and Delete in the address bar's right-click menu did not remove the selected
+  text (Delete could even clear the whole address for a moment). Now they remove exactly the
+  selection, and Cut puts it on the clipboard.
+- **Fixed:** a rare crash in Krunk's network process that could stop every page from loading
+  for a moment.
+
 ## 0.36.2 — 2026-12-10
 
 - **Address-bar ranking:** a page that only passed you on to another one (a redirect or a page
