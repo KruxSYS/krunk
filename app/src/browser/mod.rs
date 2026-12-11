@@ -915,7 +915,7 @@ impl Browser {
         c.on_got_focus(move || {
             if let Some(b) = weak.upgrade() {
                 if tab.is_some()
-                    && matches!(b.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill))
+                    && matches!(b.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill | PopupKind::AddressFill))
                     && b.suggest_open_tab() == tab
                 {
                     return;
@@ -3229,6 +3229,7 @@ impl Browser {
                 Ok(ContentMessage::CardSubmit { number, exp_month, exp_year, name }) => {
                     self.card_submitted(id, &origin, &number, exp_month, exp_year, name)
                 }
+                Ok(ContentMessage::AddressSubmit { fields }) => self.address_submitted(id, &origin, fields),
                 Ok(ContentMessage::FieldFocus {
                     field,
                     rect,
@@ -3731,6 +3732,10 @@ impl Browser {
             Request::SuggestGenerate { tab_id, frame_id } => self.suggest_generate(tab_id, &frame_id),
             Request::CardFillPick { tab_id, frame_id, card_id } => self.card_fill_pick(tab_id, &frame_id, &card_id),
             Request::SaveCardReply { tab_id, origin, accept } => self.save_card_reply(tab_id, &origin, accept),
+            Request::AddressFillPick { tab_id, frame_id, address_id } => {
+                self.address_fill_pick(tab_id, &frame_id, &address_id)
+            }
+            Request::SaveAddressReply { tab_id, origin, accept } => self.save_address_reply(tab_id, &origin, accept),
             Request::PasswordSavedUndo { entry_id } => self.password_saved_undo(&entry_id),
             Request::PasswordSavedEdit { entry_id } => {
                 self.open_page_at(Page::Passwords, Some(&format!("entry={entry_id}")));
@@ -3766,7 +3771,11 @@ impl Browser {
             | Request::CardSave { .. }
             | Request::CardDelete { .. }
             | Request::CardReveal { .. }
-            | Request::CardCopy { .. }) => self.dispatch_vault(tab, req_id, r),
+            | Request::CardCopy { .. }
+            | Request::AddressList
+            | Request::AddressGet { .. }
+            | Request::AddressSave { .. }
+            | Request::AddressDelete { .. }) => self.dispatch_vault(tab, req_id, r),
             Request::ShieldAllowSite { allow } => self.shield_allow_site(allow),
             r @ (Request::GetAllowlist
             | Request::AllowlistAdd { .. }

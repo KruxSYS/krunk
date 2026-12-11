@@ -74,6 +74,7 @@
   "vaultRemainUnlocked": true,
   "offerSavePasswords": true,
   "offerSaveCards": true,
+  "offerSaveAddresses": true,
   "passgen": {
     "length": 20,
     "symbols": true

@@ -142,6 +142,10 @@ pub enum PopupKind {
     CardFill,
     /// "Save this card?" (0.6.0).
     SaveCard,
+    /// Saved addresses under an address, name, phone or e-mail field (0.37.0).
+    AddressFill,
+    /// "Save this address?" (0.37.0).
+    SaveAddress,
     Fill,
     /// A folder of the bookmarks bar (opened with `ShowBookmarkFolder`).
     BookmarkFolder,
@@ -243,6 +247,7 @@ impl PopupKind {
             | PopupKind::AddressSuggest
             | PopupKind::Suggest
             | PopupKind::CardFill
+            | PopupKind::AddressFill
             | PopupKind::TabPreview
             | PopupKind::PipVolume => PopupAnchor::Keep,
             _ => PopupAnchor::Drop,
@@ -254,6 +259,7 @@ impl PopupKind {
             self,
             PopupKind::Suggest
                 | PopupKind::CardFill
+                | PopupKind::AddressFill
                 | PopupKind::AddressSuggest
                 | PopupKind::AddressMenu
                 | PopupKind::PipVolume
@@ -559,6 +565,11 @@ pub enum PopupContent {
     CardFill { tab_id: u32, frame_id: String, origin: String, locked: bool, cards: Vec<CardChoice> },
     /// "Save this card?" after a checkout (0.6.0; the brand and last four digits only).
     SaveCard { tab_id: u32, origin: String, brand: String, last4: String },
+    /// Saved addresses for an address field of frame `frame_id` (0.37.0; name and city only).
+    AddressFill { tab_id: u32, frame_id: String, origin: String, locked: bool, addresses: Vec<AddressChoice> },
+    /// "Save this address?" after a form was sent (0.37.0): `label` is the name and city;
+    /// `update`: it changes a saved one.
+    SaveAddress { tab_id: u32, origin: String, label: String, update: bool },
     /// "Save password for `username` on `origin`?" (no password is sent to the UI).
     SavePassword { tab_id: u32, origin: String, username: String, update: bool },
     /// The login was saved without asking (a generated password): Undo and Edit (0.6.0).
@@ -880,6 +891,10 @@ pub enum UnlockPurpose {
     Suggest,
     /// Unlock chosen from the card dropdown under a payment field (0.6.0).
     CardFill,
+    /// An address offered to save after a form was sent (0.37.0).
+    SaveAddress,
+    /// Unlock chosen from the address dropdown (0.37.0).
+    AddressFill,
     /// Settings → import passwords from another browser or a CSV file (Krunk 0.5.0).
     Import,
     /// A site's HTTP sign-in dialog (0.8.0).
@@ -897,6 +912,9 @@ pub enum FieldKind {
     /// A password field where a new password is chosen (`autocomplete=new-password`, a
     /// confirm field, a sign-up form): the generator is offered.
     NewPassword,
+    /// A name, address, phone or e-mail field outside a login form (0.37.0): saved addresses
+    /// are offered.
+    Address,
 }
 
 /// A field's rectangle in CSS px of its own frame's viewport (untrusted; clamped by the host).
@@ -956,6 +974,8 @@ impl PopupContent {
             PopupContent::SavePassword { .. } => PopupKind::SavePassword,
             PopupContent::CardFill { .. } => PopupKind::CardFill,
             PopupContent::SaveCard { .. } => PopupKind::SaveCard,
+            PopupContent::AddressFill { .. } => PopupKind::AddressFill,
+            PopupContent::SaveAddress { .. } => PopupKind::SaveAddress,
             PopupContent::PasswordSaved { .. } => PopupKind::PasswordSaved,
             PopupContent::Fill { .. } => PopupKind::Fill,
             PopupContent::Permission { .. } => PopupKind::Permission,
@@ -1760,6 +1780,33 @@ pub enum Request {
         origin: String,
         accept: bool,
     },
+    // ---- addresses (0.37.0) ----
+    AddressList,
+    /// One address's fields, for the edit form (the vault must be open).
+    AddressGet {
+        id: String,
+    },
+    AddressSave {
+        /// `None` adds one.
+        #[serde(default)]
+        id: Option<String>,
+        fields: crate::vault::AddressFields,
+    },
+    AddressDelete {
+        id: String,
+    },
+    /// An address chosen in the fill dropdown of frame `frame_id`.
+    AddressFillPick {
+        tab_id: u32,
+        frame_id: String,
+        address_id: String,
+    },
+    /// The answer to "Save this address?".
+    SaveAddressReply {
+        tab_id: u32,
+        origin: String,
+        accept: bool,
+    },
     /// Origins on the "never save" list, and removing one.
     GetNeverSave,
     NeverSaveRemove {
@@ -2527,6 +2574,8 @@ impl Sender {
                     | R::SuggestGenerate { .. }
                     | R::CardFillPick { .. }
                     | R::SaveCardReply { .. }
+                    | R::AddressFillPick { .. }
+                    | R::SaveAddressReply { .. }
                     | R::VaultStatus
                     | R::VaultUnlock { .. }
                     | R::UpdateReply { .. }
@@ -2589,6 +2638,10 @@ impl Sender {
                     | R::CardDelete { .. }
                     | R::CardReveal { .. }
                     | R::CardCopy { .. }
+                    | R::AddressList
+                    | R::AddressGet { .. }
+                    | R::AddressSave { .. }
+                    | R::AddressDelete { .. }
                     | R::VaultChangePassword { .. }
                     | R::VaultRecoveryCreate { .. }
                     | R::VaultRecoveryConfirm { .. }
@@ -2984,6 +3037,9 @@ pub enum ContentMessage {
     /// The page called `Notification.requestPermission()` (Krunk's shim; the engine never
     /// asks the embedder for notifications in Alloy style).
     NotificationPermission {},
+    /// A form with an address, name, phone or e-mail was sent (main frame only; 0.37.0): the
+    /// browser may offer to save it.
+    AddressSubmit { fields: crate::vault::AddressFields },
 }
 
 /// Parses a message from web content.
@@ -3455,6 +3511,17 @@ pub enum Event {
     ToolbarOpen {
         item: String,
     },
+}
+
+/// A saved address as the fill dropdown shows it (0.37.0): no street, phone or e-mail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressChoice {
+    pub id: String,
+    /// The name (or the organisation), with the label if there is one.
+    pub label: String,
+    /// The city and country.
+    pub detail: String,
 }
 
 /// A saved card as the fill dropdown shows it (0.6.0).
@@ -6287,5 +6354,52 @@ mod tests {
             r#"{"cmd":"certProceed","url":"https://a.example/","sha256":"x","remember":true,"host":"b"}"#
         )
         .is_err());
+    }
+
+    /// 0.37.0: addresses. A sent address comes from the main frame only; the passwords page
+    /// manages them; the dropdown and the save prompt answer from the popup.
+    #[test]
+    fn address_messages_and_who_may_send_them() {
+        let m = parse_content(r#"{"lb":"addressSubmit","fields":{"givenName":"Ann","city":"Berlin","country":"DE"}}"#)
+            .unwrap();
+        match m {
+            ContentMessage::AddressSubmit { fields } => {
+                assert_eq!((fields.given_name.as_str(), fields.city.as_str()), ("Ann", "Berlin"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(parse_content(r#"{"lb":"addressSubmit","fields":{"ssn":"x"}}"#).is_err(), "unknown fields are refused");
+        assert_eq!(
+            parse_content_frame(r#"{"lb":"addressSubmit","fields":{"givenName":"Ann"}}"#),
+            Err(ProtocolError::Forbidden),
+            "never from a sub-frame"
+        );
+        let focus = parse_content_frame(
+            r#"{"lb":"fieldFocus","field":"address","rect":{"x":1,"y":2,"width":30,"height":10},"autocomplete":"city"}"#,
+        )
+        .unwrap();
+        assert!(matches!(focus, ContentMessage::FieldFocus { field: FieldKind::Address, .. }));
+        let page = |json: &str| parse_request(Sender::Page(Page::Passwords), json).map(|e| e.request);
+        assert!(matches!(page(r#"{"cmd":"addressList"}"#), Ok(Request::AddressList)));
+        assert!(matches!(page(r#"{"cmd":"addressSave","id":null,"fields":{"familyName":"Smith"}}"#), Ok(Request::AddressSave { id: None, .. })));
+        assert!(matches!(page(r#"{"cmd":"addressDelete","id":"x"}"#), Ok(Request::AddressDelete { .. })));
+        assert!(parse_request(Sender::Page(Page::Settings), r#"{"cmd":"addressList"}"#).is_err());
+        assert!(parse_request(Sender::Popup, r#"{"cmd":"addressGet","id":"x"}"#).is_err());
+        let pick = parse_request(Sender::Popup, r#"{"cmd":"addressFillPick","tabId":1,"frameId":"f","addressId":"a"}"#);
+        assert!(matches!(pick.map(|e| e.request), Ok(Request::AddressFillPick { .. })));
+        assert!(parse_request(Sender::Shell, r#"{"cmd":"saveAddressReply","tabId":1,"origin":"o","accept":true}"#).is_err());
+        let fill = PopupContent::AddressFill {
+            tab_id: 1,
+            frame_id: "f".into(),
+            origin: "https://shop.example".into(),
+            locked: false,
+            addresses: vec![AddressChoice { id: "a".into(), label: "Ann".into(), detail: "Berlin".into() }],
+        };
+        assert_eq!(fill.kind(), PopupKind::AddressFill);
+        assert!(!PopupKind::AddressFill.takes_focus());
+        let json = serde_json::to_value(&fill).unwrap();
+        assert_eq!((json["kind"].as_str(), json["frameId"].as_str()), (Some("addressFill"), Some("f")));
+        let save = PopupContent::SaveAddress { tab_id: 1, origin: "o".into(), label: "Ann, Berlin".into(), update: true };
+        assert_eq!(serde_json::to_value(&save).unwrap()["kind"], "saveAddress");
     }
 }

@@ -1134,6 +1134,7 @@ mod tests {
             "ntp",
             "ntpSearchUrl",
             "offerSaveCards",
+            "offerSaveAddresses",
             "passgen",
             "permissions",
             "protectedContent",

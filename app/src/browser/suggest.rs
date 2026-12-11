@@ -61,6 +61,8 @@ struct Open {
     rect: PopupRect,
     /// The dropdown is for a payment-card field (0.6.0).
     card: bool,
+    /// The dropdown is for an address field (0.37.0).
+    address: bool,
 }
 
 /// After a fill the page focuses the filled field (and the focus returns from the unlock
@@ -102,6 +104,9 @@ impl Browser {
         }
         if field == FieldKind::Card {
             return self.card_field_focus(tab, frame_id, origin, main_frame, rect);
+        }
+        if field == FieldKind::Address {
+            return self.address_field_focus(tab, frame_id, origin, main_frame, rect);
         }
         let now = now_ms();
         if now - self.suggest.shown_at.get() < MIN_INTERVAL_MS {
@@ -163,6 +168,7 @@ impl Browser {
                 FieldKind::Username => "username",
                 FieldKind::NewPassword => "new-password",
                 FieldKind::Card => "card",
+                FieldKind::Address => "address",
             },
             if locked { "vault locked" } else { "matches" },
             if main_frame { "" } else { ", in a frame" }
@@ -174,6 +180,7 @@ impl Browser {
             origin: origin.to_string(),
             rect: popup_rect,
             card: false,
+            address: false,
         });
         let offered = generated.as_ref().map(|g| g.to_string());
         *self.suggest.generated.borrow_mut() = generated;
@@ -227,6 +234,7 @@ impl Browser {
             origin: origin.to_string(),
             rect: popup_rect,
             card: true,
+            address: false,
         });
         self.show_popup(
             PopupContent::CardFill {
@@ -239,6 +247,115 @@ impl Browser {
             Some(popup_rect),
         );
         self.watch_suggest_presses(tab, main_frame, rect);
+    }
+
+    /// An address, name, phone or e-mail field got the focus (0.37.0): the saved addresses
+    /// (name and city), or "Unlock" while the vault is locked and has a file. Never in private
+    /// tabs.
+    fn address_field_focus(&self, tab: TabId, frame_id: &str, origin: &str, main_frame: bool, rect: FieldRect) {
+        if self.tab(tab).is_some_and(|t| t.private) || !self.vault_exists() {
+            return;
+        }
+        let now = now_ms();
+        if now - self.suggest.shown_at.get() < MIN_INTERVAL_MS {
+            return;
+        }
+        let just_filled = self.suggest.quiet.borrow();
+        if just_filled.as_ref().is_some_and(|(t, f, until)| *t == tab && f == frame_id && now < *until) {
+            return;
+        }
+        drop(just_filled);
+        let locked = !self.vault_unlocked();
+        // Locked: only when the vault has addresses (the file says so without the key).
+        if locked && !self.vault_has_addresses() {
+            return;
+        }
+        let addresses = if locked { Vec::new() } else { self.address_choices() };
+        if !locked && addresses.is_empty() {
+            return;
+        }
+        let Some(anchor) = self.suggest_anchor(tab, main_frame, rect) else { return };
+        let (one, two) = if locked { (1, 0) } else { (0, addresses.len()) };
+        let popup_rect = PopupRect {
+            x: anchor.x,
+            y: anchor.y,
+            width: WIDTH_CSS.max(anchor.width.min(420.0)),
+            height: list_height(one, two),
+        };
+        info!("tab {tab}: saved addresses for an address field ({})", if locked { "vault locked" } else { "choices" });
+        self.suggest.shown_at.set(now);
+        *self.suggest.open.borrow_mut() = Some(Open {
+            tab,
+            frame_id: frame_id.to_string(),
+            origin: origin.to_string(),
+            rect: popup_rect,
+            card: false,
+            address: true,
+        });
+        self.show_popup(
+            PopupContent::AddressFill {
+                tab_id: tab,
+                frame_id: frame_id.to_string(),
+                origin: origin.to_string(),
+                locked,
+                addresses,
+            },
+            Some(popup_rect),
+        );
+        self.watch_suggest_presses(tab, main_frame, rect);
+    }
+
+    fn address_choices(&self) -> Vec<lb_core::protocol::AddressChoice> {
+        self.vaults
+            .vault
+            .borrow()
+            .as_ref()
+            .map(|v| {
+                v.address_summaries()
+                    .into_iter()
+                    .map(|a| lb_core::protocol::AddressChoice {
+                        id: a.id,
+                        label: if a.nickname.is_empty() { a.name } else { format!("{} ({})", a.name, a.nickname) },
+                        detail: [a.city, a.country].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// An address chosen in the dropdown (0.37.0): its fields go to that frame's form.
+    pub(super) fn address_fill_pick(&self, tab: TabId, frame_id: &str, address_id: &str) {
+        let open = self.suggest.open.borrow_mut().take();
+        self.hide_popup();
+        let Some(o) = open.filter(|o| o.tab == tab && o.frame_id == frame_id && o.address) else {
+            info!("address fill dropped: no dropdown for that frame");
+            return;
+        };
+        if self.active_id() != Some(o.tab) {
+            return;
+        }
+        let Some(view) = self.tab_view(o.tab) else { return };
+        let Some(frame_url) = view.frame_url(&o.frame_id) else { return };
+        if lb_core::urlclean::origin_of(&frame_url).as_deref() != Some(o.origin.as_str()) {
+            info!("address fill dropped: the frame navigated");
+            return;
+        }
+        let message = {
+            let vault = self.vaults.vault.borrow();
+            let Some(a) = vault.as_ref().and_then(|v| v.address(address_id)) else { return };
+            let Ok(fields) = serde_json::to_string(&a.fields) else { return };
+            let fields = Zeroizing::new(fields);
+            let mut m = Zeroizing::new(String::with_capacity(fields.len() + 32));
+            m.push_str("{\"lbFill\":{\"address\":");
+            m.push_str(&fields);
+            m.push_str("}}");
+            m
+        };
+        if view.post_json_to_frame(&o.frame_id, &message) {
+            info!("tab {tab}: address filled");
+            *self.suggest.quiet.borrow_mut() = Some((o.tab, o.frame_id.clone(), now_ms() + QUIET_AFTER_FILL_MS));
+            self.touch_vault();
+        }
     }
 
     fn card_choices(&self) -> Vec<lb_core::protocol::CardChoice> {
@@ -310,6 +427,7 @@ impl Browser {
         match field {
             FieldKind::Username => FieldKind::Username,
             FieldKind::Card => FieldKind::Card,
+            FieldKind::Address => FieldKind::Address,
             FieldKind::Password | FieldKind::NewPassword => {
                 if lb_core::passgen::wants_new_password(autocomplete, passwords, text) {
                     FieldKind::NewPassword
@@ -366,7 +484,7 @@ impl Browser {
                 let (x, y) = cursor::position();
                 x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
             });
-        if !on_popup && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill)) {
+        if !on_popup && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill | PopupKind::AddressFill)) {
             self.hide_popup();
         }
     }
@@ -456,7 +574,13 @@ impl Browser {
         let open = self.suggest.open.borrow_mut().take();
         let Some(o) = open.filter(|o| o.tab == tab && o.frame_id == frame_id) else { return };
         *self.suggest.unlock_frame.borrow_mut() = Some(o.clone());
-        let purpose = if o.card { UnlockPurpose::CardFill } else { UnlockPurpose::Suggest };
+        let purpose = if o.card {
+            UnlockPurpose::CardFill
+        } else if o.address {
+            UnlockPurpose::AddressFill
+        } else {
+            UnlockPurpose::Suggest
+        };
         *self.vaults.unlock_for.borrow_mut() = Some((tab, o.origin.clone(), purpose));
         self.show_unlock_prompt(None);
     }
@@ -468,6 +592,27 @@ impl Browser {
             self.hide_popup();
             return;
         };
+        if o.address {
+            // The address dropdown again, now with the choices.
+            let addresses = self.address_choices();
+            if addresses.is_empty() {
+                self.hide_popup();
+                return;
+            }
+            let rect = PopupRect { height: list_height(0, addresses.len()), ..o.rect };
+            *self.suggest.open.borrow_mut() = Some(Open { rect, ..o.clone() });
+            self.show_popup(
+                PopupContent::AddressFill {
+                    tab_id: o.tab,
+                    frame_id: o.frame_id.clone(),
+                    origin: o.origin.clone(),
+                    locked: false,
+                    addresses,
+                },
+                Some(rect),
+            );
+            return;
+        }
         if o.card {
             // The card dropdown again, now with the choices.
             let cards = self.card_choices();
@@ -566,7 +711,7 @@ impl Browser {
 
     fn suggest_press_outside(&self) {
         if self.suggest.open.borrow().is_some()
-            && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill))
+            && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill | PopupKind::AddressFill))
         {
             info!("login suggestions closed: a press outside");
             self.hide_popup();

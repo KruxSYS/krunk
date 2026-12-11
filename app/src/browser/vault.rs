@@ -34,6 +34,37 @@ pub(super) struct PendingCard {
     created: i64,
 }
 
+/// An address offered to save after a form was sent (0.37.0), waiting for the answer or the
+/// unlock. `update`: the saved address it changes (known only while the vault was open).
+pub(super) struct PendingAddress {
+    tab_id: TabId,
+    origin: String,
+    fields: core_vault::AddressFields,
+    update: Option<String>,
+    created: i64,
+}
+
+/// `new` on top of `old`: every field the form filled in replaces the saved one, the rest (and
+/// the label) stays.
+fn merge_address(old: &core_vault::AddressFields, new: core_vault::AddressFields) -> core_vault::AddressFields {
+    let pick = |n: Zeroizing<String>, o: &Zeroizing<String>| if n.trim().is_empty() { o.clone() } else { n };
+    core_vault::AddressFields {
+        given_name: pick(new.given_name, &old.given_name),
+        additional_name: pick(new.additional_name, &old.additional_name),
+        family_name: pick(new.family_name, &old.family_name),
+        organization: pick(new.organization, &old.organization),
+        street: pick(new.street, &old.street),
+        city: pick(new.city, &old.city),
+        region: pick(new.region, &old.region),
+        postal_code: pick(new.postal_code, &old.postal_code),
+        country: pick(new.country, &old.country),
+        country_name: pick(new.country_name, &old.country_name),
+        phone: pick(new.phone, &old.phone),
+        email: pick(new.email, &old.email),
+        nickname: old.nickname.clone(),
+    }
+}
+
 /// Timer: auto-lock check.
 pub(super) const VAULT_TIMER: usize = 4;
 /// A generated password counts as chosen for this long (sign-up forms take a while).
@@ -70,6 +101,8 @@ pub(super) struct VaultHost {
     pending_save: RefCell<Option<PendingSave>>,
     /// A card offered to save at checkout (0.6.0), waiting for the answer or the unlock.
     pending_card: RefCell<Option<PendingCard>>,
+    /// An address offered to save (0.37.0).
+    pending_address: RefCell<Option<PendingAddress>>,
     /// What to do after the unlock prompt succeeds.
     pub(super) unlock_for: RefCell<Option<(TabId, String, UnlockPurpose)>>,
     /// A generated password the user chose (tab, origin, password, when): its submit is
@@ -164,6 +197,11 @@ impl Browser {
 
     pub(super) fn vault_exists(&self) -> bool {
         core_vault::exists(&self.dirs.vault())
+    }
+
+    /// The vault file has addresses (0.37.0; read without unlocking).
+    pub(super) fn vault_has_addresses(&self) -> bool {
+        core_vault::has_addresses(&self.dirs.vault())
     }
 
     pub(super) fn vault_unlocked(&self) -> bool {
@@ -365,6 +403,38 @@ impl Browser {
                         self.reply_vault(tab, req_id, r);
                     }
                     Request::CardReveal { id, password } => self.card_reveal(tab, req_id, id, password),
+                    Request::AddressList => {
+                        let list =
+                            self.vaults.vault.borrow().as_ref().map(Vault::address_summaries).unwrap_or_default();
+                        self.reply(tab, Event::ok(req_id, list));
+                    }
+                    Request::AddressGet { id } => {
+                        let r = self
+                            .vaults
+                            .vault
+                            .borrow()
+                            .as_ref()
+                            .and_then(|v| v.address(&id).map(|a| a.fields.clone()))
+                            .ok_or(VaultError::NotFound);
+                        self.reply_vault(tab, req_id, r);
+                    }
+                    Request::AddressSave { id, fields } => {
+                        let r = match self.vaults.vault.borrow_mut().as_mut() {
+                            Some(v) => v.save_address(id.as_deref(), fields, now_ms(), &Dpapi),
+                            None => Err(VaultError::NotFound),
+                        };
+                        if r.is_ok() {
+                            self.touch_vault();
+                        }
+                        self.reply_vault(tab, req_id, r);
+                    }
+                    Request::AddressDelete { id } => {
+                        let r = match self.vaults.vault.borrow_mut().as_mut() {
+                            Some(v) => v.delete_address(&id, &Dpapi),
+                            None => Err(VaultError::NotFound),
+                        };
+                        self.reply_vault(tab, req_id, r);
+                    }
                     Request::CardCopy { id } => self.card_copy(tab, req_id, &id),
                     _ => {}
                 }
@@ -644,6 +714,86 @@ impl Browser {
         });
         info!("tab {tab_id}: card seen at checkout ({brand} •••• {last4}); offering to save");
         self.show_prompt(PopupContent::SaveCard { tab_id, origin: origin.to_string(), brand, last4 }, 0);
+    }
+
+    // ------------------------------------------------------------ addresses (0.37.0)
+
+    /// A form with an address, name, phone or e-mail was sent on `origin`: offer to save it
+    /// (never in private tabs, not when it is stored already, only with a vault). No value is
+    /// ever logged.
+    pub(super) fn address_submitted(&self, tab_id: TabId, origin: &str, mut fields: core_vault::AddressFields) {
+        if !self.settings.borrow().offer_save_addresses
+            || self.active_id() != Some(tab_id)
+            || self.tab(tab_id).is_some_and(|t| t.private)
+            || !self.vault_exists()
+        {
+            return;
+        }
+        fields.tidy();
+        // (The label is the user's own, never the page's.)
+        fields.nickname = Zeroizing::new(String::new());
+        if core_vault::validate_address(&fields).is_err() {
+            return;
+        }
+        let found = self.vaults.vault.borrow().as_ref().map(|v| v.address_match(&fields));
+        let update = match found {
+            Some(core_vault::AddressMatch::Same(_)) => return,
+            Some(core_vault::AddressMatch::Similar(id)) => Some(id),
+            _ => None,
+        };
+        let name = fields.full_name();
+        let label = [if name.is_empty() { fields.organization.to_string() } else { name }, fields.city.to_string()]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let is_update = update.is_some();
+        *self.vaults.pending_address.borrow_mut() =
+            Some(PendingAddress { tab_id, origin: origin.to_string(), fields, update, created: now_ms() });
+        info!("tab {tab_id}: an address was sent; offering to {}", if is_update { "update it" } else { "save it" });
+        self.show_prompt(PopupContent::SaveAddress { tab_id, origin: origin.to_string(), label, update: is_update }, 0);
+    }
+
+    pub(super) fn save_address_reply(&self, tab_id: TabId, origin: &str, accept: bool) {
+        let pending = self.vaults.pending_address.borrow_mut().take();
+        self.hide_popup();
+        let Some(p) = pending else { return };
+        if !accept || p.tab_id != tab_id || p.origin != origin || now_ms() - p.created > PENDING_SAVE_MS {
+            return;
+        }
+        if !self.vault_unlocked() {
+            *self.vaults.pending_address.borrow_mut() = Some(p);
+            *self.vaults.unlock_for.borrow_mut() = Some((tab_id, origin.to_string(), UnlockPurpose::SaveAddress));
+            self.show_unlock_prompt(None);
+            return;
+        }
+        self.store_pending_address(p);
+    }
+
+    /// Saves an accepted address: an update keeps what the form left empty; one offered while
+    /// the vault was locked is checked again now (already there: nothing to do).
+    fn store_pending_address(&self, p: PendingAddress) {
+        let r = match self.vaults.vault.borrow_mut().as_mut() {
+            Some(v) => {
+                let target = match (&p.update, v.address_match(&p.fields)) {
+                    (_, core_vault::AddressMatch::Same(_)) => return,
+                    (Some(id), _) => Some(id.clone()),
+                    (None, core_vault::AddressMatch::Similar(id)) => Some(id),
+                    (None, core_vault::AddressMatch::New) => None,
+                };
+                let fields = match target.as_deref().and_then(|id| v.address(id)) {
+                    Some(old) => merge_address(&old.fields, p.fields),
+                    None => p.fields,
+                };
+                v.save_address(target.as_deref(), fields, now_ms(), &Dpapi).map(|_| ())
+            }
+            None => return,
+        };
+        match r {
+            Ok(()) => info!("address saved"),
+            Err(e) => warning!("saving the address failed: {e}"),
+        }
+        self.touch_vault();
     }
 
     pub(super) fn save_card_reply(&self, tab_id: TabId, origin: &str, accept: bool) {
@@ -1066,6 +1216,10 @@ impl Browser {
             PopupContent::SaveCard { .. } => {
                 self.vaults.pending_card.borrow_mut().take();
             }
+            PopupContent::AddressFill { .. } => self.suggest_dismissed(),
+            PopupContent::SaveAddress { .. } => {
+                self.vaults.pending_address.borrow_mut().take();
+            }
             PopupContent::Permission { prompt_id, .. } => self.permission_dismissed(*prompt_id),
             PopupContent::ExtInstall { request_id, .. } => self.ext_install_dismissed(*request_id),
             PopupContent::HttpAuth { tab_id, .. } => self.http_auth_hidden(*tab_id),
@@ -1079,6 +1233,9 @@ impl Browser {
                     }
                     UnlockPurpose::SaveCard => {
                         self.vaults.pending_card.borrow_mut().take();
+                    }
+                    UnlockPurpose::SaveAddress => {
+                        self.vaults.pending_address.borrow_mut().take();
                     }
                     UnlockPurpose::Import => self.import_unlock_dismissed(),
                     UnlockPurpose::HttpAuth => self.http_auth_unlock_dismissed(),
@@ -1133,7 +1290,14 @@ impl Browser {
                     self.store_pending_card(p);
                 }
             }
-            UnlockPurpose::Suggest | UnlockPurpose::CardFill => self.after_unlock_suggest(tab_id, &origin),
+            UnlockPurpose::SaveAddress => {
+                if let Some(p) = self.vaults.pending_address.borrow_mut().take() {
+                    self.store_pending_address(p);
+                }
+            }
+            UnlockPurpose::Suggest | UnlockPurpose::CardFill | UnlockPurpose::AddressFill => {
+                self.after_unlock_suggest(tab_id, &origin)
+            }
             UnlockPurpose::Import => self.after_unlock_import(),
             UnlockPurpose::HttpAuth => self.after_unlock_http_auth(tab_id),
         }

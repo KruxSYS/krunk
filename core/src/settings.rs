@@ -571,6 +571,8 @@ pub struct Settings {
     pub offer_save_passwords: bool,
     /// Offer to save a payment card after a checkout (Krunk 0.6.0).
     pub offer_save_cards: bool,
+    /// Offer to save an address after a form with one was sent (Krunk 0.37.0).
+    pub offer_save_addresses: bool,
     /// The password generator (Krunk 0.6.0).
     pub passgen: crate::passgen::Passgen,
 
@@ -1067,6 +1069,7 @@ impl Default for Settings {
             vault_remain_unlocked: true,
             offer_save_passwords: true,
             offer_save_cards: true,
+            offer_save_addresses: true,
             passgen: crate::passgen::Passgen::default(),
             download_dir: String::new(),
             ask_where_to_save: false,

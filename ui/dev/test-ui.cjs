@@ -2844,6 +2844,12 @@ async function testPasswords(browser) {
     h.cardDelete = (m) => { st.cards = st.cards.filter((c) => c.id !== m.id); return null; };
     h.cardReveal = (m) => { if (m.password !== 'correct horse battery') throw new Error('Wrong master password.'); return { number: '4111111111111111', address: m.id === 'k1' ? '1 Main St, Springfield' : '' }; };
     h.cardCopy = () => null;
+    // 0.37.0 addresses: name and city in the list, the fields only for the edit form.
+    st.addresses = st.addresses || [{ id: 'ad1', nickname: 'Home', name: 'Alice Example', city: 'Springfield', country: 'US' }];
+    h.addressList = () => st.addresses;
+    h.addressGet = (m) => ({ givenName: 'Alice', familyName: 'Example', street: '1 Main St\nFlat 2', city: 'Springfield', postalCode: '62701', country: 'US', phone: '+1 555 0100', email: 'alice@example.com', nickname: 'Home', id: m.id });
+    h.addressSave = (m) => { if (!m.id) st.addresses.push({ id: 'ad2', nickname: m.fields.nickname, name: m.fields.givenName + ' ' + m.fields.familyName, city: m.fields.city, country: m.fields.country }); return 'ad2'; };
+    h.addressDelete = (m) => { st.addresses = st.addresses.filter((a) => a.id !== m.id); return null; };
   };
   const entries = [
     { id: 'a1', origin: 'https://github.com', username: 'octocat', hasNote: false, updated: 1 },
@@ -2905,7 +2911,7 @@ async function testPasswords(browser) {
   // List.
   await page.setViewportSize({ width: 1000, height: 560 });
   await page.waitForSelector('.pw-row');
-  check((await page.locator('.pw-row:not(.card-row)').count()) === 3, 'lists 3 logins');
+  check((await page.locator('.pw-row:not(.card-row):not(.address-row)').count()) === 3, 'lists 3 logins');
   check(!(await page.content()).includes('Tr0ub4dor'), 'no password in the page before reveal');
   await page.waitForTimeout(100);
   await shot(page, 'passwords-list.png');
@@ -3054,6 +3060,39 @@ async function testPasswords(browser) {
   await page.click('#lb-dialog-ok');
   await page.waitForTimeout(60);
   check((await lastSent(page, 'cardDelete')).id === 'k2' && (await page.locator('.card-row').count()) === 2, 'then sends cardDelete{id} and the list reloads');
+  // 0.37.0: Addresses, listed by name and city only.
+  check((await page.textContent('.address-row[data-id="ad1"]')).includes('Home · Alice Example') && (await page.textContent('.address-row[data-id="ad1"]')).includes('Springfield, US') && !(await page.textContent('#addresses')).includes('Main St'), 'Addresses lists the name and city, not the street');
+  await page.click('#address-add');
+  await page.fill('#a-given', 'Bob');
+  await page.fill('#a-family', 'Builder');
+  await page.fill('#a-street', '9 Elm Rd\nUnit 4');
+  await page.fill('#a-city', 'Berlin');
+  await page.fill('#a-country', 'D1');
+  await page.locator('#address-dialog button[value="ok"]').click();
+  await page.waitForTimeout(60);
+  check((await page.textContent('#a-country-error')).includes('Two letters'), 'a country code must be two letters');
+  await page.fill('#a-country', 'de');
+  await page.fill('#a-phone', '+49 30 1234');
+  await page.locator('#address-dialog button[value="ok"]').click();
+  await page.waitForTimeout(60);
+  const as = await lastSent(page, 'addressSave');
+  check(as && as.id === null && as.fields.givenName === 'Bob' && as.fields.street === '9 Elm Rd\nUnit 4' && as.fields.country === 'de' && as.fields.phone === '+49 30 1234' && Object.keys(as.fields).length === 13, 'Add sends addressSave{fields} (' + JSON.stringify(as && as.fields) + ')');
+  check((await page.locator('.address-row').count()) === 2, 'the list reloads');
+  await page.locator('.address-row[data-id="ad1"]').hover();
+  await page.locator('.address-row[data-id="ad1"] .icon-btn[title="Edit"]').click();
+  await page.waitForTimeout(60);
+  check((await lastSent(page, 'addressGet')).id === 'ad1' && await page.inputValue('#a-street') === '1 Main St\nFlat 2' && await page.inputValue('#a-email') === 'alice@example.com', 'Edit loads the fields with addressGet');
+  await page.fill('#a-city', 'Shelbyville');
+  await page.locator('#address-dialog button[value="ok"]').click();
+  await page.waitForTimeout(60);
+  const ae = await lastSent(page, 'addressSave');
+  check(ae && ae.id === 'ad1' && ae.fields.city === 'Shelbyville' && ae.fields.nickname === 'Home', 'Edit sends the id with the changed fields');
+  await page.locator('.address-row[data-id="ad1"]').hover();
+  await page.locator('.address-row[data-id="ad1"] .icon-btn[title="Delete"]').click();
+  await page.waitForSelector('#lb-dialog-ok');
+  await page.click('#lb-dialog-ok');
+  await page.waitForTimeout(60);
+  check((await lastSent(page, 'addressDelete')).id === 'ad1' && (await page.locator('.address-row').count()) === 1, 'Delete asks first, then sends addressDelete{id}');
   await page.click('#change');
   await page.fill('#c-old', 'correct horse battery');
   await page.fill('#c-new', 'new master pass 1');

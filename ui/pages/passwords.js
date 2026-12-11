@@ -115,7 +115,7 @@
     form.querySelectorAll('.field-error, .error').forEach((p) => { p.textContent = ''; });
     form.querySelectorAll('[aria-invalid]').forEach((i) => i.removeAttribute('aria-invalid'));
   }
-  ['entry-form', 'card-form'].forEach(function (id) {
+  ['entry-form', 'card-form', 'address-form'].forEach(function (id) {
     $(id).addEventListener('input', function (ev) {
       const t = ev.target;
       if (!t.hasAttribute('aria-invalid')) return;
@@ -349,6 +349,7 @@
     LB.request('vaultList').then(function (list) { entries = list; render(); }, function () { status(); });
     LB.request('getNeverSave').then(renderNever, function () {});
     loadCards();
+    loadAddresses();
   }
 
   function render() {
@@ -381,6 +382,63 @@
       ]));
     });
   }
+
+  // ---- addresses (0.37.0) ----
+  let addresses = [];
+  function loadAddresses() {
+    LB.request('addressList').then(function (list) { addresses = list; renderAddresses(); }, function () {});
+  }
+  function renderAddresses() {
+    const box = $('addresses');
+    box.textContent = '';
+    if (!addresses.length) { box.appendChild(el('div', { class: 'empty', text: 'No addresses yet. Krunk offers to save one after you send a form with your name and address, or click Add address.' })); return; }
+    addresses.forEach(function (a) {
+      box.appendChild(el('div', { class: 'row pw-row address-row', 'data-id': a.id }, [
+        el('span', { class: 'brand', text: '📇' }),
+        el('span', { class: 'main' }, [
+          el('span', { class: 'name', text: (a.nickname ? a.nickname + ' · ' : '') + (a.name || '(no name)') }),
+          el('span', { class: 'user', text: [a.city, a.country].filter(Boolean).join(', ') || '(no city)' }),
+        ]),
+        el('span', { class: 'actions' }, [
+          Page.iconButton('edit', 'Edit', () => editAddress(a)),
+          Page.iconButton('trash', 'Delete', () => removeAddress(a)),
+        ]),
+      ]));
+    });
+  }
+  function removeAddress(a) {
+    Page.confirm('Delete the address of ' + (a.name || 'this entry') + '?', { ok: 'Delete', danger: true })
+      .then(function (yes) { if (yes) LB.request('addressDelete', { id: a.id }).then(loadAddresses, (err) => Page.toast(err.message)); });
+  }
+  const ADDRESS_INPUTS = { givenName: 'a-given', additionalName: 'a-additional', familyName: 'a-family', organization: 'a-org', street: 'a-street', city: 'a-city', region: 'a-region', postalCode: 'a-postal', country: 'a-country', countryName: 'a-country-name', phone: 'a-phone', email: 'a-email', nickname: 'a-nick' };
+  let editingAddress = null;
+  function showAddress(fields) {
+    Object.keys(ADDRESS_INPUTS).forEach(function (k) { $(ADDRESS_INPUTS[k]).value = (fields && fields[k]) || ''; });
+    clearErrors($('address-form'));
+    $('a-error').textContent = '';
+    $('address-dialog').showModal();
+    setTimeout(() => $('a-given').focus(), 0);
+  }
+  function editAddress(a) {
+    editingAddress = a || null;
+    $('address-title').textContent = a ? 'Edit address' : 'Add address';
+    if (!a) { showAddress(null); return; }
+    LB.request('addressGet', { id: a.id }).then(showAddress, (err) => Page.toast(err.message));
+  }
+  $('address-add').addEventListener('click', () => editAddress(null));
+  $('address-form').addEventListener('submit', function (ev) {
+    if (ev.submitter && ev.submitter.value === 'cancel') return;
+    ev.preventDefault();
+    clearErrors($('address-form'));
+    const fields = {};
+    Object.keys(ADDRESS_INPUTS).forEach(function (k) { fields[k] = $(ADDRESS_INPUTS[k]).value.trim(); });
+    if (fields.country && !/^[A-Za-z]{2}$/.test(fields.country)) { fieldError($('a-country'), 'a-country-error', 'Two letters, e.g. DE or US.'); $('a-country').focus(); return; }
+    LB.request('addressSave', { id: editingAddress ? editingAddress.id : null, fields: fields }).then(function () {
+      $('address-dialog').close();
+      Page.toast('Address saved');
+      loadAddresses();
+    }, function (err) { $('a-error').textContent = err.message; });
+  });
 
   // ---- payment methods (0.6.0) ----
   let cards = [];

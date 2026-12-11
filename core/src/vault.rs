@@ -681,7 +681,7 @@ fn address_aad(id: &str) -> Vec<u8> {
 
 /// The checks every stored address passes: length caps, a plausible country code and at least
 /// one field besides the label.
-pub(crate) fn validate_address(f: &AddressFields) -> VResult<()> {
+pub fn validate_address(f: &AddressFields) -> VResult<()> {
     if f.is_empty() {
         return Err(VaultError::InvalidEntry("empty address"));
     }
@@ -1052,6 +1052,20 @@ pub fn recovery_in_file(path: &Path) -> Option<i64> {
     }
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str::<Peek>(&text).ok()?.recovery.map(|r| r.created)
+}
+
+/// The vault file at `path` holds addresses (0.37.0), read without the key (the count of
+/// sealed addresses is not secret: the file's format says as much).
+pub fn has_addresses(path: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct Peek {
+        #[serde(default)]
+        addresses: Vec<serde_json::Value>,
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Peek>(&t).ok())
+        .is_some_and(|p| !p.addresses.is_empty())
 }
 
 /// An unlocked vault. Dropping it locks the vault (all key material and

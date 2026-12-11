@@ -880,7 +880,7 @@
   }
   // Content whose height depends on its items: the window is opened with an upper bound
   // and fitted right after the render (the ⋮ menu used to leave a gap at the bottom).
-  const FITS = { toolbarMenu: true, toolbarOverflow: true, vpn: true, cast: true, extInstall: true, suggest: true, cardFill: true, menu: true, tabMenu: true, extMenu: true, navMenu: true, httpAuth: true, bookmarkMenu: true, siteInfo: true, addressMenu: true, captionMenu: true, downloads: true, permission: true, passwordSaved: true, pip: true, bookmarkFolder: true, jsDialog: true };
+  const FITS = { toolbarMenu: true, toolbarOverflow: true, vpn: true, cast: true, extInstall: true, suggest: true, cardFill: true, addressFill: true, menu: true, tabMenu: true, extMenu: true, navMenu: true, httpAuth: true, bookmarkMenu: true, siteInfo: true, addressMenu: true, captionMenu: true, downloads: true, permission: true, passwordSaved: true, pip: true, bookmarkFolder: true, jsDialog: true };
 
 
   // Login suggestions under a focused field: the matching usernames (with the host for a
@@ -1007,6 +1007,37 @@
     }
     rows.push(el('div', { class: 'suggest-foot', text: 'Krunk payment methods · ' + c.origin.replace(/^https?:\/\//, '') }));
     return [el('div', { class: 'suggest-list' }, rows)];
+  }
+
+  // Saved addresses under an address, name, phone or e-mail field (0.37.0): the name and the
+  // city; the host fills every field of the form with the one chosen.
+  function renderAddressFill(c) {
+    const rows = [];
+    if (c.locked) {
+      rows.push(el('button', { class: 'suggest locked', id: 'suggest-unlock', onclick: () => LB.post('suggestUnlock', { tabId: c.tabId, frameId: c.frameId }) }, [
+        el('span', { class: 'key-glyph', text: '🔒' }), el('span', { class: 'label', text: 'Unlock Krunk passwords' }),
+      ]));
+    } else {
+      c.addresses.forEach((a) => rows.push(el('button', { class: 'suggest address', 'data-id': a.id, onclick: () => { LB.post('addressFillPick', { tabId: c.tabId, frameId: c.frameId, addressId: a.id }); close(); } }, [
+        el('span', { class: 'key-glyph', text: '📇' }),
+        el('span', { class: 'label' }, [el('span', { class: 'user', text: a.label }), a.detail ? el('span', { class: 'host', text: a.detail }) : null]),
+      ])));
+    }
+    rows.push(el('div', { class: 'suggest-foot', text: 'Krunk addresses · ' + c.origin.replace(/^https?:\/\//, '') }));
+    return [el('div', { class: 'suggest-list' }, rows)];
+  }
+
+  // "Save this address?" after a form was sent (0.37.0): the name and city only.
+  function renderSaveAddress(c) {
+    const reply = (accept) => { LB.post('saveAddressReply', { tabId: c.tabId, origin: c.origin, accept: accept }); close(); };
+    return [el('div', { class: 'panel' }, [
+      el('h2', { text: c.update ? 'Update this address?' : 'Save this address?' }),
+      el('p', {}, [el('strong', { text: c.label || 'Address' }), ' entered on ', el('span', { class: 'origin', text: c.origin.replace(/^https?:\/\//, '') }), '. Krunk keeps it in your encrypted passwords vault.']),
+      el('div', { class: 'row' }, [
+        el('button', { class: 'btn', id: 'address-not-now', onclick: () => reply(false), text: 'Not now' }),
+        el('button', { class: 'btn primary', id: 'default', onclick: () => reply(true), text: c.update ? 'Update' : 'Save' }),
+      ]),
+    ])];
   }
 
   // "Save this card?" after a checkout (0.6.0): the brand and last four digits only.
@@ -1219,7 +1250,7 @@
     }
     setTimeout(() => input.focus(), 0);
     return [el('div', { class: 'panel' }, [
-      el('h2', { text: c.purpose === 'save' ? 'Unlock to save this password' : c.purpose === 'saveCard' ? 'Unlock to save this card' : c.purpose === 'cardFill' ? 'Unlock to fill this card' : c.purpose === 'import' ? 'Unlock to import passwords' : c.purpose === 'httpAuth' ? 'Unlock to use a saved login' : 'Unlock to fill this login' }),
+      el('h2', { text: c.purpose === 'save' ? 'Unlock to save this password' : c.purpose === 'saveCard' ? 'Unlock to save this card' : c.purpose === 'cardFill' ? 'Unlock to fill this card' : c.purpose === 'saveAddress' ? 'Unlock to save this address' : c.purpose === 'addressFill' ? 'Unlock to fill this address' : c.purpose === 'import' ? 'Unlock to import passwords' : c.purpose === 'httpAuth' ? 'Unlock to use a saved login' : 'Unlock to fill this login' }),
       el('p', { class: 'origin', text: c.origin }),
       form,
       err,
@@ -1588,7 +1619,7 @@
       return;
     }
     current = m.content;
-    const render = { menu: renderMenu, shield: renderShield, vpn: renderVpn, cast: renderCast, siteInfo: renderSiteInfo, suggest: renderSuggest, savePassword: renderSave, passwordSaved: renderPasswordSaved, cardFill: renderCardFill, saveCard: renderSaveCard, pip: renderPip, pipVolume: renderPipVolume, extInstall: renderExtInstall, fill: renderFill, permission: renderPermission, addressSuggest: renderAddressSuggest, addressMenu: renderAddressMenu, captionMenu: renderCaptionMenu, downloads: renderDownloads, bookmarkFolder: renderFolder, unlock: renderUnlock, update: renderUpdate, tabMenu: renderTabMenu, extMenu: renderExtMenu, toolbarMenu: renderToolbarMenu, toolbarOverflow: renderToolbarOverflow, navMenu: renderNavMenu, httpAuth: renderHttpAuth, bookmarkMenu: renderBookmarkMenu, bookmarkEdit: renderBookmarkEdit, tabList: renderTabList, tabPreview: renderTabPreview, unresponsive: renderUnresponsive, jsDialog: renderJsDialog }[c.kind];
+    const render = { menu: renderMenu, shield: renderShield, vpn: renderVpn, cast: renderCast, siteInfo: renderSiteInfo, suggest: renderSuggest, savePassword: renderSave, passwordSaved: renderPasswordSaved, cardFill: renderCardFill, saveCard: renderSaveCard, addressFill: renderAddressFill, saveAddress: renderSaveAddress, pip: renderPip, pipVolume: renderPipVolume, extInstall: renderExtInstall, fill: renderFill, permission: renderPermission, addressSuggest: renderAddressSuggest, addressMenu: renderAddressMenu, captionMenu: renderCaptionMenu, downloads: renderDownloads, bookmarkFolder: renderFolder, unlock: renderUnlock, update: renderUpdate, tabMenu: renderTabMenu, extMenu: renderExtMenu, toolbarMenu: renderToolbarMenu, toolbarOverflow: renderToolbarOverflow, navMenu: renderNavMenu, httpAuth: renderHttpAuth, bookmarkMenu: renderBookmarkMenu, bookmarkEdit: renderBookmarkEdit, tabList: renderTabList, tabPreview: renderTabPreview, unresponsive: renderUnresponsive, jsDialog: renderJsDialog }[c.kind];
     root.textContent = '';
     root.dataset.kind = c.kind;
     // The volume bar matches the engine's floating window, which is always dark.
@@ -1598,7 +1629,7 @@
     const first = document.getElementById('master') || document.getElementById('bm-name') || document.getElementById('default') || root.querySelector('button:not([disabled])');
     // The first item, never "‹ Back" (Enter would leave the folder just opened).
     const firstItem = c.kind === 'bookmarkFolder' && first && first.id === 'folder-back' ? (root.querySelector('button.item:not(#folder-back)') || first) : first;
-    if (firstItem && c.kind !== 'suggest' && c.kind !== 'cardFill' && c.kind !== 'addressMenu' && c.kind !== 'addressSuggest' && c.kind !== 'pipVolume') firstItem.focus();
+    if (firstItem && c.kind !== 'suggest' && c.kind !== 'cardFill' && c.kind !== 'addressFill' && c.kind !== 'addressMenu' && c.kind !== 'addressSuggest' && c.kind !== 'pipVolume') firstItem.focus();
     if (!answerShown(m, c) && FITS[c.kind]) requestAnimationFrame(fit);
     if (c.kind === 'tabList') document.getElementById('tl-search').focus();
   });
