@@ -1150,6 +1150,7 @@
   // do what text fields do (0.7.0, R4): drag selects, a double click a word, a triple click all;
   // a plain click into the unfocused bar selects all on release, as in Chrome.
   const press = { pointer: false, wasFocused: false, selectTimer: null };
+  let menuEdit = null; // 0.37.0: the address menu's range (see the contextmenu handler)
   address.addEventListener('mousedown', function (e) {
     if (e.button !== 0) return;
     press.pointer = true;
@@ -1162,6 +1163,9 @@
     state.editing = true; state.dirty = drafts.has(state.navTab);
     suggest.inline = null; suggest.tail = false;
     renderAddressDisplay();
+    // 0.37.0: the focus coming back after the edit menu keeps the range the menu was opened
+    // for (a click in the host's menu takes the focus away and gives it back).
+    if (menuEdit) { restoreMenuEdit(); return; }
     if (!press.pointer) address.select();
   });
   // (After the click: the engine places the caret only once the click is handled; `detail`
@@ -1228,16 +1232,39 @@
   let addressMenuOpen = false;
   address.addEventListener('contextmenu', function (e) {
     e.preventDefault();
+    menuEdit = null;
     if (document.activeElement !== address) { address.focus(); address.select(); }
     const selection = address.value.substring(address.selectionStart, address.selectionEnd);
+    // 0.37.0: the text and range the menu is for. Its edits arrive after the focus went to the
+    // menu and came back (blur collapses the selection, the refocus selected everything), so
+    // they are applied to this range, not to whatever is selected by then.
+    menuEdit = { start: address.selectionStart, end: address.selectionEnd, value: address.value, dirty: state.dirty, timer: null };
     closeSuggestions();
     addressMenuOpen = true;
     LB.post('showAddressMenu', { x: e.clientX, y: e.clientY, selection: selection, hasText: address.value.length > 0, dirty: state.dirty });
   });
   document.addEventListener('mousedown', function () { if (addressMenuOpen) { addressMenuOpen = false; LB.post('hidePopup'); } }, true);
+  // The menu's text and range go back into the bar (the blur may have reformatted it).
+  function restoreMenuEdit() {
+    if (address.value !== menuEdit.value) address.value = menuEdit.value;
+    if (menuEdit.dirty) state.dirty = true;
+    address.setSelectionRange(menuEdit.start, menuEdit.end);
+  }
+  function endMenuEdit() {
+    if (menuEdit && menuEdit.timer) clearTimeout(menuEdit.timer);
+    menuEdit = null;
+  }
+  // A menu closed without a choice: the range is kept a moment (the choice's edit comes right
+  // after popupClosed), then the bar behaves as usual again.
+  function menuClosed() {
+    if (menuEdit && !menuEdit.timer) menuEdit.timer = setTimeout(function () { menuEdit = null; }, 1500);
+  }
+  ['keydown', 'mousedown'].forEach(function (t) { address.addEventListener(t, endMenuEdit, true); });
   LB.on('addressEdit', function (m) {
     addressMenuOpen = false;
     if (document.activeElement !== address) address.focus();
+    if (menuEdit) restoreMenuEdit();
+    endMenuEdit();
     const ed = m.edit;
     const kind = typeof ed === 'string' ? ed : Object.keys(ed)[0];
     if (kind === 'undo') { document.execCommand('undo'); }
@@ -1896,7 +1923,7 @@
     $('find-count').textContent = find.value ? (m.total > 0 ? m.active + '/' + m.total : '0/0') : '';
     $('findbar').classList.toggle('nomatch', !!find.value && m.total === 0);
   });
-  LB.on('popupClosed', function () { setPopup(null); addressMenuOpen = false; suggest.open = false; suggest.entries = []; suggest.selected = null; suggest.inline = null; });
+  LB.on('popupClosed', function () { setPopup(null); addressMenuOpen = false; menuClosed(); suggest.open = false; suggest.entries = []; suggest.selected = null; suggest.inline = null; });
 
   // Keep keyboard shortcuts working while the shell has focus: the host sees
   // them through AcceleratorKeyPressed, so the shell does nothing extra here.

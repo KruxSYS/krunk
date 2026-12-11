@@ -672,6 +672,58 @@ async function testShell(browser) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(20);
 
+  // 0.37.0: Cut and Delete in the order they really happen. A click in the host's menu takes
+  // the focus from the shell (blur), the host closes the popup (popupClosed), the bar gets the
+  // focus back, and only then comes addressEdit. Before 0.37.0 the blur collapsed the selection
+  // and the refocus selected everything, so the edit missed the text the user had selected.
+  for (const order of ['refocus-first', 'edit-first']) {
+    await page.evaluate(() => window.__host.navEvent({ url: 'https://example.com/some/path?q=1' }));
+    await page.waitForTimeout(20);
+    await page.click('#address');
+    await page.waitForTimeout(30);
+    const url = await page.locator('#address').inputValue();
+    const at = url.indexOf('/some');
+    await page.evaluate((r) => { document.getElementById('address').setSelectionRange(r[0], r[1]); }, [at, at + 5]);
+    await rightClick();
+    await page.waitForTimeout(30);
+    const menu = await lastSent(page, 'showAddressMenu');
+    check(menu && menu.selection === '/some', order + ': the menu gets the selected text (' + JSON.stringify(menu && menu.selection) + ')');
+    const before = (await sent(page)).length;
+    await page.evaluate(() => document.getElementById('address').blur());
+    await emit(page, { event: 'popupClosed' });
+    if (order === 'refocus-first') await page.evaluate(() => document.getElementById('address').focus());
+    await page.waitForTimeout(20);
+    await emit(page, { event: 'addressEdit', edit: 'deleteSelection' });
+    await page.waitForTimeout(130);
+    const after = await page.evaluate(() => { const a = document.getElementById('address'); return [a.value, a.selectionStart, a.selectionEnd, document.activeElement === a]; });
+    const want = url.slice(0, at) + url.slice(at + 5);
+    check(after[0] === want && after[1] === at && after[2] === at && after[3], order + ': Cut/Delete removes exactly the selected text and leaves the caret there (' + JSON.stringify(after) + ')');
+    const asked = (await sent(page)).slice(before).filter((m) => m.cmd === 'addressSuggest').pop();
+    check(asked && asked.text === want, order + ': the bar counts as edited and asks for suggestions (' + JSON.stringify(asked) + ')');
+    // A later focus round trip keeps the edit.
+    await page.evaluate(() => { const a = document.getElementById('address'); a.blur(); a.focus(); });
+    await page.waitForTimeout(20);
+    check(await page.locator('#address').inputValue() === want, order + ': the edit survives a focus round trip');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(20);
+  }
+  // A menu closed without a choice: the next focus selects all again, as before.
+  await page.evaluate(() => window.__host.navEvent({ url: 'https://example.com/other' }));
+  await page.click('#address');
+  await page.evaluate(() => document.getElementById('address').setSelectionRange(8, 11));
+  await rightClick();
+  await page.waitForTimeout(30);
+  await page.evaluate(() => document.getElementById('address').blur());
+  await emit(page, { event: 'popupClosed' });
+  await page.waitForTimeout(2100);
+  await page.evaluate(() => document.getElementById('address').focus());
+  await page.waitForTimeout(20);
+  selRange = await page.evaluate(() => { const a = document.getElementById('address'); return [a.selectionStart, a.selectionEnd, a.value.length]; });
+  check(selRange[0] === 0 && selRange[1] === selRange[2], 'a menu closed without a choice leaves the usual select-all on focus (' + JSON.stringify(selRange) + ')');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(20);
+
   // Toolbar buttons.
   await page.click('#back');
   check((await lastSent(page, 'back')) !== undefined, 'back button sends back');
