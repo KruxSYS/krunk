@@ -10,8 +10,9 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   number or e-mail), Krunk offers to save it; the next time you click into such a field, pick
   the saved address and every field of the form is filled, the country list too. Addresses are
   kept in your encrypted passwords vault, open only with your master password, and sync
-  end-to-end encrypted with your passwords. Manage them under Settings → Passwords → Addresses;
-  switch the offer off under Settings → Passwords → "Offer to save addresses". Importing
+  end-to-end encrypted with your passwords. Manage them on the Passwords & payments page under
+  Addresses; switch the offer off under Settings → Passwords & import → "Offer to save
+  addresses". Importing
   addresses from other browsers is not available yet. A vault with saved addresses can no longer
   be opened by Krunk 0.36 or earlier.
 - **Better login detection.** Saved logins are now suggested, filled and offered for saving on

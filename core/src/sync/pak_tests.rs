@@ -407,12 +407,8 @@ fn home(name: &str) -> crate::vault::AddressFields {
 }
 
 fn addresses(d: &Dev) -> Vec<(String, String, String)> {
-    let mut v: Vec<_> = d
-        .vault
-        .addresses()
-        .iter()
-        .map(|a| (a.id.clone(), a.fields.full_name(), a.fields.street.to_string()))
-        .collect();
+    let mut v: Vec<_> =
+        d.vault.addresses().iter().map(|a| (a.id.clone(), a.fields.full_name(), a.fields.street.to_string())).collect();
     v.sort();
     v
 }

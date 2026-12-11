@@ -849,7 +849,10 @@ mod tests {
         for v in ["ann@example.com", "555 0100", "+15550100", "Annabel Smith", "1 Main St", "Springfield", "62701"] {
             assert!(!out.contains(v), "{v} left in {out}");
         }
-        assert!(out.contains(" IL ") && out.contains(" US"), "short values stay (they would cut ordinary words): {out}");
+        assert!(
+            out.contains(" IL ") && out.contains(" US"),
+            "short values stay (they would cut ordinary words): {out}"
+        );
         // The field names stay non-sensitive: the agent may still fill a form the user asked for.
         assert!(!is_sensitive(&FieldAttrs { autocomplete: "email", ..Default::default() }));
     }

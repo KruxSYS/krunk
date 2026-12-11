@@ -6381,13 +6381,18 @@ mod tests {
         assert!(matches!(focus, ContentMessage::FieldFocus { field: FieldKind::Address, .. }));
         let page = |json: &str| parse_request(Sender::Page(Page::Passwords), json).map(|e| e.request);
         assert!(matches!(page(r#"{"cmd":"addressList"}"#), Ok(Request::AddressList)));
-        assert!(matches!(page(r#"{"cmd":"addressSave","id":null,"fields":{"familyName":"Smith"}}"#), Ok(Request::AddressSave { id: None, .. })));
+        assert!(matches!(
+            page(r#"{"cmd":"addressSave","id":null,"fields":{"familyName":"Smith"}}"#),
+            Ok(Request::AddressSave { id: None, .. })
+        ));
         assert!(matches!(page(r#"{"cmd":"addressDelete","id":"x"}"#), Ok(Request::AddressDelete { .. })));
         assert!(parse_request(Sender::Page(Page::Settings), r#"{"cmd":"addressList"}"#).is_err());
         assert!(parse_request(Sender::Popup, r#"{"cmd":"addressGet","id":"x"}"#).is_err());
         let pick = parse_request(Sender::Popup, r#"{"cmd":"addressFillPick","tabId":1,"frameId":"f","addressId":"a"}"#);
         assert!(matches!(pick.map(|e| e.request), Ok(Request::AddressFillPick { .. })));
-        assert!(parse_request(Sender::Shell, r#"{"cmd":"saveAddressReply","tabId":1,"origin":"o","accept":true}"#).is_err());
+        assert!(
+            parse_request(Sender::Shell, r#"{"cmd":"saveAddressReply","tabId":1,"origin":"o","accept":true}"#).is_err()
+        );
         let fill = PopupContent::AddressFill {
             tab_id: 1,
             frame_id: "f".into(),
@@ -6399,7 +6404,8 @@ mod tests {
         assert!(!PopupKind::AddressFill.takes_focus());
         let json = serde_json::to_value(&fill).unwrap();
         assert_eq!((json["kind"].as_str(), json["frameId"].as_str()), (Some("addressFill"), Some("f")));
-        let save = PopupContent::SaveAddress { tab_id: 1, origin: "o".into(), label: "Ann, Berlin".into(), update: true };
+        let save =
+            PopupContent::SaveAddress { tab_id: 1, origin: "o".into(), label: "Ann, Berlin".into(), update: true };
         assert_eq!(serde_json::to_value(&save).unwrap()["kind"], "saveAddress");
     }
 }

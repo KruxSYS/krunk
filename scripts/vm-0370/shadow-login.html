@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Krunk 0.37.0 shadow-DOM login fixture</title>
+<style>body{font:15px system-ui;margin:24px}[role=dialog]{border:1px solid #888;padding:16px;width:340px;margin-bottom:20px}x-input{display:block;margin:8px 0}</style>
+<script>
+// Inputs inside open shadow roots and a submit button in another one, no <form>, sent by fetch
+// (no navigation): the way Reddit's sign-in dialog is built.
+customElements.define('x-input', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<label><span></span><br><input style="width:300px"></label>'; }
+  connectedCallback() {
+    const r = this.shadowRoot, i = r.querySelector('input');
+    r.querySelector('span').textContent = this.getAttribute('label') || '';
+    for (const a of ['type', 'name', 'autocomplete']) if (this.hasAttribute(a)) i.setAttribute(a, this.getAttribute(a));
+  }
+  get value() { return this.shadowRoot.querySelector('input').value; }
+});
+customElements.define('x-button', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<button disabled>' + this.textContent + '</button>'; }
+});
+</script>
+<div id="app"></div>
+<div role="dialog" id="signup"><h3>Sign Up</h3>
+  <x-input type="email" name="email" label="Email"></x-input>
+  <x-input type="password" name="password" autocomplete="new-password" label="Password"></x-input>
+  <x-button id="su">Continue</x-button></div>
+<p id="status"></p>
+<script>
+setTimeout(() => {
+  document.getElementById('app').innerHTML = '<div role="dialog" id="login"><h3>Log In</h3>' +
+    '<x-input name="username" label="Username"></x-input><x-input type="password" name="password" label="Password"></x-input>' +
+    '<x-button id="go">Log In</x-button></div>';
+  const wire = (dialog, button) => {
+    const btn = () => document.getElementById(button).shadowRoot.querySelector('button');
+    document.getElementById(dialog).addEventListener('input', () => {
+      btn().disabled = ![...document.querySelectorAll('#' + dialog + ' x-input')].every((x) => x.value);
+    });
+    btn().addEventListener('click', () => {
+      fetch('/api/login', { method: 'POST', body: 'x' }).then((r) => { document.getElementById('status').textContent = dialog + ': server said ' + r.status; });
+    });
+  };
+  wire('login', 'go'); wire('signup', 'su');
+}, 500);
+</script>

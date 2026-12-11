@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Krunk 0.37.0 address fixture</title>
+<style>body{font:15px system-ui;margin:24px}form{display:grid;grid-template-columns:160px 260px;gap:6px 10px;margin-bottom:28px}h2{grid-column:1/3;margin:6px 0}button{grid-column:2}</style>
+<!-- Checkout with autocomplete tokens and a country <select> (filled by code). -->
+<form id="ship" onsubmit="event.preventDefault(); document.getElementById('done').textContent = 'Order sent'">
+  <h2>Shipping address</h2>
+  <label for="g">First name</label><input id="g" autocomplete="shipping given-name">
+  <label for="f">Last name</label><input id="f" autocomplete="shipping family-name">
+  <label for="o">Company</label><input id="o" autocomplete="shipping organization">
+  <label for="l1">Address line 1</label><input id="l1" autocomplete="shipping address-line1">
+  <label for="l2">Address line 2</label><input id="l2" autocomplete="shipping address-line2">
+  <label for="c">City</label><input id="c" autocomplete="shipping address-level2">
+  <label for="r">State</label><input id="r" autocomplete="shipping address-level1">
+  <label for="z">ZIP code</label><input id="z" autocomplete="shipping postal-code">
+  <label for="co">Country</label><select id="co" autocomplete="shipping country"><option value="">Choose…</option><option value="AT">Austria</option><option value="DE">Germany</option><option value="GB">United Kingdom</option><option value="US">United States</option></select>
+  <label for="t">Phone</label><input id="t" type="tel" autocomplete="tel">
+  <label for="e">E-mail</label><input id="e" type="email" autocomplete="email">
+  <button>Place order</button>
+</form>
+<p id="done"></p>
+<!-- German names only (no autocomplete): the heuristics. -->
+<form id="de" onsubmit="event.preventDefault(); document.getElementById('done').textContent = 'Bestellung gesendet'">
+  <h2>Lieferadresse</h2>
+  <label for="vn">Vorname</label><input id="vn" name="vorname">
+  <label for="nn">Nachname</label><input id="nn" name="nachname">
+  <label for="st">Straße und Hausnummer</label><input id="st" name="strasse">
+  <label for="plz">PLZ</label><input id="plz" name="plz">
+  <label for="ort">Ort</label><input id="ort" name="ort">
+  <label for="land">Land</label><select id="land" name="land"><option value="">Bitte wählen</option><option value="at">Österreich</option><option value="de">Deutschland</option><option value="us">Vereinigte Staaten</option></select>
+  <label for="tel">Telefon</label><input id="tel" type="tel" name="telefon">
+  <button>Bestellen</button>
+</form>

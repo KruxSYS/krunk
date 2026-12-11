@@ -563,7 +563,14 @@ impl AddressFields {
             fix(z);
         }
         let street = Zeroizing::new(
-            self.street.replace("\r\n", "\n").replace('\r', "\n").lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"),
+            self.street
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
         );
         self.street = street;
         let country = Zeroizing::new(self.country.trim().to_ascii_uppercase());
@@ -1631,7 +1638,11 @@ impl Vault {
                 nickname: a.fields.nickname.to_string(),
                 name: {
                     let n = a.fields.full_name();
-                    if n.is_empty() { a.fields.organization.to_string() } else { n }
+                    if n.is_empty() {
+                        a.fields.organization.to_string()
+                    } else {
+                        n
+                    }
                 },
                 city: a.fields.city.to_string(),
                 country: a.fields.country.to_string(),
@@ -1645,9 +1656,10 @@ impl Vault {
         let given = f.named();
         for a in &self.addresses {
             let stored = a.fields.named();
-            let same = given.iter().zip(stored.iter()).all(|((n, g), (_, s))| {
-                *n == "nickname" || g.trim().is_empty() || address_field_same(n, g, s)
-            });
+            let same = given
+                .iter()
+                .zip(stored.iter())
+                .all(|((n, g), (_, s))| *n == "nickname" || g.trim().is_empty() || address_field_same(n, g, s));
             if same {
                 return AddressMatch::Same(a.id.clone());
             }
@@ -2047,7 +2059,8 @@ mod tests {
         let dir = TestDir::new("addresses");
         let mut v = fast_vault(&dir);
         // Format 4 (a sync part) without addresses: no address key in the file.
-        v.set_sync_part(Some(VaultSync { state: z("state").as_bytes().to_vec().into(), dirty: vec![] }), &NoWrap).unwrap();
+        v.set_sync_part(Some(VaultSync { state: z("state").as_bytes().to_vec().into(), dirty: vec![] }), &NoWrap)
+            .unwrap();
         let before = std::fs::read_to_string(dir.file()).unwrap();
         assert!(before.contains("\"format\": 4") && !before.contains("addresses") && !before.contains("addressIds"));
         let id = v.save_address(None, ann(), 10, &NoWrap).unwrap();
@@ -2091,7 +2104,10 @@ mod tests {
         // 0.36.2 and Android 0.17.0 accept formats 1–4: the same check with their list.
         let file: VaultFile = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(file.format, FORMAT_ADDRESSES);
-        assert!(![FORMAT, FORMAT_CARDS, FORMAT_RECOVERY, FORMAT_SYNC].contains(&file.format), "an older build stops here");
+        assert!(
+            ![FORMAT, FORMAT_CARDS, FORMAT_RECOVERY, FORMAT_SYNC].contains(&file.format),
+            "an older build stops here"
+        );
         // A format this version doesn't know is refused the same way, and the file stays as it was.
         let newer = String::from_utf8(bytes.clone()).unwrap().replace("\"format\": 5", "\"format\": 6");
         std::fs::write(dir.file(), &newer).unwrap();
@@ -2121,7 +2137,10 @@ mod tests {
         let mut v = fast_vault(&dir);
         assert_eq!(normalize_phone("+49 (30) 123-45"), "+493012345");
         assert_eq!(normalize_phone("0049 30 12345"), "+493012345");
-        assert!(v.save_address(None, AddressFields { nickname: z("x"), ..Default::default() }, 1, &NoWrap).is_err(), "empty");
+        assert!(
+            v.save_address(None, AddressFields { nickname: z("x"), ..Default::default() }, 1, &NoWrap).is_err(),
+            "empty"
+        );
         let bad = AddressFields { given_name: z("A"), country: z("Germany"), ..Default::default() };
         assert!(v.save_address(None, bad, 1, &NoWrap).is_err(), "a country code is two letters");
         let long = AddressFields { given_name: z(&"x".repeat(300)), ..Default::default() };

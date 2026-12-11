@@ -316,7 +316,11 @@ impl Browser {
                     .map(|a| lb_core::protocol::AddressChoice {
                         id: a.id,
                         label: if a.nickname.is_empty() { a.name } else { format!("{} ({})", a.name, a.nickname) },
-                        detail: [a.city, a.country].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
+                        detail: [a.city, a.country]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(", "),
                     })
                     .collect()
             })
@@ -484,7 +488,9 @@ impl Browser {
                 let (x, y) = cursor::position();
                 x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
             });
-        if !on_popup && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill | PopupKind::AddressFill)) {
+        if !on_popup
+            && matches!(self.popup_kind(), Some(PopupKind::Suggest | PopupKind::CardFill | PopupKind::AddressFill))
+        {
             self.hide_popup();
         }
     }
