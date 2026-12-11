@@ -44,6 +44,8 @@ const COLLECTIONS: &[(&str, &str)] = &[
     ("passwords", "pak"),
     ("never_save", "pak"),
     ("payments", "pak"),
+    // Addresses for form autofill (Krunk 0.37.0).
+    ("addresses", "pak"),
 ];
 
 fn kind_of(c: &str) -> Option<&'static str> {

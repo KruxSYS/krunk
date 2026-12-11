@@ -49,6 +49,9 @@ pub struct Server {
     pub cas_lost: usize,
     /// The lease is advisory: with this, every claim succeeds (to force a CAS race).
     pub ignore_leases: bool,
+    /// Collections this server doesn't know (0.37.0 tests: a batch naming one is refused with
+    /// 400, as the real server does for an unknown collection).
+    pub unknown_collections: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -376,6 +379,9 @@ impl HttpClient for Mem {
                     return err(423, "rotation_pending");
                 }
                 let writes = body["writes"].as_array().cloned().unwrap_or_default();
+                if writes.iter().any(|w| s.unknown_collections.iter().any(|c| w["c"] == c.as_str())) {
+                    return err(400, "bad_request");
+                }
                 for w in &writes {
                     let k = &w["envelope"]["k"];
                     if (k == "ak" && s.rotation_ak) || (k == "pak" && s.rotation_pak) {

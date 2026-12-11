@@ -617,15 +617,17 @@ impl Browser {
         if lb_core::agent::pages::may_act(&target.url).is_err() {
             return done(redact::scrub(&text, &[]));
         }
+        let known = self.agent_generated(win);
         self.agent_probe(target.tab, "secrets", json!([]), move |r| match r {
             Ok(Value::Array(list)) => {
-                let secrets: Vec<zeroize::Zeroizing<String>> = list
+                let mut secrets: Vec<zeroize::Zeroizing<String>> = list
                     .into_iter()
                     .filter_map(|v| match v {
                         Value::String(s) => Some(zeroize::Zeroizing::new(s)),
                         _ => None,
                     })
                     .collect();
+                secrets.extend(known);
                 done(redact::scrub(&text, &secrets))
             }
             Ok(_) => done(redact::scrub(&text, &[])),

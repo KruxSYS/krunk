@@ -44,6 +44,8 @@ pub const COLLECTIONS: &[(&str, KeyKind)] = &[
     // Payment cards (0.6.0): in the passwords domain, under PAK; the upload waits for the
     // sync client (PLAN S6).
     ("payments", KeyKind::Pak),
+    // Addresses for form autofill (0.37.0): the passwords domain, under PAK.
+    ("addresses", KeyKind::Pak),
 ];
 
 pub fn key_kind(collection: &str) -> Option<KeyKind> {
@@ -287,6 +289,17 @@ mod tests {
         // Another collection's key.
         let other = collection_keys(&[9u8; 32], &ACC, "bookmarks", 2);
         assert_eq!(open_record(&other.ck, &ACC, &env), Err(SyncError::Auth));
+    }
+
+    /// Addresses (0.37.0) are in the passwords key domain, with their own collection keys.
+    #[test]
+    fn addresses_are_a_pak_collection() {
+        assert_eq!(key_kind("addresses"), Some(KeyKind::Pak));
+        let pak = [5u8; 32];
+        let a = collection_keys(&pak, &ACC, "addresses", 1);
+        let p = collection_keys(&pak, &ACC, "passwords", 1);
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_ne!(record_id(&a.ik, id.as_bytes()), record_id(&p.ik, id.as_bytes()));
     }
 
     /// A payment card record (0.6.0): the passwords key domain, its own collection keys, no

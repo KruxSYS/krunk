@@ -62,7 +62,7 @@ fn rid(n: u16) -> String {
 }
 
 fn env_of(c: &str, id: &str, e: u32, ct_len: usize) -> Value {
-    let k = if ["passwords", "never_save", "payments"].contains(&c) { "pak" } else { "ak" };
+    let k = if ["passwords", "never_save", "payments", "addresses"].contains(&c) { "pak" } else { "ak" };
     let ct: Vec<u8> = (0..ct_len).map(|i| (i % 251) as u8).collect();
     json!({"v": 1, "c": c, "id": id, "e": e, "k": k, "n": b64url(&random::<24>()), "ct": b64url(&ct)})
 }

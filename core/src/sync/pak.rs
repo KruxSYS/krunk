@@ -15,6 +15,11 @@
 //! per entry, the newer edit (`updated`) winning; the losing version is kept inside the vault for
 //! 30 days. A login from another device with the same site and user name as one never synced
 //! here is adopted under the other device's id instead of being duplicated.
+//!
+//! `addresses` (0.37.0): the vault's addresses for form autofill, one record per address under
+//! its id, the newer edit winning (no previous versions). Devices up to 0.36.2 skip the
+//! collection but move the shared cursor past it, so a book without `addresses_primed` pulls
+//! everything once more (idempotent for the other collections) before the flag is set.
 
 use super::api::ApiError;
 use super::client::{Api, SResult, SyncFail};
@@ -24,14 +29,15 @@ use super::hlc::Hlc;
 use super::keys::{KeyError, PakState};
 use super::AccountId;
 use crate::storage::Store;
-use crate::vault::{Entry, KeyWrapper, Vault, VaultSync};
+use crate::vault::{Address, AddressFields, Entry, KeyWrapper, Vault, VaultSync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use zeroize::{Zeroize, Zeroizing};
 
-/// The PAK collections this version syncs (`payments` is defined but not synced in 0.9.0).
-pub const COLLECTIONS: [&str; 2] = ["passwords", "never_save"];
+/// The PAK collections this version syncs (`payments` is defined but not synced in 0.9.0;
+/// `addresses` since 0.37.0).
+pub const COLLECTIONS: [&str; 3] = ["passwords", "never_save", "addresses"];
 /// How long a login that lost a conflict is kept (PROTOCOL §9.5).
 pub const PREVIOUS_MS: i64 = 30 * 86_400_000;
 const PAGE: usize = 500;
@@ -54,6 +60,9 @@ pub struct PakBook {
     /// shares with another device is adopted before anything is pushed.
     #[serde(default)]
     pub primed: bool,
+    /// 0.37.0: the records of `addresses` were pulled from the start (see the module notes).
+    #[serde(default)]
+    pub addresses_primed: bool,
 }
 
 impl std::fmt::Debug for PakBook {
@@ -161,6 +170,27 @@ fn login_value(e: &Entry) -> Value {
     })
 }
 
+/// The payload of an address (0.37.0; `id` is the natural key).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddressData {
+    id: String,
+    fields: AddressFields,
+    created: i64,
+    updated: i64,
+}
+
+fn address_value(a: &Address) -> Value {
+    json!({ "id": a.id, "fields": &a.fields, "created": a.created, "updated": a.updated })
+}
+
+/// `a` beats `b`: the later edit; equal times are decided by the content, the same on every device.
+fn newer_address(a: &Address, b: &Address) -> bool {
+    let text = |x: &Address| Zeroizing::new(serde_json::to_string(&x.fields).unwrap_or_default());
+    let (ta, tb) = (text(a), text(b));
+    (a.updated, ta.as_str()) >= (b.updated, tb.as_str())
+}
+
 fn same_login(a: &Entry, b: &Entry) -> bool {
     a.origin == b.origin && a.username == b.username && *a.password == *b.password && *a.note == *b.note
 }
@@ -261,6 +291,13 @@ pub fn prepare(
         }
         seal_one(&mut out, pak, acc, "passwords", &e.id, login_value(e), false, e.updated, item, dev, hlc, now_ms)?;
     }
+    for a in vault.addresses() {
+        let item = book.items.get(&key("addresses", &a.id));
+        if item.is_some_and(|i| !i.deleted && i.stamp == a.updated) {
+            continue;
+        }
+        seal_one(&mut out, pak, acc, "addresses", &a.id, address_value(a), false, a.updated, item, dev, hlc, now_ms)?;
+    }
     for (k, item) in &book.items {
         if item.deleted || item.seq == 0 {
             continue;
@@ -268,6 +305,7 @@ pub fn prepare(
         let gone = match k.split_once('/') {
             Some(("passwords", id)) => vault.entry(id).is_none().then_some(("passwords", id)),
             Some(("never_save", o)) => (!never.iter().any(|n| n == o)).then_some(("never_save", o)),
+            Some(("addresses", id)) => vault.address(id).is_none().then_some(("addresses", id)),
             _ => None,
         };
         if let Some((c, nk)) = gone {
@@ -328,11 +366,16 @@ pub struct Exchanged {
     pub results: Vec<Option<Value>>,
     /// The PAK collections are frozen until the passwords key is rotated (423).
     pub frozen: bool,
+    /// The cursor the pull started from (0.37.0: 0 completes the `addresses` catch-up).
+    pub started_at: u64,
+    /// The server refused the `addresses` writes (a server without the collection): they were
+    /// left out and stay pending.
+    pub addresses_refused: bool,
 }
 
 /// Step 2 (network): pull the PAK records since `since`, then push `writes`.
 pub fn exchange(api: &Api, since: u64, writes: &[Value]) -> SResult<Exchanged> {
-    let mut ex = Exchanged::default();
+    let mut ex = Exchanged { started_at: since, ..Default::default() };
     let mut since = since as i64;
     let mut restarted = false;
     loop {
@@ -366,11 +409,26 @@ pub fn exchange(api: &Api, since: u64, writes: &[Value]) -> SResult<Exchanged> {
             bytes += writes[j]["envelope"]["ct"].as_str().map_or(0, str::len);
             j += 1;
         }
-        match api.post::<BatchWire>("records/batch", &json!({"writes": &writes[i..j]})) {
+        let is_address = |w: &Value| w["c"] == "addresses";
+        let mut answer = api.post::<BatchWire>("records/batch", &json!({"writes": &writes[i..j]}));
+        let mut sent: Vec<bool> = vec![true; j - i];
+        // 0.37.0: a server without the `addresses` collection refuses the whole batch (400):
+        // send the rest without them once, so logins keep syncing; they stay pending.
+        if matches!(answer, Err(SyncFail::Api(ApiError::BadRequest(_)))) && writes[i..j].iter().any(is_address) {
+            sent = writes[i..j].iter().map(|w| !is_address(w)).collect();
+            let rest: Vec<&Value> = writes[i..j].iter().filter(|w| !is_address(w)).collect();
+            ex.addresses_refused = true;
+            answer = if rest.is_empty() {
+                Ok(BatchWire { results: Vec::new() })
+            } else {
+                api.post::<BatchWire>("records/batch", &json!({ "writes": rest }))
+            };
+        }
+        match answer {
             Ok(b) => {
                 let mut res = b.results.into_iter();
-                for _ in i..j {
-                    ex.results.push(res.next());
+                for was_sent in sent {
+                    ex.results.push(if was_sent { res.next() } else { None });
                 }
             }
             Err(SyncFail::Api(ApiError::RotationPending)) => {
@@ -396,6 +454,8 @@ pub struct PakReport {
     pub passwords: bool,
     /// The never-save list changed here.
     pub never_save: bool,
+    /// Addresses were added, changed or removed here (0.37.0).
+    pub addresses: bool,
     /// Records that didn't pass the checks (skipped).
     pub skipped: usize,
     pub frozen: bool,
@@ -407,6 +467,8 @@ pub struct PakReport {
 struct Changes {
     puts: Vec<Entry>,
     removes: Vec<String>,
+    address_puts: Vec<Address>,
+    address_removes: Vec<String>,
 }
 
 impl Changes {
@@ -428,6 +490,27 @@ impl Changes {
         self.puts.retain(|p| p.id != id);
         if !self.removes.iter().any(|r| r == id) {
             self.removes.push(id.to_string());
+        }
+    }
+
+    /// The address as it stands after the changes so far.
+    fn current_address<'a>(&'a self, vault: &'a Vault, id: &str) -> Option<&'a Address> {
+        if self.address_removes.iter().any(|r| r == id) {
+            return None;
+        }
+        self.address_puts.iter().rev().find(|a| a.id == id).or_else(|| vault.address(id))
+    }
+
+    fn put_address(&mut self, a: Address) {
+        self.address_removes.retain(|r| *r != a.id);
+        self.address_puts.retain(|p| p.id != a.id);
+        self.address_puts.push(a);
+    }
+
+    fn remove_address(&mut self, id: &str) {
+        self.address_puts.retain(|p| p.id != id);
+        if !self.address_removes.iter().any(|r| r == id) {
+            self.address_removes.push(id.to_string());
         }
     }
 }
@@ -486,10 +569,22 @@ pub fn finish(
     pak.book.previous.retain(|p| p.until > now_ms);
     // Everything pulled was merged (a freeze stops only the writes).
     pak.book.pull_seq = ex.pull_seq;
+    // 0.37.0: records of `addresses` an older version moved past are pulled once more: a pull
+    // from the start completes the catch-up, any other one sends the next run back to 0.
+    if !pak.book.addresses_primed {
+        if ex.started_at == 0 {
+            pak.book.addresses_primed = true;
+        } else {
+            pak.book.pull_seq = 0;
+        }
+    }
     pak.book.primed = true;
     report.passwords = !ch.puts.is_empty() || !ch.removes.is_empty();
+    report.addresses = !ch.address_puts.is_empty() || !ch.address_removes.is_empty();
     let part = VaultSync { state: pak.to_bytes(), dirty: Vec::new() };
-    let skipped = vault.sync_apply(ch.puts, &ch.removes, part, wrapper).map_err(|e| SyncFail::Local(e.to_string()))?;
+    let skipped = vault
+        .sync_apply(ch.puts, &ch.removes, ch.address_puts, &ch.address_removes, part, wrapper)
+        .map_err(|e| SyncFail::Local(e.to_string()))?;
     report.skipped += skipped.len();
     Ok(report)
 }
@@ -527,6 +622,7 @@ fn merge_one(
         let known = pak.book.items.iter().find(|(k, i)| k.starts_with(&format!("{c}/")) && i.rid == env.id);
         let local: Vec<String> = match c {
             "passwords" => vault.entries().iter().chain(ch.puts.iter()).map(|e| e.id.clone()).collect(),
+            "addresses" => vault.addresses().iter().chain(ch.address_puts.iter()).map(|a| a.id.clone()).collect(),
             _ => never.clone(),
         };
         let named = plain.data.get("nk").and_then(Value::as_str).map(str::to_string);
@@ -550,7 +646,7 @@ fn merge_one(
         }
     } else {
         let nk = match c {
-            "passwords" => plain.data["id"].as_str().map(str::to_string),
+            "passwords" | "addresses" => plain.data["id"].as_str().map(str::to_string),
             _ => plain.data["origin"].as_str().map(str::to_string),
         };
         let Some(nk) = nk else {
@@ -666,6 +762,46 @@ fn merge_one(
                 }
             }
         }
+        "addresses" => {
+            let local = ch.current_address(vault, &nk).cloned();
+            let changed_here = match (&local, &item) {
+                (Some(l), Some(i)) => i.deleted || l.updated != i.stamp,
+                (Some(_), None) => true,
+                (None, Some(i)) => !i.deleted,
+                (None, None) => false,
+            };
+            if plain.deleted {
+                // Edited here meanwhile: the edit wins over the deletion (pushed next).
+                if local.is_some() && !changed_here {
+                    ch.remove_address(&nk);
+                }
+            } else {
+                let data = std::mem::take(&mut plain.data);
+                let Ok(d) = serde_json::from_value::<AddressData>(data) else {
+                    report.skipped += 1;
+                    return Ok(false);
+                };
+                if d.id != nk {
+                    return Err(alarm());
+                }
+                let mut fields = d.fields;
+                fields.tidy();
+                let id_ok = nk.len() == 32 && nk.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+                if !id_ok || crate::vault::validate_address(&fields).is_err() {
+                    report.skipped += 1;
+                    return Ok(false);
+                }
+                let remote = Address { id: nk.clone(), fields, created: d.created, updated: d.updated };
+                let remote_wins = match &local {
+                    None => true,
+                    Some(l) => !changed_here || newer_address(&remote, l),
+                };
+                if remote_wins {
+                    stamp = remote.updated;
+                    ch.put_address(remote);
+                }
+            }
+        }
         _ => {
             let present = never.contains(&nk);
             let changed_here = match &item {
@@ -731,9 +867,11 @@ pub fn run(
         total.skipped += r.skipped;
         total.passwords |= r.passwords;
         total.never_save |= r.never_save;
+        total.addresses |= r.addresses;
         total.frozen |= r.frozen;
         total.full |= r.full;
-        if primed && r.conflicts == 0 {
+        // (A run that sent the cursor back for the `addresses` catch-up goes on at once.)
+        if primed && r.conflicts == 0 && pak.book.addresses_primed {
             break;
         }
     }

@@ -389,3 +389,146 @@ fn random_password_edits_converge() {
         assert_eq!(pairs.len(), n, "seed {seed}: {l:?}");
     }
 }
+
+// ---- addresses (0.37.0) ------------------------------------------------------------------------
+
+fn home(name: &str) -> crate::vault::AddressFields {
+    crate::vault::AddressFields {
+        given_name: pw(name),
+        family_name: pw("Smith"),
+        street: pw("1 Main St\nFlat 2"),
+        city: pw("Springfield"),
+        postal_code: pw("12345"),
+        country: pw("US"),
+        phone: pw("+1 555 0100"),
+        email: pw("ann@example.com"),
+        ..Default::default()
+    }
+}
+
+fn addresses(d: &Dev) -> Vec<(String, String, String)> {
+    let mut v: Vec<_> = d
+        .vault
+        .addresses()
+        .iter()
+        .map(|a| (a.id.clone(), a.fields.full_name(), a.fields.street.to_string()))
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn addresses_round_trip_and_tombstones_keep_the_size() {
+    let mem = Mem::new();
+    let (mut a, mut b) = (dev("a", 1), dev("b", 2));
+    let t = now_ms();
+    let id = a.vault.save_address(None, home("Ann"), t, &NoWrap).unwrap();
+    let r = psync(&mut a, &mem);
+    assert!(r.pushed >= 1, "{r:?}");
+    {
+        let s = mem.0.borrow();
+        let rec = s.records.iter().find(|((c, _), _)| c == "addresses").expect("an addresses record");
+        assert_eq!(rec.1 .1["k"], "pak", "under the passwords key");
+        let text = rec.1 .1.to_string();
+        assert!(!text.contains("Springfield") && !text.contains("555"), "no address in clear on the server");
+    }
+    let r = psync(&mut b, &mem);
+    assert!(r.addresses, "{r:?}");
+    assert_eq!(addresses(&b), addresses(&a));
+    assert_eq!(*b.vault.address(&id).unwrap().fields.email, "ann@example.com");
+    // An edit there arrives here.
+    let mut f = home("Ann");
+    f.city = pw("Shelbyville");
+    a.vault.save_address(Some(&id), f, t + 10, &NoWrap).unwrap();
+    psync(&mut a, &mem);
+    psync(&mut b, &mem);
+    assert_eq!(*b.vault.address(&id).unwrap().fields.city, "Shelbyville");
+    // A deletion is a tombstone of the same padded size.
+    let size = |m: &Mem| -> usize {
+        let s = m.0.borrow();
+        let rec = s.records.iter().find(|((c, _), _)| c == "addresses").unwrap();
+        rec.1 .1["ct"].as_str().unwrap().len()
+    };
+    let before = size(&mem);
+    b.vault.delete_address(&id, &NoWrap).unwrap();
+    psync(&mut b, &mem);
+    assert_eq!(size(&mem), before, "the tombstone keeps the record's size");
+    psync(&mut a, &mem);
+    assert!(a.vault.addresses().is_empty(), "the deletion reached the other device");
+    // Nothing left to move.
+    settle(&mut [&mut a, &mut b], &mem);
+}
+
+#[test]
+fn an_upgraded_device_catches_up_on_addresses_it_skipped() {
+    let mem = Mem::new();
+    let (mut a, mut b) = (dev("a", 1), dev("b", 2));
+    let t = now_ms();
+    b.vault.save_login("https://mail.example", "bob", pw("bob secret"), t, &NoWrap).unwrap();
+    settle(&mut [&mut a, &mut b], &mem);
+    let id = a.vault.save_address(None, home("Ann"), t + 5, &NoWrap).unwrap();
+    psync(&mut a, &mem);
+    // Device b ran 0.36.2: it pulled past the address (an unknown collection then) and has no
+    // `addresses_primed` in its book.
+    {
+        let mut p = pak_of(&b);
+        p.book.pull_seq = mem.0.borrow().head as u64;
+        p.book.addresses_primed = false;
+        p.book.items.retain(|k, _| !k.starts_with("addresses/"));
+        b.vault.set_sync_part(Some(VaultSync { state: p.to_bytes(), dirty: vec![] }), &NoWrap).unwrap();
+    }
+    let logins_before = logins(&b);
+    let r = psync(&mut b, &mem);
+    assert_eq!(r.pushed, 0, "the catch-up pushes nothing ({r:?})");
+    assert!(b.vault.address(&id).is_some(), "the skipped address arrived ({r:?})");
+    assert_eq!(logins(&b), logins_before, "the logins are untouched");
+    assert!(pak_of(&b).book.addresses_primed);
+    assert_eq!(pak_of(&b).book.pull_seq, mem.0.borrow().head as u64);
+}
+
+#[test]
+fn a_collection_this_version_does_not_know_is_skipped() {
+    let mem = Mem::new();
+    let mut b = dev("b", 2);
+    psync(&mut b, &mem);
+    let acc = parse_account_id(ACC).unwrap();
+    // A card record (`payments`: defined, not synced by this engine) and one of a collection a
+    // later version may add (the same envelope under another name).
+    let keys = envelope::collection_keys(&PAK, &acc, "payments", 1);
+    let nk = "0123456789abcdef0123456789abcdef";
+    let id = envelope::record_id(&keys.ik, nk.as_bytes());
+    let plain = RecordPlain { ver: 1, dev: 9, deleted: false, data: json!({"id": nk, "something": "new"}) };
+    let env = envelope::seal_record(&keys.ck, &acc, "payments", &id, 1, &plain, None).unwrap();
+    let mut future = serde_json::to_value(&env).unwrap();
+    future["c"] = json!("wallet_future");
+    {
+        let mut s = mem.0.borrow_mut();
+        for (c, v) in [("payments", serde_json::to_value(&env).unwrap()), ("wallet_future", future)] {
+            s.head += 1;
+            let seq = s.head;
+            s.records.insert((c.into(), env.id.clone()), (seq, v));
+        }
+    }
+    let r = psync(&mut b, &mem);
+    assert_eq!((r.pulled, r.skipped), (0, 0), "{r:?}");
+    assert_eq!(pak_of(&b).book.pull_seq, mem.0.borrow().head as u64, "the cursor moves past it");
+}
+
+#[test]
+fn a_server_without_addresses_still_takes_the_logins() {
+    let mem = Mem::new();
+    mem.0.borrow_mut().unknown_collections = vec!["addresses".into()];
+    let mut a = dev("a", 1);
+    psync(&mut a, &mem);
+    let t = now_ms();
+    a.vault.save_login("https://mail.example", "ann", pw("ann secret"), t, &NoWrap).unwrap();
+    a.vault.save_address(None, home("Ann"), t, &NoWrap).unwrap();
+    let r = psync(&mut a, &mem);
+    assert_eq!(r.pushed, 1, "the login went out ({r:?})");
+    assert!(!mem.0.borrow().records.keys().any(|(c, _)| c == "addresses"));
+    // Once the server knows the collection, the address follows.
+    mem.0.borrow_mut().unknown_collections.clear();
+    let r = psync(&mut a, &mem);
+    assert_eq!(r.pushed, 1, "{r:?}");
+    assert!(mem.0.borrow().records.keys().any(|(c, _)| c == "addresses"));
+}

@@ -1328,7 +1328,7 @@
     // ---- Usage ---------------------------------------------------------------------------------
     var COLLECTIONS = { history: 'History', bookmarks: 'Bookmarks', settings: 'Settings', tabs: 'Open tabs',
       allowlist: 'Ad blocker exceptions', pins: 'Pinned sites', device_meta: 'Device names', passwords: 'Passwords',
-      never_save: 'Sites never to save passwords for', payments: 'Payment cards' };
+      never_save: 'Sites never to save passwords for', payments: 'Payment cards', addresses: 'Addresses' };
     function meterSet(name, v, max, text) {
       var m = $('#usage-' + name + '-meter');
       max = Math.max(1, Number(max) || 1);

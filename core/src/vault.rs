@@ -61,6 +61,14 @@ const RECOVERY_INFO: &[u8] = b"krunk-vault-recovery-v1";
 /// vaults without it stay readable by 0.8.0.
 const FORMAT_SYNC: u32 = 4;
 const AAD_SYNC: &[u8] = b"lb-vault:sync";
+/// Format 5 (Krunk 0.37.0): formats 1–4 plus sealed addresses (names, postal address, phone,
+/// e-mail for form autofill). Written only once an address exists, so vaults without any stay
+/// byte-identical to 0.36.2's and readable by it and by Android 0.17.0. An older build opening a
+/// format-5 vault stops at the format check ("unsupported format") before anything is written.
+const FORMAT_ADDRESSES: u32 = 5;
+const AAD_ADDRESS_PREFIX: &[u8] = b"lb-vault:address:";
+/// The formats this version opens.
+const READ_FORMATS: [u32; 5] = [FORMAT, FORMAT_CARDS, FORMAT_RECOVERY, FORMAT_SYNC, FORMAT_ADDRESSES];
 
 /// Minimum master-password length accepted by `create` and `change_password`.
 pub const MIN_MASTER_LEN: usize = 8;
@@ -209,6 +217,9 @@ struct VaultFile {
     /// The sealed sync part (format 4); absent while sync keeps nothing in the vault.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sync: Option<Sealed>,
+    /// Addresses (format 5); absent in files without any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    addresses: Vec<SealedEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +280,9 @@ struct Manifest {
     /// SHA-256 of the sealed sync part (format 4), so an older one can't be put back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sync: Option<String>,
+    /// The address ids, in file order (format 5); absent without addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    address_ids: Vec<String>,
 }
 
 /// What sync keeps inside the vault (PROTOCOL §8), sealed under the vault key: `state` is owned
@@ -452,6 +466,242 @@ pub(crate) fn validate_card(
     }
     if name.chars().count() > 128 || nickname.chars().count() > 64 || address.len() > 2048 {
         return Err(VaultError::InvalidEntry("card text too long"));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ addresses (0.37.0)
+
+/// The fields of an address (0.37.0): what form autofill fills for names, postal addresses,
+/// phone numbers and e-mail addresses. Every field is optional text and wiped on drop. The same
+/// shape is sealed in the vault and synced (collection `addresses`, under PAK).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AddressFields {
+    #[serde(default)]
+    pub given_name: Zeroizing<String>,
+    #[serde(default)]
+    pub additional_name: Zeroizing<String>,
+    #[serde(default)]
+    pub family_name: Zeroizing<String>,
+    #[serde(default)]
+    pub organization: Zeroizing<String>,
+    /// Street address, one line per line of the address.
+    #[serde(default)]
+    pub street: Zeroizing<String>,
+    #[serde(default)]
+    pub city: Zeroizing<String>,
+    /// State, province or region.
+    #[serde(default)]
+    pub region: Zeroizing<String>,
+    #[serde(default)]
+    pub postal_code: Zeroizing<String>,
+    /// ISO 3166-1 alpha-2 code (`DE`), upper case; may be empty when only a name is known.
+    #[serde(default)]
+    pub country: Zeroizing<String>,
+    #[serde(default)]
+    pub country_name: Zeroizing<String>,
+    /// One phone number, as typed.
+    #[serde(default)]
+    pub phone: Zeroizing<String>,
+    #[serde(default)]
+    pub email: Zeroizing<String>,
+    /// The user's label for the entry ("Home", "Work").
+    #[serde(default)]
+    pub nickname: Zeroizing<String>,
+}
+
+impl AddressFields {
+    /// Every field with its name (fixed order), for validation, comparison and redaction.
+    pub fn named(&self) -> [(&'static str, &str); 13] {
+        [
+            ("givenName", &self.given_name),
+            ("additionalName", &self.additional_name),
+            ("familyName", &self.family_name),
+            ("organization", &self.organization),
+            ("street", &self.street),
+            ("city", &self.city),
+            ("region", &self.region),
+            ("postalCode", &self.postal_code),
+            ("country", &self.country),
+            ("countryName", &self.country_name),
+            ("phone", &self.phone),
+            ("email", &self.email),
+            ("nickname", &self.nickname),
+        ]
+    }
+
+    /// The full name ("Ann B. Smith"), from the parts that are set.
+    pub fn full_name(&self) -> String {
+        [self.given_name.as_str(), self.additional_name.as_str(), self.family_name.as_str()]
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Trims every field, upper-cases the country code and normalises line ends in the street.
+    pub fn tidy(&mut self) {
+        let fix = |z: &mut Zeroizing<String>| {
+            let t = Zeroizing::new(z.trim().to_string());
+            *z = t;
+        };
+        for z in [
+            &mut self.given_name,
+            &mut self.additional_name,
+            &mut self.family_name,
+            &mut self.organization,
+            &mut self.city,
+            &mut self.region,
+            &mut self.postal_code,
+            &mut self.country_name,
+            &mut self.phone,
+            &mut self.email,
+            &mut self.nickname,
+        ] {
+            fix(z);
+        }
+        let street = Zeroizing::new(
+            self.street.replace("\r\n", "\n").replace('\r', "\n").lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"),
+        );
+        self.street = street;
+        let country = Zeroizing::new(self.country.trim().to_ascii_uppercase());
+        self.country = country;
+    }
+
+    /// Nothing but (possibly) a nickname is set.
+    pub fn is_empty(&self) -> bool {
+        self.named().iter().all(|(n, v)| *n == "nickname" || v.trim().is_empty())
+    }
+}
+
+impl std::fmt::Debug for AddressFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AddressFields(<redacted>)")
+    }
+}
+
+/// A decrypted address (0.37.0).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Address {
+    pub id: String,
+    pub fields: AddressFields,
+    pub created: i64,
+    pub updated: i64,
+}
+
+impl std::fmt::Debug for Address {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Address").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+#[derive(Serialize)]
+struct AddressOut<'a> {
+    fields: &'a AddressFields,
+    created: i64,
+    updated: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddressIn {
+    fields: AddressFields,
+    created: i64,
+    updated: i64,
+}
+
+/// An address as listed: the name and the city (plus the label), nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddressSummary {
+    pub id: String,
+    pub nickname: String,
+    pub name: String,
+    pub city: String,
+    pub country: String,
+}
+
+/// How a submitted address relates to the stored ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddressMatch {
+    /// Nothing like it is stored: offer to save it.
+    New,
+    /// Already stored (every field that was filled in equals the stored one): no offer.
+    Same(String),
+    /// The same person and place or contact with some other values: offer to update this one.
+    Similar(String),
+}
+
+/// A phone number reduced for comparisons: the digits, with a leading `+` kept.
+pub fn normalize_phone(text: &str) -> String {
+    let t = text.trim();
+    let mut out: String = t.chars().filter(char::is_ascii_digit).collect();
+    if t.starts_with('+') {
+        out.insert(0, '+');
+    } else if let Some(rest) = out.strip_prefix("00") {
+        out = format!("+{rest}");
+    }
+    out
+}
+
+/// Text compared without case, accents of the common Latin letters, punctuation or spacing.
+fn loose(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'ä' | 'á' | 'à' | 'â' | 'å' | 'ã' => 'a',
+            'ö' | 'ó' | 'ò' | 'ô' | 'õ' | 'ø' => 'o',
+            'ü' | 'ú' | 'ù' | 'û' => 'u',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ç' => 'c',
+            'ñ' => 'n',
+            'ß' => 's',
+            c => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn address_field_same(name: &str, a: &str, b: &str) -> bool {
+    match name {
+        "phone" => normalize_phone(a) == normalize_phone(b),
+        "email" => a.trim().eq_ignore_ascii_case(b.trim()),
+        _ => loose(a) == loose(b),
+    }
+}
+
+fn address_aad(id: &str) -> Vec<u8> {
+    let mut v = AAD_ADDRESS_PREFIX.to_vec();
+    v.extend_from_slice(id.as_bytes());
+    v
+}
+
+/// The checks every stored address passes: length caps, a plausible country code and at least
+/// one field besides the label.
+pub(crate) fn validate_address(f: &AddressFields) -> VResult<()> {
+    if f.is_empty() {
+        return Err(VaultError::InvalidEntry("empty address"));
+    }
+    for (name, v) in f.named() {
+        let max = match name {
+            "street" => 1024,
+            "email" => 254,
+            "phone" | "postalCode" => 64,
+            "country" => 2,
+            _ => 256,
+        };
+        if v.chars().count() > max {
+            return Err(VaultError::InvalidEntry("address text too long"));
+        }
+        if name != "street" && v.contains(['\n', '\r']) {
+            return Err(VaultError::InvalidEntry("line break in an address field"));
+        }
+    }
+    if !f.country.is_empty() && !(f.country.len() == 2 && f.country.bytes().all(|b| b.is_ascii_uppercase())) {
+        return Err(VaultError::InvalidEntry("country code"));
     }
     Ok(())
 }
@@ -815,6 +1065,7 @@ pub struct Vault {
     generation: u64,
     pub(crate) entries: Vec<Entry>,
     pub(crate) cards: Vec<Card>,
+    pub(crate) addresses: Vec<Address>,
     recovery: Option<RecoveryKey>,
     sync: Option<VaultSync>,
 }
@@ -844,6 +1095,7 @@ impl Vault {
             generation: 0,
             entries: Vec::new(),
             cards: Vec::new(),
+            addresses: Vec::new(),
             recovery: None,
             sync: None,
         };
@@ -860,7 +1112,7 @@ impl Vault {
     /// The file, checked for what this version reads, and its KDF parameters and salt.
     fn parse_file(text: &str, wrapper: &dyn KeyWrapper) -> VResult<(VaultFile, KdfParams, [u8; SALT_LEN])> {
         let file: VaultFile = serde_json::from_str(text).map_err(json_err)?;
-        if ![FORMAT, FORMAT_CARDS, FORMAT_RECOVERY, FORMAT_SYNC].contains(&file.format) || file.kdf.alg != "argon2id" {
+        if !READ_FORMATS.contains(&file.format) || file.kdf.alg != "argon2id" {
             return Err(VaultError::Corrupt("unsupported format".into()));
         }
         if file.wrap != wrapper.name() {
@@ -967,6 +1219,17 @@ impl Vault {
                 updated: c.updated,
             });
         }
+        let address_ids: Vec<&str> = file.addresses.iter().map(|a| a.id.as_str()).collect();
+        if manifest.address_ids.iter().map(String::as_str).ne(address_ids.iter().copied()) {
+            return Err(VaultError::Corrupt("addresses were added, removed or reordered".into()));
+        }
+        let mut addresses = Vec::with_capacity(file.addresses.len());
+        for sa in &file.addresses {
+            let pt = open_sealed(&vk, &Sealed { nonce: sa.nonce.clone(), ct: sa.ct.clone() }, &address_aad(&sa.id))
+                .ok_or_else(|| VaultError::Corrupt("address failed authentication".into()))?;
+            let a: AddressIn = serde_json::from_slice(&pt).map_err(json_err)?;
+            addresses.push(Address { id: sa.id.clone(), fields: a.fields, created: a.created, updated: a.updated });
+        }
 
         let mut entries = Vec::with_capacity(file.entries.len());
         for se in &file.entries {
@@ -1005,6 +1268,7 @@ impl Vault {
             generation: manifest.generation,
             entries,
             cards,
+            addresses,
             recovery,
             sync,
         })
@@ -1335,6 +1599,98 @@ impl Vault {
         self.save(wrapper)
     }
 
+    // ------------------------------------------------------------ addresses (0.37.0)
+
+    pub fn addresses(&self) -> &[Address] {
+        &self.addresses
+    }
+
+    pub fn address(&self, id: &str) -> Option<&Address> {
+        self.addresses.iter().find(|a| a.id == id)
+    }
+
+    pub fn address_summaries(&self) -> Vec<AddressSummary> {
+        self.addresses
+            .iter()
+            .map(|a| AddressSummary {
+                id: a.id.clone(),
+                nickname: a.fields.nickname.to_string(),
+                name: {
+                    let n = a.fields.full_name();
+                    if n.is_empty() { a.fields.organization.to_string() } else { n }
+                },
+                city: a.fields.city.to_string(),
+                country: a.fields.country.to_string(),
+            })
+            .collect()
+    }
+
+    /// How `f` (a submitted form) relates to the stored addresses: already there, close to one
+    /// (the same name with the same postal code, street, phone or e-mail) or new.
+    pub fn address_match(&self, f: &AddressFields) -> AddressMatch {
+        let given = f.named();
+        for a in &self.addresses {
+            let stored = a.fields.named();
+            let same = given.iter().zip(stored.iter()).all(|((n, g), (_, s))| {
+                *n == "nickname" || g.trim().is_empty() || address_field_same(n, g, s)
+            });
+            if same {
+                return AddressMatch::Same(a.id.clone());
+            }
+        }
+        let name = loose(&f.full_name());
+        for a in &self.addresses {
+            if name.is_empty() || loose(&a.fields.full_name()) != name {
+                continue;
+            }
+            let key = |n: &str, g: &str, s: &str| !g.trim().is_empty() && address_field_same(n, g, s);
+            let first_line = |t: &str| t.lines().next().unwrap_or_default().to_string();
+            if key("postalCode", &f.postal_code, &a.fields.postal_code)
+                || key("street", &first_line(&f.street), &first_line(&a.fields.street))
+                || key("phone", &f.phone, &a.fields.phone)
+                || key("email", &f.email, &a.fields.email)
+            {
+                return AddressMatch::Similar(a.id.clone());
+            }
+        }
+        AddressMatch::New
+    }
+
+    /// Adds (`id` = `None`) or replaces an address; returns its id.
+    pub fn save_address(
+        &mut self,
+        id: Option<&str>,
+        mut fields: AddressFields,
+        now: i64,
+        wrapper: &dyn KeyWrapper,
+    ) -> VResult<String> {
+        fields.tidy();
+        validate_address(&fields)?;
+        let id = match id {
+            Some(id) => {
+                let a = self.addresses.iter_mut().find(|a| a.id == id).ok_or(VaultError::NotFound)?;
+                a.fields = fields;
+                a.updated = now.max(a.updated + 1);
+                a.id.clone()
+            }
+            None => {
+                let id = random_id()?;
+                self.addresses.push(Address { id: id.clone(), fields, created: now, updated: now });
+                id
+            }
+        };
+        self.touched(&id);
+        self.save(wrapper)?;
+        Ok(id)
+    }
+
+    pub fn delete_address(&mut self, id: &str, wrapper: &dyn KeyWrapper) -> VResult<()> {
+        let i = self.addresses.iter().position(|a| a.id == id).ok_or(VaultError::NotFound)?;
+        self.addresses.remove(i);
+        self.touched(id);
+        self.save(wrapper)
+    }
+
     pub fn delete(&mut self, id: &str, wrapper: &dyn KeyWrapper) -> VResult<()> {
         let i = self.entries.iter().position(|e| e.id == id).ok_or(VaultError::NotFound)?;
         self.entries.remove(i);
@@ -1357,15 +1713,27 @@ impl Vault {
     /// replaced, keeping their own times), entries removed, and sync's new part. These changes
     /// are not remembered for a push. An entry that fails the usual checks is skipped; the ids
     /// of the skipped ones are returned.
+    ///
+    /// 0.37.0: addresses the same way (`address_puts` already checked by sync).
     pub fn sync_apply(
         &mut self,
         puts: Vec<Entry>,
         removes: &[String],
+        address_puts: Vec<Address>,
+        address_removes: &[String],
         part: VaultSync,
         wrapper: &dyn KeyWrapper,
     ) -> VResult<Vec<String>> {
         let entries_before = self.entries.clone();
+        let addresses_before = self.addresses.clone();
         let sync_before = self.sync.clone();
+        for a in address_puts {
+            match self.addresses.iter_mut().find(|x| x.id == a.id) {
+                Some(x) => *x = a,
+                None => self.addresses.push(a),
+            }
+        }
+        self.addresses.retain(|x| !address_removes.contains(&x.id));
         let mut skipped = Vec::new();
         for e in puts {
             let id_ok = e.id.len() == 32 && e.id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
@@ -1385,6 +1753,7 @@ impl Vault {
         self.sync = Some(part);
         if let Err(err) = self.save(wrapper) {
             self.entries = entries_before;
+            self.addresses = addresses_before;
             self.sync = sync_before;
             return Err(err);
         }
@@ -1480,6 +1849,14 @@ impl Vault {
             let s = seal(&self.vk, &pt, &card_aad(&c.id))?;
             cards.push(SealedEntry { id: c.id.clone(), nonce: s.nonce, ct: s.ct });
         }
+        let mut addresses = Vec::with_capacity(self.addresses.len());
+        for a in &self.addresses {
+            let mut pt = Zeroizing::new(Vec::new());
+            serde_json::to_writer(&mut *pt, &AddressOut { fields: &a.fields, created: a.created, updated: a.updated })
+                .map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
+            let s = seal(&self.vk, &pt, &address_aad(&a.id))?;
+            addresses.push(SealedEntry { id: a.id.clone(), nonce: s.nonce, ct: s.ct });
+        }
         let sync = match &self.sync {
             Some(v) => {
                 let pt =
@@ -1493,6 +1870,7 @@ impl Vault {
             ids: self.entries.iter().map(|e| e.id.clone()).collect(),
             card_ids: self.cards.iter().map(|c| c.id.clone()).collect(),
             sync: sync.as_ref().map(sync_hash),
+            address_ids: self.addresses.iter().map(|a| a.id.clone()).collect(),
         };
         let manifest = seal(
             &self.vk,
@@ -1515,7 +1893,9 @@ impl Vault {
             None => None,
         };
         let file = VaultFile {
-            format: if sync.is_some() {
+            format: if !addresses.is_empty() {
+                FORMAT_ADDRESSES
+            } else if sync.is_some() {
                 FORMAT_SYNC
             } else if recovery.is_some() {
                 FORMAT_RECOVERY
@@ -1533,6 +1913,7 @@ impl Vault {
             cards,
             recovery,
             sync,
+            addresses,
         };
         let json = serde_json::to_vec_pretty(&file).map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
         write_atomic(&self.path, &json).map_err(|e| VaultError::Io(e.to_string()))?;
@@ -1625,6 +2006,136 @@ mod tests {
         v.save_login("https://bank.example/login", "alice", z(SECRET), 1, &NoWrap).unwrap();
         v.save_login("https://mail.example:8443/", "bob", z("p2"), 2, &NoWrap).unwrap();
         v
+    }
+
+    // ------------------------------------------------------------ addresses (0.37.0)
+
+    fn ann() -> AddressFields {
+        AddressFields {
+            given_name: z(" Ann "),
+            family_name: z("Smith"),
+            organization: z("ACME"),
+            street: z("1 Main St\r\n\r\nFlat 2 "),
+            city: z("Springfield"),
+            region: z("IL"),
+            postal_code: z("62701"),
+            country: z("us"),
+            country_name: z("United States"),
+            phone: z("+1 (555) 010-0100"),
+            email: z("Ann@Example.com"),
+            nickname: z("Home"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn addresses_round_trip_and_the_format_moves_only_with_them() {
+        let dir = TestDir::new("addresses");
+        let mut v = fast_vault(&dir);
+        // Format 4 (a sync part) without addresses: no address key in the file.
+        v.set_sync_part(Some(VaultSync { state: z("state").as_bytes().to_vec().into(), dirty: vec![] }), &NoWrap).unwrap();
+        let before = std::fs::read_to_string(dir.file()).unwrap();
+        assert!(before.contains("\"format\": 4") && !before.contains("addresses") && !before.contains("addressIds"));
+        let id = v.save_address(None, ann(), 10, &NoWrap).unwrap();
+        let text = std::fs::read_to_string(dir.file()).unwrap();
+        assert!(text.contains("\"format\": 5") && text.contains("\"addresses\""), "format 5 once an address exists");
+        assert!(!text.contains("Springfield") && !text.contains("Smith") && !text.contains("555"), "sealed");
+        assert_eq!(v.sync_part().unwrap().dirty, vec![id.clone()], "in the sync queue");
+        // Tidied: trimmed, the street's empty lines gone, the country code upper case.
+        let a = v.address(&id).unwrap();
+        assert_eq!((a.fields.given_name.as_str(), a.fields.street.as_str()), ("Ann", "1 Main St\nFlat 2"));
+        assert_eq!(a.fields.country.as_str(), "US");
+        let v2 = Vault::open(&dir.file(), PW, &NoWrap).unwrap();
+        assert_eq!(v2.addresses().len(), 1);
+        assert_eq!(v2.address(&id).unwrap().fields, a.fields);
+        assert_eq!(v2.entries().len(), 2, "the logins are kept");
+        let s = &v2.address_summaries()[0];
+        assert_eq!((s.name.as_str(), s.city.as_str(), s.nickname.as_str()), ("Ann Smith", "Springfield", "Home"));
+        // Debug output never shows the values.
+        assert!(!format!("{:?}", v2.addresses()).contains("Springfield"));
+        // The last one deleted: back to format 4, no trace of addresses.
+        let mut v2 = v2;
+        v2.delete_address(&id, &NoWrap).unwrap();
+        let after = std::fs::read_to_string(dir.file()).unwrap();
+        assert!(after.contains("\"format\": 4") && !after.contains("addresses") && !after.contains("addressIds"));
+        // Without sync or anything else: format 1 stays format 1.
+        let dir1 = TestDir::new("addresses-f1");
+        let mut v1 = fast_vault(&dir1);
+        let id1 = v1.save_address(None, ann(), 3, &NoWrap).unwrap();
+        v1.delete_address(&id1, &NoWrap).unwrap();
+        let f1 = std::fs::read_to_string(dir1.file()).unwrap();
+        assert!(f1.contains("\"format\": 1") && !f1.contains("address"), "the 0.5.2 layout");
+    }
+
+    #[test]
+    fn a_reader_without_format_5_refuses_the_vault_and_writes_nothing() {
+        let dir = TestDir::new("addresses-old-reader");
+        let mut v = fast_vault(&dir);
+        v.save_address(None, ann(), 10, &NoWrap).unwrap();
+        drop(v);
+        let bytes = std::fs::read(dir.file()).unwrap();
+        // 0.36.2 and Android 0.17.0 accept formats 1–4: the same check with their list.
+        let file: VaultFile = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(file.format, FORMAT_ADDRESSES);
+        assert!(![FORMAT, FORMAT_CARDS, FORMAT_RECOVERY, FORMAT_SYNC].contains(&file.format), "an older build stops here");
+        // A format this version doesn't know is refused the same way, and the file stays as it was.
+        let newer = String::from_utf8(bytes.clone()).unwrap().replace("\"format\": 5", "\"format\": 6");
+        std::fs::write(dir.file(), &newer).unwrap();
+        let e = Vault::open(&dir.file(), PW, &NoWrap).unwrap_err();
+        assert_eq!(e, VaultError::Corrupt("unsupported format".into()));
+        assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), newer, "nothing written");
+    }
+
+    #[test]
+    fn a_tampered_address_list_is_caught() {
+        let dir = TestDir::new("addresses-tamper");
+        let mut v = fast_vault(&dir);
+        v.save_address(None, ann(), 10, &NoWrap).unwrap();
+        let mut b = ann();
+        b.given_name = z("Bob");
+        v.save_address(None, b, 11, &NoWrap).unwrap();
+        drop(v);
+        let mut json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.file()).unwrap()).unwrap();
+        json["addresses"].as_array_mut().unwrap().pop();
+        std::fs::write(dir.file(), serde_json::to_string(&json).unwrap()).unwrap();
+        assert!(matches!(Vault::open(&dir.file(), PW, &NoWrap), Err(VaultError::Corrupt(_))));
+    }
+
+    #[test]
+    fn address_checks_and_matching() {
+        let dir = TestDir::new("addresses-match");
+        let mut v = fast_vault(&dir);
+        assert_eq!(normalize_phone("+49 (30) 123-45"), "+493012345");
+        assert_eq!(normalize_phone("0049 30 12345"), "+493012345");
+        assert!(v.save_address(None, AddressFields { nickname: z("x"), ..Default::default() }, 1, &NoWrap).is_err(), "empty");
+        let bad = AddressFields { given_name: z("A"), country: z("Germany"), ..Default::default() };
+        assert!(v.save_address(None, bad, 1, &NoWrap).is_err(), "a country code is two letters");
+        let long = AddressFields { given_name: z(&"x".repeat(300)), ..Default::default() };
+        assert!(v.save_address(None, long, 1, &NoWrap).is_err(), "too long");
+        let id = v.save_address(None, ann(), 1, &NoWrap).unwrap();
+        // The same values typed differently: already stored.
+        let mut same = AddressFields {
+            given_name: z("ann"),
+            family_name: z("SMITH"),
+            postal_code: z("62701"),
+            phone: z("+15550100100"),
+            email: z("ann@example.com"),
+            ..Default::default()
+        };
+        assert_eq!(v.address_match(&same), AddressMatch::Same(id.clone()));
+        // The same person at the same postal code with a new street: an update.
+        same.street = z("9 Elm Rd");
+        assert_eq!(v.address_match(&same), AddressMatch::Similar(id.clone()));
+        // Someone else: new.
+        let other = AddressFields { given_name: z("Carl"), postal_code: z("62701"), ..Default::default() };
+        assert_eq!(v.address_match(&other), AddressMatch::New);
+        // An edit replaces the fields and moves `updated` on.
+        let mut f = ann();
+        f.city = z("Chicago");
+        v.save_address(Some(&id), f, 1, &NoWrap).unwrap();
+        assert_eq!(v.address(&id).unwrap().fields.city.as_str(), "Chicago");
+        assert!(v.address(&id).unwrap().updated > 1);
+        assert_eq!(v.delete_address("nope", &NoWrap), Err(VaultError::NotFound));
     }
 
     // ------------------------------------------------------------ recovery phrase (0.7.0)

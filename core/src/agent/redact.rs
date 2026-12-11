@@ -412,6 +412,38 @@ pub fn scrub(text: &str, secrets: &[Zeroizing<String>]) -> String {
     scrub_cards(&first)
 }
 
+/// The values of the vault's addresses (0.37.0) in every form [`secret_forms`] knows, for
+/// [`scrub`]: each field (each street line on its own) of at least 4 characters, the phone also
+/// as digits only. Shorter values ("IL", "US") would cut ordinary words out of pages.
+pub fn address_secrets(addresses: &[crate::vault::Address]) -> Vec<Zeroizing<String>> {
+    let mut out = Vec::new();
+    for a in addresses {
+        for (name, v) in a.fields.named() {
+            if matches!(name, "country" | "nickname") {
+                continue;
+            }
+            let mut values: Vec<String> = v.lines().map(|l| l.trim().to_string()).collect();
+            if name == "street" && v.lines().count() > 1 {
+                values.push(v.replace('\n', ", "));
+            }
+            if name == "phone" {
+                values.push(crate::vault::normalize_phone(v));
+            }
+            for value in values {
+                let value = Zeroizing::new(value);
+                if value.chars().count() >= 4 {
+                    out.extend(secret_forms(&value));
+                }
+            }
+        }
+        let full = Zeroizing::new(a.fields.full_name());
+        if full.chars().count() >= 4 {
+            out.extend(secret_forms(&full));
+        }
+    }
+    out
+}
+
 /// A secret in the forms a page or an address can show it in: as it is, HTML-escaped (an
 /// attribute or text in `get_html`), as a form or URL value (`+` or `%20` for a space) and as
 /// the inside of a JSON string. For [`scrub`], when the browser itself knows a secret that must
@@ -788,5 +820,37 @@ mod tests {
         let p = cap("äöü", 0, 10);
         assert!(!p.truncated);
         assert_eq!(p.into_result(), "äöü");
+    }
+
+    #[test]
+    fn address_values_are_cut_from_what_the_model_sees() {
+        let z = |s: &str| Zeroizing::new(s.to_string());
+        let a = crate::vault::Address {
+            id: "0".repeat(32),
+            fields: crate::vault::AddressFields {
+                given_name: z("Annabel"),
+                family_name: z("Smith"),
+                street: z("1 Main St\nFlat 2"),
+                city: z("Springfield"),
+                region: z("IL"),
+                postal_code: z("62701"),
+                country: z("US"),
+                phone: z("+1 555 0100"),
+                email: z("ann@example.com"),
+                ..Default::default()
+            },
+            created: 1,
+            updated: 1,
+        };
+        let secrets = address_secrets(&[a]);
+        let page = r#"<input name="email" value="ann@example.com"><input name="tel" value="+1 555 0100">
+            Ship to Annabel Smith, 1 Main St, Springfield IL 62701 (call +15550100) US"#;
+        let out = scrub(page, &secrets);
+        for v in ["ann@example.com", "555 0100", "+15550100", "Annabel Smith", "1 Main St", "Springfield", "62701"] {
+            assert!(!out.contains(v), "{v} left in {out}");
+        }
+        assert!(out.contains(" IL ") && out.contains(" US"), "short values stay (they would cut ordinary words): {out}");
+        // The field names stay non-sensitive: the agent may still fill a form the user asked for.
+        assert!(!is_sensitive(&FieldAttrs { autocomplete: "email", ..Default::default() }));
     }
 }

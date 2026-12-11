@@ -370,7 +370,7 @@ pub fn rekey_pak(api: &Api, st: &SyncState, pak: &mut PakState) -> SResult<usize
                 })
             } else {
                 match env.c.as_str() {
-                    "passwords" => plain.data["id"].as_str().map(str::to_string),
+                    "passwords" | "addresses" => plain.data["id"].as_str().map(str::to_string),
                     _ => plain.data["origin"].as_str().map(str::to_string),
                 }
             };

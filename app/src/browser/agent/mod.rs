@@ -482,11 +482,20 @@ impl Browser {
 
     /// The passwords generated in window `win`'s conversation, in every form a page or an
     /// address can show them: cut out of whatever goes to the model.
-    fn agent_generated(&self, win: WindowId) -> Vec<Zeroizing<String>> {
-        let wins = self.agent.wins.borrow();
-        wins.get(&win)
-            .map(|w| w.passwords.iter().flat_map(|(_, pw)| redact::secret_forms(pw)).collect())
-            .unwrap_or_default()
+    ///
+    /// 0.37.0: also the values of the vault's addresses while it is open (names, street lines,
+    /// postal code, phone, e-mail …): what autofill put into a page never reaches the model.
+    pub(super) fn agent_generated(&self, win: WindowId) -> Vec<Zeroizing<String>> {
+        let mut out: Vec<Zeroizing<String>> = {
+            let wins = self.agent.wins.borrow();
+            wins.get(&win)
+                .map(|w| w.passwords.iter().flat_map(|(_, pw)| redact::secret_forms(pw)).collect())
+                .unwrap_or_default()
+        };
+        if let Some(v) = self.vaults.vault.borrow().as_ref() {
+            out.extend(redact::address_secrets(v.addresses()));
+        }
+        out
     }
 
     /// The panel's quick switch: the active provider and model (saved like any setting).

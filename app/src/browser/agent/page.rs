@@ -419,6 +419,7 @@ impl Browser {
                             _ => None,
                         })
                         .collect();
+                    c.secrets.extend(b.agent_generated(c.win));
                 }
                 Ok(_) => {}
                 Err(_) => return c.fail("The page did not answer (it may be loading)."),
