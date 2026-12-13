@@ -235,7 +235,7 @@ class GeckoEngine(
             builder.userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
             builder.viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
         }
-        builder.userAgentOverride(effectiveUserAgent(userAgent))
+        effectiveUserAgent(userAgent)?.let { builder.userAgentOverride(it) }
         return GeckoSession(builder.build())
     }
 
