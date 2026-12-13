@@ -1,5 +1,5 @@
 //! The user-agent presets of Settings → Advanced (Krunk 0.5.0), and the identity Krunk presents
-//! when the setting is "Default": Google Chrome, on Windows and Android. Bot defences (DataDome and
+//! when the setting is "Default": Google Chrome on Windows (Android: the engine's own, see [`effective`]). Bot defences (DataDome and
 //! the like) rejected the engine's own "Chromium" brand, a brand no ordinary visitor sends (0.27.0).
 //! 0.28.0: the version is the **engine's own** (`cef.lock` `CHROMIUM_VERSION`), not the latest
 //! Chrome: a page can tell the engine's version from its features (Chrome 158 has APIs a 156
@@ -41,14 +41,19 @@ pub const CHROME_ANDROID: &str = concat!(
     ".0.0.0 Mobile Safari/537.36"
 );
 
-/// The user agent a tab uses for the user-agent setting `setting` ("" = Default): the setting
-/// itself, else Chrome. `desktop`: the desktop identity (Windows, or an Android tab asking for
-/// the desktop site).
-pub fn effective(setting: &str, desktop: bool) -> &str {
+/// The user agent override an **Android** tab uses for the user-agent setting `setting`: the
+/// setting itself, or `None` for Default, which keeps the engine's own identity (Firefox for
+/// Android, or Firefox desktop when the tab asks for the desktop site).
+///
+/// Android 0.18.0: Default was Chrome's Android user agent (0.13.0–0.17.0). Krunk for Android runs
+/// Gecko, and Cloudflare's challenge checks the engine a page really runs on against the browser
+/// its user agent names: with a Chrome identity on Gecko, "Verify you are human" passed and then
+/// came back on every reload, because the clearance it gave was refused. A Firefox identity on
+/// the Firefox engine is consistent, like Chrome's on Krunk for Windows' Chromium engine.
+pub fn effective(setting: &str) -> Option<&str> {
     match setting.trim() {
-        "" if desktop => CHROME_WINDOWS,
-        "" => CHROME_ANDROID,
-        s => s,
+        "" => None,
+        s => Some(s),
     }
 }
 
@@ -182,9 +187,9 @@ mod tests {
     fn default_identity_is_the_engines_chrome() {
         assert!(CHROME_VERSION.starts_with(concat!(chrome_major!(), ".")));
         assert_eq!(CHROME_VERSION.split('.').count(), 4);
-        assert_eq!(effective("", true), CHROME_WINDOWS);
-        assert_eq!(effective("  ", false), CHROME_ANDROID);
-        assert_eq!(effective("Custom/1", false), "Custom/1");
+        assert_eq!(effective(""), None, "Android's Default is the engine's own identity");
+        assert_eq!(effective("  "), None);
+        assert_eq!(effective(" Custom/1 "), Some("Custom/1"));
         assert!(CHROME_WINDOWS.contains("Windows NT 10.0; Win64; x64") && CHROME_WINDOWS.contains("Chrome/156.0.0.0"));
         assert!(CHROME_ANDROID.contains("Mobile Safari/537.36"));
         assert_eq!(

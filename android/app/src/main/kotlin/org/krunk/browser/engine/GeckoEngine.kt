@@ -216,8 +216,8 @@ class GeckoEngine(
     }
 
     /**
-     * Settings > Advanced > User agent ("" = Default: the latest Chrome, see
-     * [effectiveUserAgent]); sessions are created with it.
+     * Settings > Advanced > User agent ("" = Default: the engine's own identity,
+     * see [effectiveUserAgent]); sessions are created with it.
      */
     @Volatile
     private var userAgent: String = ""
@@ -235,7 +235,7 @@ class GeckoEngine(
             builder.userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_DESKTOP)
             builder.viewportMode(GeckoSessionSettings.VIEWPORT_MODE_DESKTOP)
         }
-        builder.userAgentOverride(effectiveUserAgent(userAgent, desktop))
+        builder.userAgentOverride(effectiveUserAgent(userAgent))
         return GeckoSession(builder.build())
     }
 

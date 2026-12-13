@@ -121,17 +121,16 @@ class KrunkSession(
     /** The user-agent setting changed: it applies to this tab's next load. */
     fun setUserAgent(userAgent: String) {
         userAgentSetting = userAgent
-        applyUserAgent(current.desktopMode)
+        applyUserAgent()
     }
 
     /**
-     * The setting, or for Default the latest Chrome (0.14.0): on Android, or on Windows when the
-     * tab asks for the desktop site. Gecko's own identity ("Firefox for Android") is turned away
-     * by bot defences that let Chrome in. The override also beats the engine's desktop mode, so
-     * the desktop identity has to come from here.
+     * The setting, or for Default no override: the engine's own identity, which follows the
+     * desktop mode by itself (0.18.0). A Chrome identity on Gecko (0.13.0–0.17.0) made
+     * Cloudflare's "Verify you are human" pass and then come back on every reload.
      */
-    private fun applyUserAgent(desktop: Boolean) {
-        gecko.settings.userAgentOverride = effectiveUserAgent(userAgentSetting, desktop)
+    private fun applyUserAgent() {
+        gecko.settings.userAgentOverride = effectiveUserAgent(userAgentSetting)
     }
     private val _state = MutableStateFlow(PageState(desktopMode = desktopMode))
     val state: StateFlow<PageState> = _state.asStateFlow()
@@ -205,7 +204,7 @@ class KrunkSession(
             if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
         gecko.settings.viewportMode =
             if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
-        applyUserAgent(desktop)
+        applyUserAgent()
         set { it.copy(desktopMode = desktop) }
         gecko.reload()
     }

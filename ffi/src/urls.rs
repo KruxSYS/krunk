@@ -282,11 +282,12 @@ pub fn ua_presets() -> Vec<UaPreset> {
         .collect()
 }
 
-/// The user agent a tab sends for the user-agent setting `setting` ("" = Default: the latest
-/// Chrome on Android, or on Windows when the tab asks for the desktop site).
+/// The user-agent override a tab uses for the user-agent setting `setting`: `None` for Default,
+/// which keeps GeckoView's own identity (Firefox for Android, or Firefox desktop in desktop
+/// mode). A Chrome identity on Gecko made Cloudflare checks loop (Android 0.18.0).
 #[uniffi::export]
-pub fn effective_user_agent(setting: String, desktop: bool) -> String {
-    lb_core::useragents::effective(&setting, desktop).to_string()
+pub fn effective_user_agent(setting: String) -> Option<String> {
+    lb_core::useragents::effective(&setting).map(str::to_string)
 }
 
 /// A built-in new-tab wallpaper (`ui/shared/wallpapers/{id}.webp`, copied into the APK's assets).

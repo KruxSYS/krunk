@@ -3,6 +3,17 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.18.0 — 2026-12-13
+
+- **Cloudflare checks stop looping.** On some sites, "Verify you are human" ticked itself (or
+  took your tap), then the page reloaded and asked again, forever. Since 0.13.0 Krunk told sites
+  it was Chrome, but Krunk for Android runs on Firefox's engine, and Cloudflare compares the two:
+  it let the check pass, then refused the result. With the user agent on **Default**, Krunk now
+  says what it really is (Firefox for Android, or Firefox for desktop when you ask for the
+  desktop site), so the check goes through once and stays passed. Mozilla's site fixes bundled
+  with Krunk also expect this identity. The Chrome identities are still in Settings › Advanced ›
+  User agent if you need one for a particular site.
+
 ## 0.17.0 — 2026-12-10
 
 - **A smarter address bar.** Suggestions now favour the sites you use now over the ones you used
