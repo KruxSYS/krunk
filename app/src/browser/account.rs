@@ -25,6 +25,8 @@ const TIMEOUT_MS: i32 = 15_000;
 const CHECK_EVERY_MS: i64 = 10 * 60 * 1000;
 /// The access token is renewed this long before it runs out.
 const ACCESS_MARGIN_MS: i64 = 60 * 1000;
+/// How long an access token is used after it came (the server's lifetime, 15 minutes).
+const ACCESS_LIFETIME_MS: i64 = 900_000;
 const SIGNED_OUT_OFFLINE: &str =
     "Signed out on this device. Krunk couldn't reach krunk.kruxsys.com, so the device may \
      still be listed on your account page: you can remove it there.";
@@ -358,7 +360,7 @@ impl Browser {
                         if let Err(e) = lb_core::vault::write_atomic(&b.dirs.account(), &file.to_bytes()) {
                             warning!("account: account.json could not be written: {e}");
                         }
-                        *b.account.access.borrow_mut() = Some((access, now_ms() + 900_000));
+                        *b.account.access.borrow_mut() = Some((access, now_ms() + ACCESS_LIFETIME_MS));
                         b.account.last_check_ms.set(now_ms());
                         info!("account: signed in");
                         b.set_account_stage(Stage::SignedIn { file, message: None });
@@ -424,7 +426,13 @@ impl Browser {
     /// token rotates and `account.json` is rewritten) and everyone waiting gets its result.
     /// "Signed out" (the device was removed) signs this device out.
     pub(super) fn refresh_access(&self, force: bool, f: impl FnOnce(&Browser, Result<Secret, Failure>) + 'static) {
-        let cached = self.account.access.borrow().clone().filter(|(_, exp)| *exp - ACCESS_MARGIN_MS > now_ms());
+        // 0.38.0: a token whose expiry is further away than a fresh one's was cached before the
+        // clock went back (the server says 401 to it, and sync showed "signed out"): refreshed.
+        let now = now_ms();
+        let cached =
+            self.account.access.borrow().clone().filter(|(_, exp)| {
+                *exp - ACCESS_MARGIN_MS > now && *exp <= now + ACCESS_LIFETIME_MS + ACCESS_MARGIN_MS
+            });
         if let (false, Some((t, _))) = (force, cached) {
             f(self, Ok(t));
             return;
@@ -467,7 +475,7 @@ impl Browser {
                             }
                             b.set_account_stage(Stage::SignedIn { file, message: None });
                         }
-                        *b.account.access.borrow_mut() = Some((access.clone(), now_ms() + 900_000));
+                        *b.account.access.borrow_mut() = Some((access.clone(), now_ms() + ACCESS_LIFETIME_MS));
                         Ok(access)
                     }
                     Err(Failure::SignedOut) => {

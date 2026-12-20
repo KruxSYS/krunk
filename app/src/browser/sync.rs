@@ -337,8 +337,14 @@ impl Browser {
     }
 
     fn set_sync_stage(&self, stage: Stage) {
+        let on = matches!(stage, Stage::On(_));
         *self.sync.stage.borrow_mut() = stage;
         self.push_sync();
+        // 0.38.0: sync turned on with krunk://sync open: its devices and the devices asking to
+        // join are polled now (before, only after the page was reopened).
+        if on && self.sync_open_tabs() {
+            self.sync_poll_start();
+        }
     }
 
     fn sync_view(&self) -> SyncView {

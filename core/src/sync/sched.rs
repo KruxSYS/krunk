@@ -17,6 +17,8 @@ pub const EVERY_MS: i64 = 5 * 60_000;
 pub const AFTER_CHANGE_MS: i64 = 30_000;
 /// Immediate follow-up runs in a row (a first passwords pull, a conflict, a reconcile).
 pub const MAX_FOLLOW_UPS: u32 = 3;
+/// A clock this far behind the last run's start went back.
+const CLOCK_SLACK_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Schedule {
@@ -48,6 +50,11 @@ impl Schedule {
     /// Whether a run is due. `changed_at`: the oldest local change queued since the last run
     /// started; `vault_dirty`: the vault's generation while it has unsynced logins.
     pub fn due(&self, now_ms: i64, changed_at: Option<i64>, vault_dirty: Option<u64>) -> bool {
+        // The clock went back (a correction, a time zone fix): the times kept are in the future
+        // and would hold everything for hours.
+        if now_ms + CLOCK_SLACK_MS < self.last_start_ms {
+            return true;
+        }
         if now_ms < self.wait_until_ms {
             return false;
         }
@@ -160,6 +167,21 @@ mod tests {
         assert!(!s.due(t + 30_000, Some(t0 + 5_000), Some(4)));
         assert!(!s.due(t + 60_000, Some(t0 + 5_000), Some(4)));
         assert!(s.due(t + EVERY_MS, None, None), "the regular pace still runs");
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_does_not_hold_sync_for_hours() {
+        let mut s = Schedule::default();
+        let t = 1_000_000_000;
+        s.run_started(t, None);
+        s.failed(t, None);
+        // Seen on the test VM (0.38.0): the clock went back 8 hours.
+        let back = t - 8 * 3_600_000;
+        assert!(s.due(back, None, None));
+        s.run_started(back, None);
+        s.succeeded(back, false);
+        assert!(!s.due(back + 30_000, None, None), "then the regular pace from the new time");
+        assert!(s.due(back + EVERY_MS, None, None));
     }
 
     #[test]
