@@ -528,3 +528,62 @@ fn a_server_without_addresses_still_takes_the_logins() {
     assert_eq!(r.pushed, 1, "{r:?}");
     assert!(mem.0.borrow().records.keys().any(|(c, _)| c == "addresses"));
 }
+
+/// 0.38.0 freeze: a full re-pull (the `addresses` catch-up of 0.37.0, a rekey) brings back every
+/// old tombstone. One without a natural key used to be resolved by a scan of the whole book and a
+/// record id computed for every login — O(tombstones × logins) on the UI thread, minutes of CPU
+/// with a few thousand of each. The merge is linear now: this took ~minutes before, well under a
+/// second after (debug build).
+#[test]
+fn a_full_repull_of_old_tombstones_merges_in_linear_time() {
+    const N: usize = 3_000;
+    let acc = parse_account_id(ACC).unwrap();
+    let mut p = PakState {
+        vault_sk: Zeroizing::new([1; 32]),
+        pak: PakPin { pak_epoch: 1, pak: Zeroizing::new(PAK), seq: 1, hash: [0; 32], esc_pk: [0; 32], rr_gen: 1 },
+        pak_old: vec![],
+        book: Default::default(),
+    };
+    p.book.primed = true;
+    p.book.addresses_primed = true;
+    let entries: Vec<crate::vault::Entry> = (0..N)
+        .map(|i| crate::vault::Entry {
+            id: format!("{i:032x}"),
+            origin: format!("https://site{i}.example"),
+            username: "me".into(),
+            password: pw("secret"),
+            note: pw(""),
+            created: 1,
+            updated: 1,
+        })
+        .collect();
+    // Half of the book knows records of this vault (pushed before), half of the tombstones are
+    // for logins deleted long ago (no natural key, not in the book, not local: the slow path).
+    for e in entries.iter().take(N / 2) {
+        let keys = envelope::collection_keys(&PAK, &acc, "passwords", 1);
+        let rid = envelope::b64(&envelope::record_id(&keys.ik, e.id.as_bytes()));
+        p.book.items.insert(
+            format!("passwords/{}", e.id),
+            pak::PakItem { rid, seq: 1, ver: 1, deleted: false, stamp: 1, bucket: 0 },
+        );
+    }
+    let snap = pak::Snapshot { entries, addresses: vec![], generation: 1 };
+    let keys = envelope::collection_keys(&PAK, &acc, "passwords", 1);
+    let mut pulled = Vec::new();
+    for i in 0..N {
+        let gone = format!("{:032x}", 1_000_000 + i);
+        let id = envelope::record_id(&keys.ik, gone.as_bytes());
+        let plain = RecordPlain { ver: 5, dev: 2, deleted: true, data: json!({}) };
+        let env = envelope::seal_record(&keys.ck, &acc, "passwords", &id, 1, &plain, None).unwrap();
+        pulled.push(pak::Pulled { seq: (i + 2) as i64, envelope: env });
+    }
+    let ex = pak::Exchanged { pulled, pull_seq: (N + 2) as u64, started_at: 0, ..Default::default() };
+    let mut hlc = super::hlc::Hlc::new(0);
+    let t = std::time::Instant::now();
+    let m = pak::merge(&snap, &mut p, vec![], &acc, pak::Outgoing::default(), ex, &mut hlc, now_ms()).unwrap();
+    let took = t.elapsed();
+    eprintln!("merge took {took:?}");
+    assert_eq!(m.report().pulled, 0, "tombstones of unknown logins change nothing");
+    assert_eq!(p.book.pull_seq, (N + 2) as u64);
+    assert!(took < std::time::Duration::from_secs(10), "merge of {N} tombstones × {N} logins took {took:?}");
+}

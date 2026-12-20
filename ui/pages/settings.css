@@ -241,6 +241,23 @@ table.exceptions th:last-child, table.exceptions td:last-child { padding-right: 
 .sync-collections { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
 .row.setting .text label.sync-coll { display: inline-flex; gap: 6px; align-items: center; font-weight: 400; }
 .row.setting .sync-coll input { width: 16px; height: 16px; margin: 0; }
+/* Sync activity (0.38.0): the state chip, the step or the retry time, and the last events. */
+.sync-activity { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sync-activity[hidden] { display: none; }
+.sync-state { padding: 1px 8px; border-radius: 999px; font-size: 0.846rem; font-weight: 600;
+  background: var(--bg-hover); color: var(--fg); }
+.sync-state.syncing { background: var(--accent-soft, var(--bg-hover)); color: var(--link); }
+.sync-state.retry { color: var(--fg-muted); }
+.sync-state.error, .sync-state.paused { color: var(--danger); }
+.sync-log { margin-top: 10px; }
+.sync-log[hidden] { display: none; }
+.sync-log summary { cursor: pointer; color: var(--fg-muted); font-size: 0.923rem; }
+.sync-log summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.sync-log ol { list-style: none; margin: 8px 0; padding: 8px 10px; max-height: 220px; overflow: auto;
+  border: 1px solid var(--border); border-radius: 8px; font-size: 0.846rem; }
+.sync-log li { display: flex; gap: 10px; padding: 1px 0; overflow-wrap: anywhere; }
+.sync-log li .t { flex: none; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.sync-log .btn { min-height: 28px; }
 
 /* AI and scripts (0.12.0). While AI is off its controls stay visible, greyed and disabled. */
 .ai-body { border: 0; margin: 0; padding: 0; min-width: 0; }

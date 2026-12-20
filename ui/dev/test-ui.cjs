@@ -6056,6 +6056,22 @@ async function testSyncCard(browser) {
     const sc = await lastSent(page, 'syncSetCollection');
     check(sc && sc.name === 'history' && sc.on === false, t('a collection is switched off from Settings'));
     await shot(page, 'settings-sync-on-' + theme + '.png');
+    // 0.38.0: the activity, the retry time and the recent events with Copy.
+    const onBase = { state: 'on', status: 'Syncing…', lastSyncMs: Date.now() - 60000, passwords: false, passwordsLocked: false, devices: [], approvals: [], approving: null, rotationPending: false, message: null, remoteTabs: [], collections: [] };
+    await view(Object.assign({}, onBase, { syncing: true, activity: 'syncing', step: 'downloading', log: [{ tMs: Date.now() - 2000, text: 'Sync started' }] }));
+    check((await page.textContent('#sync-state')) === 'Syncing' && (await page.textContent('#sync-activity-text')) === 'Downloading…', t('syncing: the step'));
+    check(!(await page.isEnabled('#sync-now')), t('Sync now is disabled while syncing'));
+    await view(Object.assign({}, onBase, { syncing: false, activity: 'retry', retryAtMs: Date.now() + 240000, error: 'Offline — will retry in 4 min',
+      log: [{ tMs: Date.now() - 9000, text: 'Sync started' }, { tMs: Date.now() - 8000, text: 'Sync failed: offline' }] }));
+    check((await page.textContent('#sync-state')) === 'Waiting to retry' && (await page.textContent('#sync-activity-text')).startsWith('Next try in 4 min'), t('retry: the time'));
+    check(await page.isEnabled('#sync-now'), t('Sync now is enabled while waiting'));
+    await page.click('#sync-log summary');
+    check((await page.$$eval('#sync-log-list li', (l) => l.length)) === 2 && (await page.textContent('#sync-log-list li')).includes('Sync failed'), t('the log, newest first'));
+    await shot(page, 'settings-sync-activity-' + theme + '.png');
+    await page.click('#sync-log-copy');
+    check((await lastSent(page, 'syncCopyLog')) !== undefined, t('Copy asks the host'));
+    await view(Object.assign({}, onBase, { syncing: false, activity: 'error', error: 'Something went wrong with sync.', log: [] }));
+    check((await page.textContent('#sync-state')) === 'Error' && !(await page.isVisible('#sync-log')), t('error: the message, no empty log'));
     await view({ state: 'private' });
     check(!(await page.isVisible('#sync-card')), t('private window: no sync card'));
     check(external.length === 0, t('no network requests'));

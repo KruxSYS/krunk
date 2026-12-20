@@ -90,8 +90,57 @@ pub struct OnView {
     pub confirm_devices: Vec<String>,
     /// After a rotation: "Finish securing" asks for the passphrase or recovery key.
     pub secure_needed: bool,
+    /// 0.38.0: what sync is doing: `idle`, `syncing` (with `step`), `retry` (at `retry_at_ms`),
+    /// `error` (`error`), `paused` (waits for the user: signed out, a proxy, an alarm).
+    #[serde(default)]
+    pub activity: String,
+    #[serde(default)]
+    pub step: Option<String>,
+    #[serde(default)]
+    pub retry_at_ms: Option<i64>,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// The last sync events, oldest first (in memory only).
+    #[serde(default)]
+    pub log: Vec<LogRow>,
 }
 
+/// One line of the sync activity (0.38.0).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LogRow {
+    pub t_ms: i64,
+    pub text: String,
+}
+
+/// The sync activity as plain text, for "Copy" (UTC times; the user pastes it into a report).
+pub fn log_text(rows: &[LogRow]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        let s = r.t_ms.div_euclid(1000);
+        let (days, secs) = (s.div_euclid(86_400), s.rem_euclid(86_400));
+        // civil_from_days (Howard Hinnant).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = yoe + era * 400 + i64::from(m <= 2);
+        out.push_str(&format!(
+            "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}Z {}\n",
+            secs / 3600,
+            secs / 60 % 60,
+            secs % 60,
+            r.text
+        ));
+    }
+    out
+}
+
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SyncView {
@@ -166,5 +215,19 @@ mod tests {
         let j = serde_json::to_value(&on).unwrap();
         assert_eq!((j["state"].as_str(), j["status"].as_str()), (Some("on"), Some("Up to date")));
         assert!(j.get("lastSyncMs").is_some());
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn the_log_copies_as_utc_lines() {
+        let rows = vec![
+            LogRow { t_ms: 1_797_724_800_000, text: "Run started".into() },
+            LogRow { t_ms: 1_797_724_865_500, text: "Run done".into() },
+        ];
+        assert_eq!(log_text(&rows), "2026-12-20 00:00:00Z Run started\n2026-12-20 00:01:05Z Run done\n");
     }
 }

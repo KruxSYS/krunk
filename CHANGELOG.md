@@ -3,6 +3,24 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.38.0 — 2026-12-20
+
+- **Fixed: Krunk could freeze ("Not Responding") about half a minute after it started, with one
+  core at 100%,** on a device with sync and passwords turned on. When the passwords were
+  re-downloaded in full (after updating to 0.37.0, or after a device was added or removed), Krunk
+  compared every old deleted login with every saved login on the main window's thread, which
+  could take minutes. That work is now fast and runs in the background: the window stays
+  responsive while sync runs.
+- **Sync works more calmly.** All of sync's network work runs on one background worker, one step
+  at a time; extra "sync" triggers during a run are combined into one more run. After an error
+  Krunk waits longer each time (1, 2, 4, 8 and at most 15 minutes) instead of every minute, and a
+  device link that is still waiting stops after 15 minutes.
+- **See what sync is doing.** Settings → Sync now shows whether sync is idle, syncing (and which
+  step: downloading, uploading, merging, linking a device), waiting to retry (and when), stopped
+  with an error, or paused, with the time of the last successful sync. "Recent activity" lists
+  the last 20 sync events, with a Copy button for reports. Sync events are also written to
+  Krunk's log file. "Sync now" is disabled while a sync is running.
+
 ## 0.37.0 — 2026-12-11
 
 - **Addresses.** Krunk now fills names, postal addresses, phone numbers and e-mail addresses, not

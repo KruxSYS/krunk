@@ -27,13 +27,17 @@ use lb_core::sync::engine::{self, Report, RunOpts};
 use lb_core::sync::hlc::Hlc;
 use lb_core::sync::keys::{self, KeyError, Me, PakState, RestorePlan, Secret as SyncSecret, SetupPlan};
 use lb_core::sync::local;
-use lb_core::sync::pak::{self, Outgoing};
+use lb_core::sync::pak;
 use lb_core::sync::poll::{self as spoll, Poll, PollState};
+use lb_core::sync::sched::Schedule;
 use lb_core::sync::state::{self, parse_account_id, SyncState};
-use lb_core::sync::view::{ApprovalRow, Approving, CollectionRow, DeviceRow, OnView, RemoteTabs, SyncView};
+use lb_core::sync::view::{ApprovalRow, Approving, CollectionRow, DeviceRow, LogRow, OnView, RemoteTabs, SyncView};
 use lb_core::tabs::TabId;
 use lb_core::vault::VaultSync;
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 const TIMEOUT_MS: i32 = 30_000;
@@ -42,10 +46,32 @@ const MAX_RESPONSE: usize = 8 * 1024 * 1024;
 const POLL_MS: i64 = spoll::TICK_MS;
 /// The schedule (PLAN §5.3): a run a minute after start, every 5 minutes, and 30 s after a
 /// local change (open tabs wait for the 5-minute run); a 30 s tick checks.
-const START_DELAY_MS: i64 = 60_000;
-const EVERY_MS: i64 = 5 * 60_000;
-const AFTER_CHANGE_MS: i64 = 30_000;
 const TICK_MS: i64 = 30_000;
+/// A run that has not answered after this long is given up (its flags go; 0.38.0).
+const RUN_STUCK_MS: i64 = 10 * 60_000;
+/// Sync events kept for Settings → Sync.
+const LOG_LEN: usize = 20;
+
+/// What a run is doing (shared with the worker; [`WinHttp`] sets it from the route).
+const STEP_IDLE: u8 = 0;
+const STEP_CONNECTING: u8 = 1;
+const STEP_DOWNLOADING: u8 = 2;
+const STEP_UPLOADING: u8 = 3;
+const STEP_MERGING: u8 = 4;
+const STEP_LINKING: u8 = 5;
+const STEP_KEYS: u8 = 6;
+
+fn step_text(step: u8) -> Option<&'static str> {
+    match step {
+        STEP_CONNECTING => Some("connecting"),
+        STEP_DOWNLOADING => Some("downloading"),
+        STEP_UPLOADING => Some("uploading"),
+        STEP_MERGING => Some("merging"),
+        STEP_LINKING => Some("linking a device"),
+        STEP_KEYS => Some("checking keys"),
+        _ => None,
+    }
+}
 /// The collections a device can switch off, with their labels.
 const COLLECTIONS: [(&str, &str); 7] = [
     ("bookmarks", "Bookmarks"),
@@ -66,6 +92,8 @@ fn base() -> &'static str {
 /// The transport of `core::sync` on Windows.
 struct WinHttp {
     proxy: ProxyMode,
+    /// The run's step, set from each request's route (0.38.0).
+    step: Option<Arc<AtomicU8>>,
 }
 
 impl HttpClient for WinHttp {
@@ -87,6 +115,15 @@ impl HttpClient for WinHttp {
         let mut headers = vec![("Content-Type", "application/json"), ("Accept", "application/json")];
         if let Some(a) = &auth {
             headers.push(("Authorization", a.as_str()));
+        }
+        if let Some(step) = &self.step {
+            let s = match (method, path.split(['?', '/']).next().unwrap_or_default()) {
+                ("GET", "records") => STEP_DOWNLOADING,
+                (_, "records") => STEP_UPLOADING,
+                (_, "approvals") => STEP_LINKING,
+                _ => STEP_KEYS,
+            };
+            step.store(s, Ordering::Relaxed);
         }
         let url = format!("{}/api/v1/{path}", base());
         let r = http::request(method, &url, &headers, body, MAX_RESPONSE, &opts)?;
@@ -143,10 +180,25 @@ pub(super) struct SyncHost {
     // The schedule (S7).
     ticking: Cell<bool>,
     running: Cell<bool>,
-    next_run_ms: Cell<i64>,
-    wait_until_ms: Cell<i64>,
-    backoff: Cell<Backoff>,
+    /// When the run in progress started (the stuck-run check).
+    run_since: Cell<i64>,
+    /// "Sync now" or a change came during a run: one more run after it.
+    rerun: Cell<bool>,
+    sched: Cell<Schedule>,
     last_ok_ms: Cell<Option<i64>>,
+    /// The last run's error the user should see (cleared by a good run).
+    last_error: RefCell<Option<String>>,
+    /// Sync waits for the user (signed out, a SOCKS proxy, an alarm).
+    paused: RefCell<Option<String>>,
+    /// The step of the run in progress (written by the worker).
+    step: Arc<AtomicU8>,
+    step_shown: Cell<u8>,
+    progress: Cell<bool>,
+    /// When the device link in progress (joining or answering) started.
+    link_since: Cell<i64>,
+    log: RefCell<VecDeque<LogRow>>,
+    /// All of sync's network and crypto work, one job at a time (0.38.0).
+    worker: super::jobs::Worker,
     status: RefCell<Option<String>>,
     // Rotation (S9): the user confirmed the devices that stay (or removed one here), and the
     // devices waiting for that confirmation.
@@ -174,10 +226,18 @@ impl Default for SyncHost {
             busy: Cell::new(false),
             ticking: Cell::new(false),
             running: Cell::new(false),
-            next_run_ms: Cell::new(0),
-            wait_until_ms: Cell::new(0),
-            backoff: Cell::new(Backoff::default()),
+            run_since: Cell::new(0),
+            rerun: Cell::new(false),
+            sched: Cell::new(Schedule::default()),
             last_ok_ms: Cell::new(None),
+            last_error: RefCell::new(None),
+            paused: RefCell::new(None),
+            step: Arc::new(AtomicU8::new(STEP_IDLE)),
+            step_shown: Cell::new(STEP_IDLE),
+            progress: Cell::new(false),
+            link_since: Cell::new(0),
+            log: RefCell::new(VecDeque::new()),
+            worker: super::jobs::Worker::new("krunk-sync"),
             status: RefCell::new(None),
             confirm_rotation: Cell::new(false),
             confirm_devices: RefCell::new(Vec::new()),
@@ -406,10 +466,38 @@ impl Browser {
                     .map(|id| devices.iter().find(|d| d.id == *id).map_or_else(|| id.clone(), |d| d.name.clone()))
                     .collect();
                 let vault_open = self.vault_unlocked();
+                let has_pak = vault_open
+                    && self
+                        .vaults
+                        .vault
+                        .borrow()
+                        .as_ref()
+                        .and_then(|v| v.sync_part())
+                        .is_some_and(|p| !p.state.is_empty());
+                let now = now_ms();
+                let sched = self.sync.sched.get();
+                let linking = self.sync.approving.borrow().is_some();
+                let step = self.sync.step.load(Ordering::Relaxed);
+                self.sync.step_shown.set(step);
+                let paused = self.sync.paused.borrow().clone();
+                let last_error = self.sync.last_error.borrow().clone();
+                let (activity, step, retry_at_ms, error) = if syncing {
+                    ("syncing", step_text(step).map(str::to_string), None, None)
+                } else if linking {
+                    ("syncing", Some("linking a device".to_string()), None, None)
+                } else if let Some(p) = paused {
+                    ("paused", None, None, Some(p))
+                } else if sched.wait_until_ms > now {
+                    ("retry", None, Some(sched.wait_until_ms), last_error)
+                } else if let Some(e) = last_error {
+                    ("error", None, None, Some(e))
+                } else {
+                    ("idle", None, None, None)
+                };
                 SyncView::On(OnView {
                     status,
                     last_sync_ms: self.sync.last_ok_ms.get(),
-                    passwords: vault_open && self.sync_pak().is_some(),
+                    passwords: has_pak,
                     passwords_locked: self.vault_exists() && !vault_open,
                     devices,
                     approvals,
@@ -428,6 +516,11 @@ impl Browser {
                     remote_tabs,
                     confirm_devices,
                     secure_needed: st.as_ref().is_some_and(|s| s.secure_needed) && !self.sync.rotation_pending.get(),
+                    activity: activity.into(),
+                    step,
+                    retry_at_ms,
+                    error,
+                    log: self.sync.log.borrow().iter().cloned().collect(),
                 })
             }
         }
@@ -514,16 +607,18 @@ impl Browser {
             Request::SyncTurnOff { delete_data } => self.sync_turn_off(delete_data),
             Request::SyncNow => {
                 if self.sync_is_on() {
-                    self.sync.wait_until_ms.set(0);
+                    self.sync_event("Sync now");
+                    self.sched(|s| s.asap(now_ms()));
                     self.sync_run();
                 }
             }
+            Request::SyncCopyLog => self.sync_copy_log(tab, req_id),
             Request::SyncSetCollection { name, on } => self.sync_set_collection(&name, on),
             Request::SyncConfirmRotation => {
                 if self.sync_is_on() {
                     self.sync.confirm_rotation.set(true);
                     self.sync.confirm_devices.borrow_mut().clear();
-                    self.sync.wait_until_ms.set(0);
+                    self.sched(|s| s.asap(now_ms()));
                     self.sync_run();
                 }
             }
@@ -556,10 +651,11 @@ impl Browser {
                     });
                 }
             }
-            Ok(t) => b.spawn_job(
-                name,
+            Ok(t) => b.serial_job(
+                &b.sync.worker,
                 move || {
-                    let http = WinHttp { proxy };
+                    let _ = name;
+                    let http = WinHttp { proxy, step: None };
                     let api = Api { http: &http, token: &t, now_ms: now_ms() };
                     work(&api)
                 },
@@ -880,7 +976,7 @@ impl Browser {
                         }
                         info!("sync: the vault password protects the sync keys");
                         *b.sync.status.borrow_mut() = None;
-                        b.sync.next_run_ms.set(now_ms());
+                        b.sync_soon();
                         b.push_sync();
                     }
                     Ok(None) => {}
@@ -988,7 +1084,7 @@ impl Browser {
             move |api| NApproval::start(api, with_vault),
             move |b, r| match r {
                 Ok(n) => {
-                    info!("sync: asked a device for the keys");
+                    b.sync_event("Asked another device for the keys");
                     *b.sync.joining.borrow_mut() = Some(n);
                     b.set_sync_stage(Stage::Joining { enter_code: false, message: None });
                     b.sync_poll_start();
@@ -1059,10 +1155,10 @@ impl Browser {
             move |api| AApproval::respond(api, &item),
             move |b, r| match r {
                 Ok(a) => {
-                    info!(
-                        "sync: answering a device that asks {}",
+                    b.sync_event(format!(
+                        "Linking a device that asks {}",
                         if a.asked_pak { "for the passwords key" } else { "to join" }
-                    );
+                    ));
                     *b.sync.approving.borrow_mut() = Some((a, None, share));
                     b.push_sync();
                 }
@@ -1093,11 +1189,11 @@ impl Browser {
             |b, r| {
                 match r {
                     Ok(()) => {
-                        info!("sync: a device was removed");
+                        b.sync_event("A device was removed");
                         b.sync.rotation_pending.set(true);
                         // Started here: the rotation needs no second confirmation, and runs now.
                         b.sync.confirm_rotation.set(true);
-                        b.sync.next_run_ms.set(now_ms());
+                        b.sync_soon();
                         b.set_sync_stage(Stage::On(Some(
                             "The device is removed. Krunk re-secures your sync with new keys.".into(),
                         )));
@@ -1141,7 +1237,10 @@ impl Browser {
         }
         self.sync.last_ok_ms.set(None);
         *self.sync.status.borrow_mut() = None;
-        self.sync.backoff.set(Backoff::default());
+        *self.sync.last_error.borrow_mut() = None;
+        *self.sync.paused.borrow_mut() = None;
+        self.sync.sched.set(Schedule::default());
+        self.sync.link_since.set(0);
         *self.sync.joining.borrow_mut() = None;
         *self.sync.approving.borrow_mut() = None;
         self.sync.devices.borrow_mut().clear();
@@ -1157,7 +1256,7 @@ impl Browser {
         }
         // Passwords that waited for the vault come with the next tick.
         if self.sync_is_on() && self.sync_pak().is_some() {
-            self.sync.next_run_ms.set(now_ms());
+            self.sync_soon();
         }
         self.push_sync();
     }
@@ -1193,8 +1292,35 @@ impl Browser {
             return;
         }
         let approving = self.sync.approving.borrow().is_some();
+        let now = now_ms();
+        // A device link ends: done, cancelled, gone on the server, or out of time here.
+        let linking = (joining && self.sync.joining.borrow().is_some()) || approving;
+        if !linking {
+            self.sync.link_since.set(0);
+        } else if self.sync.link_since.get() == 0 {
+            self.sync.link_since.set(now);
+        } else if spoll::link_expired(self.sync.link_since.get(), now) {
+            self.sync.link_since.set(0);
+            self.sync_event("Device link ran out of time and was stopped");
+            if joining {
+                if let Some(n) = self.sync.joining.borrow_mut().take() {
+                    self.sync_call("sync-join-cancel", move |api| n.cancel(api), |_, _| {});
+                }
+                self.set_sync_stage(Stage::Join {
+                    passwords: false,
+                    message: Some("The request ran out of time. Ask again.".into()),
+                });
+            } else {
+                if let Some((a, _, _)) = self.sync.approving.borrow_mut().take() {
+                    self.sync_call("sync-approve-cancel", move |api| a.cancel(api), |_, _| {});
+                }
+                self.set_sync_stage(Stage::On(Some("The request ran out of time.".into())));
+            }
+            self.sync_poll_later();
+            return;
+        }
         let mut ps = self.sync.poll_state.get();
-        let what = spoll::next(&mut ps, now_ms(), joining, approving);
+        let what = spoll::next(&mut ps, now, joining, approving);
         self.sync.poll_state.set(ps);
         match what {
             Poll::Join => self.sync_poll_join(),
@@ -1213,14 +1339,24 @@ impl Browser {
         self.sync.poll_state.set(ps);
     }
 
-    /// A poll's error: a 429 pauses the page's polling for its Retry-After.
+    /// A poll's error: a 429 pauses the page's polling for its Retry-After, any other one for
+    /// longer each time (3 s … 1 min; 0.38.0).
     fn sync_poll_failed(&self, e: &SyncFail) {
+        let mut ps = self.sync.poll_state.get();
         if let SyncFail::Api(ApiError::RateLimited(s)) = e {
-            let mut ps = self.sync.poll_state.get();
             ps.rate_limited(now_ms(), (*s).min(60));
-            self.sync.poll_state.set(ps);
-            info!("sync: the server asks to wait {s} s");
+            self.sync_event(format!("The server asks to wait {s} s"));
+        } else {
+            let ms = ps.failed(now_ms());
+            info!("sync: a poll failed ({e}); the next in {} s", ms / 1000);
         }
+        self.sync.poll_state.set(ps);
+    }
+
+    fn sync_poll_ok(&self) {
+        let mut ps = self.sync.poll_state.get();
+        ps.ok();
+        self.sync.poll_state.set(ps);
     }
 
     fn sync_poll_join(&self) {
@@ -1243,6 +1379,9 @@ impl Browser {
             },
             move |b, (step, finished, n)| {
                 b.sync.busy.set(false);
+                if step.is_ok() {
+                    b.sync_poll_ok();
+                }
                 match (step, finished) {
                     (_, Some(Ok((joined, payload, gen)))) => {
                         let Some((_, _, device)) = b.sync_me() else { return };
@@ -1252,7 +1391,7 @@ impl Browser {
                         if let Some(p) = &joined.pak {
                             b.sync_set_pak(Some(p));
                         }
-                        info!("sync: this device got the keys (passwords: {})", joined.pak.is_some());
+                        b.sync_event(format!("This device got the keys (passwords: {})", joined.pak.is_some()));
                         b.sync_started();
                         b.set_sync_stage(Stage::On(Some("This device is approved and syncs now.".into())));
                     }
@@ -1267,6 +1406,7 @@ impl Browser {
                         }
                     }
                     (Ok(NStep::Gone), None) => {
+                        b.sync_event("The request to join was cancelled or ran out of time");
                         b.set_sync_stage(Stage::Join {
                             passwords: false,
                             message: Some("The request was cancelled or ran out of time. Ask again.".into()),
@@ -1306,9 +1446,12 @@ impl Browser {
             },
             move |b, (step, admitted, a)| {
                 b.sync.busy.set(false);
+                if step.is_ok() {
+                    b.sync_poll_ok();
+                }
                 match (step, admitted) {
                     (_, Some(Ok(None))) => {
-                        info!("sync: a device that syncs got the passwords key");
+                        b.sync_event("Another device got the passwords key");
                         *b.sync.approving_done.borrow_mut() = Some((a.device.label.clone(), true));
                         b.sync_refresh_soon();
                         b.push_sync();
@@ -1318,7 +1461,7 @@ impl Browser {
                             st.ak = Some(pin);
                         }
                         b.sync_save();
-                        info!("sync: a new device was approved (passwords shared: {share})");
+                        b.sync_event(format!("A new device was approved (passwords shared: {share})"));
                         *b.sync.approving_done.borrow_mut() = Some((a.device.label.clone(), false));
                         b.sync_refresh_soon();
                         b.push_sync();
@@ -1329,7 +1472,7 @@ impl Browser {
                         *b.sync.approving.borrow_mut() = Some((a, code, share));
                     }
                     (_, Some(Err(e))) | (Err(e), None) => {
-                        info!("sync: the approval failed ({e})");
+                        b.sync_event(format!("The device link failed: {}", fail_text(&e)));
                         b.set_sync_stage(Stage::On(Some(fail_text(&e))));
                     }
                     (Ok(AStep::ShowCode(c)), None) => {
@@ -1340,6 +1483,7 @@ impl Browser {
                         }
                     }
                     (Ok(AStep::Gone), None) => {
+                        b.sync_event("The device link was cancelled or ran out of time");
                         b.set_sync_stage(Stage::On(Some(
                             "The new device cancelled, or the request ran out of time.".into(),
                         )));
@@ -1354,8 +1498,9 @@ impl Browser {
         self.sync.busy.set(true);
         self.sync_call("sync-approvals", client::approvals, |b, r| {
             b.sync.busy.set(false);
-            if let Err(e) = &r {
-                b.sync_poll_failed(e);
+            match &r {
+                Err(e) => b.sync_poll_failed(e),
+                Ok(_) => b.sync_poll_ok(),
             }
             if let Ok(list) = r {
                 let changed =
@@ -1405,7 +1550,10 @@ impl Browser {
                         }
                         b.push_sync();
                     }
-                    Ok(Refresh::Unchanged) => b.push_sync(),
+                    Ok(Refresh::Unchanged) => {
+                        b.sync_poll_ok();
+                        b.push_sync();
+                    }
                     Err(e) if matches!(&e, SyncFail::Keys(k) if k.is_alarm()) => {
                         let text = fail_text(&e);
                         warning!("sync: security alarm ({e}); writes stopped");
@@ -1435,7 +1583,7 @@ impl Browser {
             if let Err(e) = self.store.borrow().sync_set_tracking(true) {
                 warning!("sync: tracking could not start: {e}");
             }
-            self.sync.next_run_ms.set(now_ms() + START_DELAY_MS);
+            self.sched(|s| s.started(now_ms()));
             self.sync_tick_start();
         }
     }
@@ -1446,9 +1594,54 @@ impl Browser {
         if let Err(e) = self.store.borrow().sync_set_tracking(true) {
             warning!("sync: tracking could not start: {e}");
         }
-        self.sync.next_run_ms.set(now_ms());
+        self.sched(|s| s.asap(now_ms()));
         self.sync_tick_start();
         self.sync_run();
+    }
+
+    /// Changes the schedule (a `Cell`, so never borrowed across a call).
+    fn sched<R>(&self, f: impl FnOnce(&mut Schedule) -> R) -> R {
+        let mut s = self.sync.sched.get();
+        let r = f(&mut s);
+        self.sync.sched.set(s);
+        r
+    }
+
+    /// The next tick runs (a setting, a device, the vault changed); a back-off wait still holds.
+    fn sync_soon(&self) {
+        self.sched(|s| s.next_run_ms = now_ms());
+    }
+
+    /// One line of the sync activity: Settings → Sync shows the last ones, krunk.log has all.
+    fn sync_event(&self, text: impl Into<String>) {
+        let text = text.into();
+        info!("sync: {text}");
+        let mut log = self.sync.log.borrow_mut();
+        if log.len() == LOG_LEN {
+            log.pop_front();
+        }
+        log.push_back(LogRow { t_ms: now_ms(), text });
+    }
+
+    fn sync_copy_log(&self, tab: TabId, req_id: Option<u32>) {
+        let rows: Vec<LogRow> = self.sync.log.borrow().iter().cloned().collect();
+        let text = format!(
+            "Krunk {} sync activity (UTC)\n{}",
+            env!("CARGO_PKG_VERSION"),
+            lb_core::sync::view::log_text(&rows)
+        );
+        match self.app() {
+            Some(w) if secure::copy_text(w.hwnd(), &text) => self.reply(Some(tab), Event::ok(req_id, ())),
+            _ => self.reply(Some(tab), Event::err(req_id, "Could not access the clipboard")),
+        }
+    }
+
+    /// The vault's generation while it holds logins sync has not sent (and passwords sync).
+    fn sync_vault_dirty(&self) -> Option<u64> {
+        let v = self.vaults.vault.borrow();
+        let vault = v.as_ref()?;
+        vault.sync_part().filter(|p| !p.dirty.is_empty())?;
+        Some(vault.generation())
     }
 
     fn sync_tick_start(&self) {
@@ -1472,22 +1665,65 @@ impl Browser {
             return;
         }
         let now = now_ms();
+        // A run that never answered (it cannot: every request has a timeout) must not stop
+        // sync for good.
+        if (self.sync.running.get() || self.sync.busy.get()) && now - self.sync.run_since.get() > RUN_STUCK_MS {
+            warning!("sync: a run did not finish in {} min; it is given up", RUN_STUCK_MS / 60_000);
+            self.sync_event("A sync step did not finish in 10 minutes and was given up");
+            self.sync.running.set(false);
+            self.sync.busy.set(false);
+        }
+        let sched = self.sync.sched.get();
+        // Changes made since the last run started (the ones before were in it).
         let changed: Option<i64> = self
             .store
             .borrow()
             .sync_conn()
-            .query_row("SELECT min(enqueued_at) FROM sync_queue WHERE collection <> 'tabs'", [], |r| r.get(0))
+            .query_row(
+                "SELECT min(enqueued_at) FROM sync_queue WHERE collection <> 'tabs' AND enqueued_at >= ?1",
+                [sched.last_start_ms],
+                |r| r.get(0),
+            )
             .ok()
             .flatten();
-        // A login changed in the open vault counts as a change too.
-        let vault_changed =
-            self.vaults.vault.borrow().as_ref().and_then(|v| v.sync_part()).is_some_and(|p| !p.dirty.is_empty());
-        let due =
-            now >= self.sync.next_run_ms.get() || changed.is_some_and(|t| now - t >= AFTER_CHANGE_MS) || vault_changed;
-        if due && now >= self.sync.wait_until_ms.get() {
+        if sched.due(now, changed, self.sync_vault_dirty()) {
             self.sync_run();
         }
         self.sync_tick_later();
+    }
+
+    /// While a run is in progress and a sync page is open: its step, once a second.
+    fn sync_progress_start(&self) {
+        if self.sync.progress.replace(true) {
+            return;
+        }
+        self.sync_progress_later();
+    }
+
+    fn sync_progress_later(&self) {
+        let weak = self.me.clone();
+        crate::ffi::cef::post_ui_delayed(1_000, move || {
+            if let Some(b) = weak.upgrade() {
+                if !b.sync.running.get() {
+                    b.sync.progress.set(false);
+                    return;
+                }
+                let step = b.sync.step.load(Ordering::Relaxed);
+                if step != b.sync.step_shown.get() {
+                    b.push_sync();
+                }
+                b.sync_progress_later();
+            }
+        });
+    }
+
+    fn sync_set_running(&self, on: bool) {
+        self.sync.running.set(on);
+        self.sync.step.store(if on { STEP_CONNECTING } else { STEP_IDLE }, Ordering::Relaxed);
+        if on {
+            self.sync.run_since.set(now_ms());
+            self.sync_progress_start();
+        }
     }
 
     fn sync_set_collection(&self, name: &str, on: bool) {
@@ -1515,7 +1751,7 @@ impl Browser {
             warning!("sync: the collection setting could not be saved: {e}");
         }
         info!("sync: {name} {}", if on { "on" } else { "off" });
-        self.sync.next_run_ms.set(now_ms());
+        self.sync_soon();
         self.push_sync();
     }
 
@@ -1530,23 +1766,34 @@ impl Browser {
             if let Err(e) = coll::rename_device(self.store.borrow().sync_conn(), id, name, now_ms()) {
                 warning!("sync: the device could not be renamed: {e}");
             }
-            self.sync.next_run_ms.set(now_ms());
+            self.sync_soon();
         }
         self.push_sync();
     }
 
-    /// One sync run on a worker thread, with its own connection to browser.db. Runs never
-    /// overlap with each other or with the keys polling of krunk://sync.
+    /// One sync run on the sync worker, with its own connection to browser.db. Runs never
+    /// overlap with each other or with the keys polling of krunk://sync; a trigger during a run
+    /// makes one more run after it.
     fn sync_run(&self) {
-        if self.sync.running.get() || self.sync.busy.get() || !matches!(&*self.sync.stage.borrow(), Stage::On(_)) {
+        if self.sync.running.get() || self.sync.busy.get() {
+            self.sync.rerun.set(true);
+            return;
+        }
+        if !matches!(&*self.sync.stage.borrow(), Stage::On(_)) {
             return;
         }
         let Some(mut st) = self.sync.state.borrow().clone() else { return };
         let Some(proxy) = self.sync_proxy() else {
             *self.sync.status.borrow_mut() = Some(SOCKS_TEXT.into());
+            if self.sync.paused.replace(Some(SOCKS_TEXT.into())).is_none() {
+                self.sync_event("Paused: a SOCKS proxy is set");
+            }
+            self.sched(|s| s.stopped(now_ms()));
             self.push_sync();
             return;
         };
+        *self.sync.paused.borrow_mut() = None;
+        self.sync.rerun.set(false);
         let off = local::off_collections(self.store.borrow().sync_conn());
         let db = self.dirs.database();
         let name = format!("Krunk on Windows ({})", crate::ffi::window::windows_build());
@@ -1554,9 +1801,12 @@ impl Browser {
         // With the vault open, a pending passwords-key rotation (or a rekey left) runs too.
         let mut pak_state =
             if off.iter().any(|c| c == "passwords") || !self.vault_unlocked() { None } else { self.sync_pak() };
-        self.sync.running.set(true);
-        self.sync.next_run_ms.set(now_ms() + EVERY_MS);
+        let vault_gen = self.sync_vault_dirty();
+        self.sched(|s| s.run_started(now_ms(), vault_gen));
+        self.sync_set_running(true);
+        self.sync_event("Sync started");
         self.push_sync();
+        let step = self.sync.step.clone();
         self.refresh_access(false, move |b, token| match token {
             Err(f) => {
                 let e = match f {
@@ -1565,10 +1815,10 @@ impl Browser {
                 };
                 b.sync_ran(Err(e), None, None);
             }
-            Ok(t) => b.spawn_job(
-                "sync-run",
+            Ok(t) => b.serial_job(
+                &b.sync.worker,
                 move || {
-                    let http = WinHttp { proxy };
+                    let http = WinHttp { proxy, step: Some(step) };
                     let api = Api { http: &http, token: &t, now_ms: now_ms() };
                     let opts = RunOpts { device_name: &name, off: &off, max_rounds: 20, confirm_rotation };
                     let r = lb_core::storage::Store::open(&db)
@@ -1592,7 +1842,7 @@ impl Browser {
     }
 
     fn sync_ran(&self, r: Result<Report, SyncFail>, after: Option<SyncState>, pak: Option<PakState>) {
-        self.sync.running.set(false);
+        self.sync_set_running(false);
         let now = now_ms();
         // Sync was turned off (or on anew) meanwhile: the answer belongs to nobody.
         let same = matches!((&*self.sync.state.borrow(), &after), (Some(a), Some(b)) if a.device_id == b.device_id && a.account_id == b.account_id);
@@ -1613,14 +1863,13 @@ impl Browser {
         }
         match r {
             Ok(report) => {
-                self.sync.backoff.set(Backoff::default());
-                self.sync.wait_until_ms.set(0);
+                *self.sync.last_error.borrow_mut() = None;
                 self.sync.last_ok_ms.set(Some(now));
                 self.sync.rotation_pending.set(report.frozen);
                 *self.sync.status.borrow_mut() =
                     report.frozen.then(|| "Securing your account after a device was removed…".to_string());
                 if let Some(e) = report.rotated {
-                    info!("sync: rotated the account key to epoch {e}");
+                    self.sync_event(format!("Rotated the account key (epoch {e})"));
                     self.sync.confirm_rotation.set(false);
                 }
                 *self.sync.confirm_devices.borrow_mut() = report.confirm.clone();
@@ -1628,6 +1877,17 @@ impl Browser {
                     *self.sync.status.borrow_mut() =
                         Some("A removed device had added another device. Check the list below.".into());
                 }
+                self.sync_event(format!(
+                    "Sync done: {} in, {} out{}{}",
+                    report.pulled,
+                    report.pushed,
+                    if report.conflicts > 0 { format!(", {} merged", report.conflicts) } else { String::new() },
+                    if report.queue_left > 0 {
+                        format!(", {} left for the next run", report.queue_left)
+                    } else {
+                        String::new()
+                    },
+                ));
                 info!(
                     "sync: run done (pulled {}, pushed {}, conflicts {}, full {}, frozen {}, left {}, passwords waiting {})",
                     report.pulled,
@@ -1639,10 +1899,12 @@ impl Browser {
                     report.pak_waiting
                 );
                 self.sync_apply_changes(&report);
-                self.sync_pak_run();
+                if !self.sync_pak_run() {
+                    let again = report.queue_left > 0 || self.sync.rerun.replace(false);
+                    self.sched(|s| s.succeeded(now, again));
+                }
             }
             Err(e) => {
-                info!("sync: run failed ({e})");
                 let text = self.sync_run_failed(&e, now);
                 *self.sync.status.borrow_mut() = Some(text);
             }
@@ -1652,124 +1914,153 @@ impl Browser {
 
     // ---- passwords (S8): only while the vault is unlocked -------------------------------------------
 
-    /// After an AK run: the PAK collections, in three steps — encrypt what changed (here, the
-    /// vault is open on this thread), exchange on a worker, merge into the vault (here).
-    fn sync_pak_run(&self) {
+    /// After an AK run: the PAK collections. The vault's logins are copied here; encrypting,
+    /// the exchange and the merge run on the sync worker; only the result is written into the
+    /// vault here (0.38.0: 0.37.0 merged on this thread and froze with many old tombstones).
+    /// `false`: nothing started.
+    fn sync_pak_run(&self) -> bool {
         let off = local::off_collections(self.store.borrow().sync_conn());
         if off.iter().any(|c| c == "passwords") || !self.vault_unlocked() {
-            return;
+            return false;
         }
-        let Some(pak_state) = self.sync_pak() else { return };
-        let Some(st) = self.sync.state.borrow().clone() else { return };
-        let Ok(acc) = st.account_bytes() else { return };
+        let Some(pak_state) = self.sync_pak() else { return false };
+        let Some(st) = self.sync.state.borrow().clone() else { return false };
+        let Ok(acc) = st.account_bytes() else { return false };
         let never = self.store.borrow().never_save_list().unwrap_or_default();
-        let mut hlc = Hlc::new(st.hlc);
-        let now = now_ms();
-        let prepared = {
+        let snap = {
             let v = self.vaults.vault.borrow();
-            let Some(vault) = v.as_ref() else { return };
-            pak::prepare(vault, &pak_state, &never, &acc, st.dev_short, &mut hlc, now)
+            let Some(vault) = v.as_ref() else { return false };
+            pak::Snapshot::of(vault)
         };
-        let out: Outgoing = match prepared {
-            Ok(o) => o,
-            Err(e) => {
-                warning!("sync: passwords could not be prepared ({e})");
-                return;
-            }
-        };
-        let Some(proxy) = self.sync_proxy() else { return };
-        let since = pak_state.book.pull_seq;
-        let writes = out.writes.clone();
-        self.sync.running.set(true);
+        let Some(proxy) = self.sync_proxy() else { return false };
+        let generation = snap.generation;
+        let primed = pak_state.book.primed;
+        let dev = st.dev_short;
+        let mut hlc = Hlc::new(st.hlc);
+        self.sync_set_running(true);
+        let step = self.sync.step.clone();
         self.refresh_access(false, move |b, token| match token {
             Err(_) => {
-                b.sync.running.set(false);
+                b.sync_set_running(false);
+                b.sched(|s| s.succeeded(now_ms(), false));
                 b.push_sync();
             }
-            Ok(t) => b.spawn_job(
-                "sync-passwords",
+            Ok(t) => b.serial_job(
+                &b.sync.worker,
                 move || {
-                    let http = WinHttp { proxy };
+                    let http = WinHttp { proxy, step: Some(step.clone()) };
                     let api = Api { http: &http, token: &t, now_ms: now_ms() };
-                    pak::exchange(&api, since, &writes)
+                    let mut pak_state = pak_state;
+                    let started = std::time::Instant::now();
+                    let r = pak::prepare(&snap, &pak_state, &never, &acc, dev, &mut hlc, now_ms())
+                        .and_then(|out| {
+                            let ex = pak::exchange(&api, pak_state.book.pull_seq, &out.writes)?;
+                            step.store(STEP_MERGING, Ordering::Relaxed);
+                            pak::merge(&snap, &mut pak_state, never, &acc, out, ex, &mut hlc, now_ms())
+                        })
+                        .map(|m| (m, pak_state, hlc));
+                    (r, started.elapsed().as_millis() as u64)
                 },
-                move |b, r| b.sync_pak_ran(r, out, hlc, acc),
+                move |b, (r, took_ms)| b.sync_pak_ran(r, generation, primed, took_ms),
             ),
         });
+        true
     }
 
     fn sync_pak_ran(
         &self,
-        r: Result<pak::Exchanged, SyncFail>,
-        out: Outgoing,
-        mut hlc: Hlc,
-        acc: lb_core::sync::AccountId,
+        r: Result<(pak::Merged, PakState, Hlc), SyncFail>,
+        generation: u64,
+        primed: bool,
+        took_ms: u64,
     ) {
-        self.sync.running.set(false);
-        let ex = match r {
-            Ok(ex) => ex,
+        self.sync_set_running(false);
+        let now = now_ms();
+        let (merged, pak_state, hlc) = match r {
+            Ok(x) => x,
             Err(e) => {
+                self.sync_event(format!("Passwords sync failed: {}", fail_text(&e)));
                 info!("sync: passwords run failed ({e})");
                 if matches!(&e, SyncFail::Keys(k) if k.is_alarm()) {
-                    let text = self.sync_run_failed(&e, now_ms());
+                    let text = self.sync_run_failed(&e, now);
                     *self.sync.status.borrow_mut() = Some(text);
+                } else {
+                    self.sched(|s| s.succeeded(now, false));
                 }
                 self.push_sync();
                 return;
             }
         };
-        // Locked or turned off meanwhile: nothing is merged (the next run catches up).
-        let (Some(mut pak_state), true) = (self.sync_pak(), self.sync_is_on()) else {
+        // Turned off meanwhile: nothing is merged (the next run catches up).
+        if !self.sync_is_on() {
             self.push_sync();
             return;
-        };
-        let primed = pak_state.book.primed;
+        }
         let finished = {
             let store = self.store.borrow();
             let mut v = self.vaults.vault.borrow_mut();
-            let Some(vault) = v.as_mut() else { return };
-            pak::finish(vault, &mut pak_state, &store, &acc, out, ex, &mut hlc, now_ms(), &Dpapi)
+            match v.as_mut() {
+                // Locked meanwhile: the next run with the vault open catches up.
+                None => None,
+                // A login was saved meanwhile: the merge saw the logins before it. Dropped; the
+                // next run (at once) merges again (what was pushed comes back as a conflict).
+                Some(vault) if vault.generation() != generation => Some(Err(None)),
+                Some(vault) => Some(pak::apply(vault, &pak_state, &store, merged, &Dpapi).map_err(Some)),
+            }
         };
-        match finished {
-            Ok(rep) => {
+        let again = match finished {
+            None => false,
+            Some(Ok(rep)) => {
                 if let Some(st) = self.sync.state.borrow_mut().as_mut() {
                     st.hlc = st.hlc.max(hlc.last());
                 }
                 self.sync_save();
+                self.sync_event(format!(
+                    "Passwords done: {} in, {} out{} ({} ms)",
+                    rep.pulled,
+                    rep.pushed,
+                    if rep.conflicts > 0 { format!(", {} merged", rep.conflicts) } else { String::new() },
+                    took_ms
+                ));
                 info!(
-                    "sync: passwords done (pulled {}, pushed {}, conflicts {}, skipped {}, frozen {})",
-                    rep.pulled, rep.pushed, rep.conflicts, rep.skipped, rep.frozen
+                    "sync: passwords done (pulled {}, pushed {}, conflicts {}, skipped {}, frozen {}, {} ms)",
+                    rep.pulled, rep.pushed, rep.conflicts, rep.skipped, rep.frozen, took_ms
                 );
-                if rep.passwords {
+                if rep.passwords || rep.addresses {
                     self.push_vault_state();
                 }
-                // The first run only pulled: what is left here goes up soon.
-                if !primed || rep.conflicts > 0 {
-                    self.sync.next_run_ms.set(now_ms());
-                }
+                // The first run only pulled: what is left here goes up soon (a few times at most).
+                !primed || rep.conflicts > 0 || !pak_state.book.addresses_primed
             }
-            Err(e) => {
+            Some(Err(None)) => {
+                self.sync_event("Passwords changed during the run; merging again");
+                true
+            }
+            Some(Err(Some(e))) => {
                 warning!("sync: passwords could not be merged ({e})");
+                self.sync_event(format!("Passwords could not be merged: {}", fail_text(&e)));
                 if matches!(&e, SyncFail::Keys(k) if k.is_alarm()) {
-                    let text = self.sync_run_failed(&e, now_ms());
+                    let text = self.sync_run_failed(&e, now);
                     *self.sync.status.borrow_mut() = Some(text);
                 }
+                false
             }
-        }
+        };
+        let again = again || self.sync.rerun.replace(false);
+        self.sched(|s| s.succeeded(now, again));
         self.push_sync();
     }
 
     /// What the schedule does after a failed run, and the status line for it.
     fn sync_run_failed(&self, e: &SyncFail, now: i64) -> String {
-        let mut b = self.sync.backoff.get();
+        // The kind of failure; the wait comes from the schedule's back-off (≥ 1 min).
         let next = match e {
-            SyncFail::Api(api) => sapi::next_step(api, &mut b),
-            SyncFail::Local(_) | SyncFail::BadAnswer(_) => sapi::Next::RetryIn(b.fail()),
-            SyncFail::Keys(k) if !k.is_alarm() => sapi::Next::RetryIn(b.fail()),
+            SyncFail::Api(api) => sapi::next_step(api, &mut Backoff::default()),
+            SyncFail::Local(_) | SyncFail::BadAnswer(_) => sapi::Next::RetryIn(0),
+            SyncFail::Keys(k) if !k.is_alarm() => sapi::Next::RetryIn(0),
             SyncFail::Keys(_) | SyncFail::Reset => sapi::Next::Stop,
         };
-        self.sync.backoff.set(b);
-        match (e, next) {
+        let text = match (e, next) {
             (SyncFail::Keys(k), _) if k.is_alarm() => {
                 let text = fail_text(e);
                 warning!("sync: security alarm during a run ({e}); writes stopped");
@@ -1778,34 +2069,51 @@ impl Browser {
                 }
                 self.sync_save();
                 *self.sync.stage.borrow_mut() = Stage::Alarm(text.clone());
+                self.sched(|s| s.stopped(now));
+                *self.sync.paused.borrow_mut() = Some(text.clone());
                 text
             }
             (SyncFail::Reset, _) => {
+                self.sched(|s| s.stopped(now));
                 "Sync was reset from another device. Turn sync off and on again on this device.".into()
             }
-            (SyncFail::Api(ApiError::Offline(_)), sapi::Next::RetryIn(ms)) => {
-                self.sync.wait_until_ms.set(now + ms);
-                format!("Offline — will retry in {} min", (ms + 59_999) / 60_000)
-            }
-            (_, sapi::Next::RetryIn(ms)) => {
-                self.sync.wait_until_ms.set(now + ms);
-                self.sync.next_run_ms.set(now + ms);
-                // The reason too (0.22.0): the bare retry line hid what failed.
-                format!("{} Sync will try again in {} min.", fail_text(e), (ms + 59_999) / 60_000)
+            (_, sapi::Next::RetryIn(hint)) => {
+                let hint = matches!(e, SyncFail::Api(ApiError::RateLimited(_))).then_some(hint);
+                let ms = self.sched(|s| s.failed(now, hint));
+                let min = (ms + 59_999) / 60_000;
+                match e {
+                    SyncFail::Api(ApiError::Offline(_)) => format!("Offline — will retry in {min} min"),
+                    // The reason too (0.22.0): the bare retry line hid what failed.
+                    _ => format!("{} Sync will try again in {min} min.", fail_text(e)),
+                }
             }
             (_, sapi::Next::SignedOut) => {
-                "This device is signed out of the Krunk account. Sign in again in Settings → Account.".into()
+                self.sched(|s| s.stopped(now));
+                let text: String =
+                    "This device is signed out of the Krunk account. Sign in again in Settings → Account.".into();
+                *self.sync.paused.borrow_mut() = Some(text.clone());
+                text
             }
             (_, sapi::Next::Frozen) => {
+                self.sched(|s| s.stopped(now));
                 self.sync.rotation_pending.set(true);
                 "Securing your account after a device was removed…".into()
             }
             (_, sapi::Next::Reconcile) => {
-                self.sync.next_run_ms.set(now);
+                // A full catch-up at once (a few times at most, then the regular pace).
+                self.sched(|s| s.succeeded(now, true));
                 "Catching up…".into()
             }
-            (_, sapi::Next::Stop) => fail_text(e),
-        }
+            (_, sapi::Next::Stop) => {
+                self.sched(|s| s.stopped(now));
+                fail_text(e)
+            }
+        };
+        self.sync_event(format!("Sync failed: {text} ({e})"));
+        // While waiting to retry, the page shows the time itself: the reason alone.
+        let retry = matches!(next, sapi::Next::RetryIn(_)) && !matches!(e, SyncFail::Keys(k) if k.is_alarm());
+        *self.sync.last_error.borrow_mut() = Some(if retry { fail_text(e) } else { text.clone() });
+        text
     }
 
     /// What a run changed here reaches the open windows and pages.

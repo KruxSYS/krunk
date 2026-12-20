@@ -3686,6 +3686,7 @@ impl Browser {
             | Request::SyncRemoveDevice { .. }
             | Request::SyncTurnOff { .. }
             | Request::SyncNow
+            | Request::SyncCopyLog
             | Request::SyncSetCollection { .. }
             | Request::SyncRenameDevice { .. }) => self.dispatch_sync(tab, r, req_id),
             Request::GetUpdateStatus => self.reply(tab, Event::ok(req_id, self.update_status())),

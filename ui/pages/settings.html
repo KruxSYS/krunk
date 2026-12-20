@@ -80,8 +80,14 @@
         <div class="text">
           <span class="label" id="sync-title">Sync</span>
           <p class="desc" id="sync-desc"></p>
+          <p class="desc sync-activity" id="sync-activity" role="status" aria-live="polite" hidden><span class="sync-state" id="sync-state"></span> <span id="sync-activity-text"></span></p>
           <p class="desc" id="sync-last" hidden></p>
           <div class="sync-collections" id="sync-collections" hidden></div>
+          <details class="sync-log" id="sync-log" hidden>
+            <summary>Recent activity</summary>
+            <ol id="sync-log-list"></ol>
+            <button id="sync-log-copy" class="btn">Copy</button>
+          </details>
         </div>
         <div class="account-actions">
           <button id="sync-open" class="btn primary" hidden>Turn on sync…</button>

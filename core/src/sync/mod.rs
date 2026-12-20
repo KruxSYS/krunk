@@ -22,6 +22,7 @@ pub mod pak;
 pub mod poll;
 pub mod rotate;
 pub mod sas;
+pub mod sched;
 pub mod state;
 pub mod view;
 

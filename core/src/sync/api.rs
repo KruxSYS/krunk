@@ -145,20 +145,23 @@ pub fn clock_skew_ms(date: Option<&str>, now_ms: i64) -> Option<i64> {
     date.and_then(http_date_ms).map(|server| now_ms - server)
 }
 
-/// Exponential back-off after network or server errors: 1, 2, 4 … 60 minutes (PLAN §5.3).
+/// Exponential back-off after network or server errors: 1, 2, 4, 8, 15 minutes (PLAN §5.3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Backoff {
     pub failures: u32,
 }
 
 impl Backoff {
-    /// 0.22.2: never more than a minute (it was an hour).
-    pub const MAX_MS: i64 = 60_000;
+    /// 0.38.0: 15 minutes (0.22.2 capped it at one, so a failing server or a run that keeps
+    /// failing was retried every minute forever; "Sync now" retries at once anyway).
+    pub const MAX_MS: i64 = 15 * 60_000;
+    /// Never sooner than this after a failure.
+    pub const MIN_MS: i64 = 60_000;
 
     /// The delay after one more failure.
     pub fn fail(&mut self) -> i64 {
         self.failures = self.failures.saturating_add(1);
-        (60_000i64 << (self.failures - 1).min(6)).min(Self::MAX_MS)
+        (Self::MIN_MS << (self.failures - 1).min(6)).min(Self::MAX_MS)
     }
 
     pub fn reset(&mut self) {
@@ -277,14 +280,14 @@ pub(crate) mod tests {
         assert_eq!(steps[3], Next::Frozen);
         assert_eq!(steps[4], Next::RetryIn(60_000), "a Retry-After of 120 s waits a minute at most");
         assert_eq!(steps[9], Next::RetryIn(60_000), "the first server error: 1 minute");
-        assert_eq!(steps[10], Next::RetryIn(60_000), "and never more than a minute");
+        assert_eq!(steps[10], Next::RetryIn(120_000), "the second one: 2 minutes");
     }
 
     #[test]
-    fn backoff_is_at_most_a_minute_and_resets() {
+    fn backoff_doubles_up_to_15_minutes_and_resets() {
         let mut b = Backoff::default();
         let secs: Vec<i64> = (0..9).map(|_| b.fail() / 1000).collect();
-        assert_eq!(secs, [60; 9]);
+        assert_eq!(secs, [60, 120, 240, 480, 900, 900, 900, 900, 900]);
         b.reset();
         assert_eq!(b.fail(), 60_000);
     }

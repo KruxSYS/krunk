@@ -14,6 +14,12 @@ pub const TICK_MS: i64 = 3_000;
 pub const APPROVALS_EVERY_MS: i64 = 40_000;
 /// Directories, devices and state.
 pub const REFRESH_EVERY_MS: i64 = 60_000;
+/// After a failed poll (not a 429): 3, 6, 12 … 60 s before the next one (0.38.0; it was 3 s
+/// forever).
+pub const FAIL_MAX_MS: i64 = 60_000;
+/// An approval (joining, or answering one) is given up locally after this long, even if the
+/// server never says it is gone (0.38.0). The server's own expiry is 10 minutes.
+pub const LINK_MAX_MS: i64 = 15 * 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Poll {
@@ -36,6 +42,8 @@ pub struct PollState {
     pub last_approvals_ms: i64,
     /// A 429 said to wait until then.
     pub wait_until_ms: i64,
+    /// Failed polls in a row (not 429s).
+    pub failures: u32,
 }
 
 impl PollState {
@@ -49,6 +57,24 @@ impl PollState {
         let ms = (retry_after_s.max(1) as i64).saturating_mul(1000);
         self.wait_until_ms = self.wait_until_ms.max(now_ms.saturating_add(ms));
     }
+
+    /// A poll failed (offline, a server error): wait longer each time.
+    pub fn failed(&mut self, now_ms: i64) -> i64 {
+        self.failures = self.failures.saturating_add(1);
+        let ms = (TICK_MS << (self.failures - 1).min(10)).min(FAIL_MAX_MS);
+        self.wait_until_ms = self.wait_until_ms.max(now_ms.saturating_add(ms));
+        ms
+    }
+
+    /// A poll got an answer.
+    pub fn ok(&mut self) {
+        self.failures = 0;
+    }
+}
+
+/// An approval started at `started_ms` has run out of time here.
+pub fn link_expired(started_ms: i64, now_ms: i64) -> bool {
+    started_ms > 0 && now_ms - started_ms >= LINK_MAX_MS
 }
 
 /// What to ask the server this tick (and records it as asked).
@@ -76,6 +102,35 @@ pub fn next(st: &mut PollState, now_ms: i64, joining: bool, approving: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.38.0: a pending device link polls at its interval, backs off when the server fails,
+    /// and ends: the caller drops it at `link_expired` (or when the server says it is gone).
+    #[test]
+    fn a_pending_link_poll_keeps_its_interval_backs_off_and_ends() {
+        let mut st = PollState::default();
+        let start = 5_000_000;
+        let mut t = start;
+        let mut polls = 0;
+        let mut errors = 0;
+        // The server fails for the first two minutes, then answers "still pending".
+        while !link_expired(start, t) {
+            if next(&mut st, t, true, false) == Poll::Join {
+                polls += 1;
+                if t - start < 120_000 {
+                    errors += 1;
+                    let wait = st.failed(t);
+                    assert!(wait >= TICK_MS && wait <= FAIL_MAX_MS);
+                } else {
+                    st.ok();
+                }
+            }
+            t += TICK_MS;
+        }
+        assert!(errors <= 8, "failing polls back off: {errors} in two minutes");
+        assert!(polls <= (LINK_MAX_MS / TICK_MS) as usize, "never faster than the tick: {polls}");
+        assert_eq!(t - start, LINK_MAX_MS, "the link ends at its local deadline");
+        assert!(!link_expired(0, t), "no link, no deadline");
+    }
 
     /// Simulates an hour with the page open: every limited route stays under 120 an hour.
     #[test]

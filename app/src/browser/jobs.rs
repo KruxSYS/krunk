@@ -12,6 +12,54 @@ pub(super) const APP_JOB: usize = 3;
 pub(super) type JobResult = (u64, Box<dyn Any + Send>);
 pub(super) type JobDone = Box<dyn FnOnce(&Browser, Box<dyn Any + Send>)>;
 
+/// Work for a worker thread.
+type Task = Box<dyn FnOnce() + Send>;
+
+struct Job {
+    id: u64,
+    run: Task,
+}
+
+/// One long-lived worker thread that runs boxed jobs in order (started at the first job). A job
+/// that panics is logged and skipped; the thread goes on.
+pub(super) struct Worker {
+    name: &'static str,
+    tx: std::cell::RefCell<Option<mpsc::Sender<Task>>>,
+}
+
+impl Worker {
+    pub fn new(name: &'static str) -> Worker {
+        Worker { name, tx: Default::default() }
+    }
+
+    fn run(&self, job: Task) -> bool {
+        let mut tx = self.tx.borrow_mut();
+        let job = match tx.as_ref() {
+            Some(t) => match t.send(job) {
+                Ok(()) => return true,
+                // The thread is gone: a new one.
+                Err(mpsc::SendError(job)) => job,
+            },
+            None => job,
+        };
+        let (t, rx) = mpsc::channel::<Task>();
+        let name = self.name;
+        let spawned = std::thread::Builder::new().name(name.to_string()).spawn(move || {
+            for job in rx {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                    warning!("a {name} job panicked");
+                }
+            }
+        });
+        if spawned.is_err() {
+            return false;
+        }
+        let ok = t.send(job).is_ok();
+        *tx = Some(t);
+        ok
+    }
+}
+
 pub(super) struct Jobs {
     next: std::cell::Cell<u64>,
     pending: std::cell::RefCell<std::collections::HashMap<u64, JobDone>>,
@@ -34,7 +82,35 @@ impl Browser {
         work: impl FnOnce() -> R + Send + 'static,
         done: impl FnOnce(&Browser, R) + 'static,
     ) {
-        let Some(window) = self.app() else { return };
+        let Some(Job { id, run }) = self.job(work, done) else { return };
+        let spawned = std::thread::Builder::new().name(name.to_string()).spawn(run);
+        if spawned.is_err() {
+            warning!("could not start background job {name}");
+            self.jobs.pending.borrow_mut().remove(&id);
+        }
+    }
+
+    /// Runs `work` on `worker` (one long-lived thread, one job at a time, in order); `done` runs
+    /// on the UI thread afterwards (0.38.0: sync's jobs, no thread per job).
+    pub(super) fn serial_job<R: Send + 'static>(
+        &self,
+        worker: &Worker,
+        work: impl FnOnce() -> R + Send + 'static,
+        done: impl FnOnce(&Browser, R) + 'static,
+    ) {
+        let Some(Job { id, run }) = self.job(work, done) else { return };
+        if !worker.run(run) {
+            warning!("could not start the {} worker", worker.name);
+            self.jobs.pending.borrow_mut().remove(&id);
+        }
+    }
+
+    fn job<R: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> R + Send + 'static,
+        done: impl FnOnce(&Browser, R) + 'static,
+    ) -> Option<Job> {
+        let window = self.app()?;
         let id = self.jobs.next.get();
         self.jobs.next.set(id + 1);
         self.jobs.pending.borrow_mut().insert(
@@ -47,15 +123,14 @@ impl Browser {
         );
         let tx = self.jobs.tx.clone();
         let notifier = window.notifier();
-        let spawned = std::thread::Builder::new().name(name.to_string()).spawn(move || {
-            let r = work();
-            let _ = tx.send((id, Box::new(r)));
-            notifier.notify(APP_JOB);
-        });
-        if spawned.is_err() {
-            warning!("could not start background job {name}");
-            self.jobs.pending.borrow_mut().remove(&id);
-        }
+        Some(Job {
+            id,
+            run: Box::new(move || {
+                let r = work();
+                let _ = tx.send((id, Box::new(r)));
+                notifier.notify(APP_JOB);
+            }),
+        })
     }
 
     /// `WM_APP(APP_JOB)`: finish every completed job.

@@ -1171,6 +1171,8 @@ pub enum Request {
         delete_data: bool,
     },
     SyncNow,
+    /// Copy the recent sync activity (Settings → Sync, krunk://sync; 0.38.0).
+    SyncCopyLog,
     SyncSetCollection {
         name: String,
         on: bool,
@@ -2701,6 +2703,7 @@ impl Sender {
                     | R::SyncState
                     | R::SyncOpen
                     | R::SyncNow
+                    | R::SyncCopyLog
                     | R::SyncSetCollection { .. }
                     | R::AiProviderSave { .. }
                     | R::AiProviderRemove { .. }
@@ -2738,6 +2741,7 @@ impl Sender {
                     | R::SyncRemoveDevice { .. }
                     | R::SyncTurnOff { .. }
                     | R::SyncNow
+                    | R::SyncCopyLog
                     | R::SyncSetCollection { .. }
                     | R::SyncRenameDevice { .. }
                     | R::VaultStatus
@@ -4551,6 +4555,7 @@ mod tests {
             Request::SyncRemoveDevice { id: "d1".into() },
             Request::SyncTurnOff { delete_data: false },
             Request::SyncNow,
+            Request::SyncCopyLog,
             Request::SyncSetCollection { name: "history".into(), on: false },
             Request::SyncRenameDevice { id: "d1".into(), name: "Laptop".into() },
             Request::OpenBlockedPage {},
@@ -5809,6 +5814,7 @@ mod tests {
             Request::SyncRemoveDevice { id: "d1".into() },
             Request::SyncTurnOff { delete_data: false },
             Request::SyncNow,
+            Request::SyncCopyLog,
             Request::SyncSetCollection { name: "history".into(), on: false },
             Request::SyncRenameDevice { id: "d1".into(), name: "Laptop".into() },
         ];
@@ -5817,7 +5823,11 @@ mod tests {
             assert!(!Sender::Shell.permits(r) && !Sender::Popup.permits(r) && !Sender::Ext.permits(r), "{r:?}");
             let settings = matches!(
                 r,
-                Request::SyncState | Request::SyncOpen | Request::SyncNow | Request::SyncSetCollection { .. }
+                Request::SyncState
+                    | Request::SyncOpen
+                    | Request::SyncNow
+                    | Request::SyncCopyLog
+                    | Request::SyncSetCollection { .. }
             );
             assert_eq!(Sender::Page(Page::Settings).permits(r), settings, "{r:?}");
             for page in Page::ALL.into_iter().filter(|p| *p != Page::Sync && *p != Page::Settings) {

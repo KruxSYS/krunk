@@ -1393,6 +1393,11 @@ impl Vault {
         &self.entries
     }
 
+    /// Goes up with every write of the vault file (sync compares it, 0.38.0).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.id == id)
     }
@@ -1753,13 +1758,22 @@ impl Vault {
         let entries_before = self.entries.clone();
         let addresses_before = self.addresses.clone();
         let sync_before = self.sync.clone();
+        // Indexed (0.38.0): a full re-pull puts thousands of logins at once.
+        let mut at: std::collections::HashMap<String, usize> =
+            self.addresses.iter().enumerate().map(|(i, x)| (x.id.clone(), i)).collect();
         for a in address_puts {
-            match self.addresses.iter_mut().find(|x| x.id == a.id) {
-                Some(x) => *x = a,
-                None => self.addresses.push(a),
+            match at.get(&a.id) {
+                Some(&i) => self.addresses[i] = a,
+                None => {
+                    at.insert(a.id.clone(), self.addresses.len());
+                    self.addresses.push(a);
+                }
             }
         }
-        self.addresses.retain(|x| !address_removes.contains(&x.id));
+        let gone: std::collections::HashSet<&str> = address_removes.iter().map(String::as_str).collect();
+        self.addresses.retain(|x| !gone.contains(x.id.as_str()));
+        let mut at: std::collections::HashMap<String, usize> =
+            self.entries.iter().enumerate().map(|(i, x)| (x.id.clone(), i)).collect();
         let mut skipped = Vec::new();
         for e in puts {
             let id_ok = e.id.len() == 32 && e.id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
@@ -1770,12 +1784,16 @@ impl Vault {
                 skipped.push(e.id.clone());
                 continue;
             }
-            match self.entries.iter_mut().find(|x| x.id == e.id) {
-                Some(x) => *x = e,
-                None => self.entries.push(e),
+            match at.get(&e.id) {
+                Some(&i) => self.entries[i] = e,
+                None => {
+                    at.insert(e.id.clone(), self.entries.len());
+                    self.entries.push(e);
+                }
             }
         }
-        self.entries.retain(|x| !removes.contains(&x.id));
+        let gone: std::collections::HashSet<&str> = removes.iter().map(String::as_str).collect();
+        self.entries.retain(|x| !gone.contains(x.id.as_str()));
         self.sync = Some(part);
         if let Err(err) = self.save(wrapper) {
             self.entries = entries_before;

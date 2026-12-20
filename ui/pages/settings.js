@@ -931,7 +931,8 @@
       restoreConfirm: ['Finishing sync setup', 'Continue in krunk://sync.'],
       joining: ['Waiting for your other device', 'Continue in krunk://sync.'],
       alarm: ['Sync stopped', v.message || ''],
-      on: ['Sync is on', (v.message || v.status || '')],
+      // 0.38.0: with the activity line below, the status shows only when sync is idle.
+      on: ['Sync is on', (v.message || (!v.activity || v.activity === 'idle' ? v.status || '' : ''))],
     }[v.state] || ['Sync', ''];
     $('sync-title').textContent = texts[0];
     $('sync-desc').textContent = texts[1];
@@ -941,6 +942,7 @@
     $('sync-now').hidden = !on;
     $('sync-now').disabled = on && !!v.syncing;
     $('sync-now').setAttribute('aria-busy', on && v.syncing ? 'true' : 'false');
+    renderSyncActivity(on ? v : null);
     $('sync-last').hidden = !(on && v.lastSyncMs);
     $('sync-last').textContent = on && v.lastSyncMs ? 'Last synced ' + new Date(v.lastSyncMs).toLocaleString() : '';
     const cl = $('sync-collections');
@@ -953,7 +955,38 @@
       cl.appendChild(LB.el('label', { class: 'sync-coll' }, [box, LB.el('span', { text: c.label })]));
     });
   }
+  // The activity (0.38.0): what sync is doing now, and its last events.
+  let syncRetryTimer = 0;
+  function renderSyncActivity(v) {
+    clearTimeout(syncRetryTimer);
+    $('sync-activity').hidden = !v || !v.activity;
+    $('sync-log').hidden = !v || !(v.log && v.log.length);
+    if (!v || !v.activity) return;
+    const chip = $('sync-state');
+    const labels = { idle: 'Idle', syncing: 'Syncing', retry: 'Waiting to retry', error: 'Error', paused: 'Paused' };
+    chip.className = 'sync-state ' + v.activity;
+    chip.textContent = labels[v.activity] || v.activity;
+    let text = '';
+    if (v.activity === 'syncing') text = v.step ? v.step.charAt(0).toUpperCase() + v.step.slice(1) + '…' : '';
+    else if (v.activity === 'retry') {
+      const s = Math.max(0, Math.round((v.retryAtMs - Date.now()) / 1000));
+      text = 'Next try ' + (s >= 90 ? 'in ' + Math.ceil(s / 60) + ' min' : s > 0 ? 'in ' + s + ' s' : 'now') +
+        ' (' + new Date(v.retryAtMs).toLocaleTimeString() + ')' + (v.error ? ' — ' + v.error : '');
+      syncRetryTimer = setTimeout(function () { renderSyncActivity(v); }, s >= 90 ? 30000 : 1000);
+    } else if (v.error) text = v.error;
+    $('sync-activity-text').textContent = text;
+    const list = $('sync-log-list');
+    list.textContent = '';
+    (v.log || []).slice().reverse().forEach(function (r) {
+      list.appendChild(LB.el('li', {}, [LB.el('span', { class: 't', text: new Date(r.tMs).toLocaleTimeString() }), LB.el('span', { text: r.text })]));
+    });
+  }
   LB.on('sync', function (m) { renderSync(m.view); });
+  $('sync-log-copy').addEventListener('click', function () {
+    const b = $('sync-log-copy');
+    LB.request('syncCopyLog').then(function () { b.textContent = 'Copied'; }, function () { b.textContent = 'Copy failed'; })
+      .then(function () { setTimeout(function () { b.textContent = 'Copy'; }, 1500); });
+  });
   $('sync-open').addEventListener('click', function () { LB.post('syncOpen'); });
   $('sync-manage').addEventListener('click', function () { LB.post('syncOpen'); });
   $('sync-now').addEventListener('click', function () { LB.post('syncNow'); });

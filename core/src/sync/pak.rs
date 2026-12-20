@@ -10,6 +10,12 @@
 //! 2. [`exchange`] (network only): pull the PAK records since the cursor, push the batch;
 //! 3. [`finish`] (vault open): record what was pushed, merge what came, one vault write.
 //!
+//! 0.38.0: steps 1 and 3 read the logins through [`LocalItems`], so the app runs all three on its
+//! sync worker against a [`Snapshot`] and only [`apply`]s the result to the open vault. The merge
+//! is linear in the records and the logins: 0.37.0 resolved each old tombstone by scanning the
+//! whole book and computing a record id for every login, which froze the UI thread for minutes
+//! when a full re-pull (the `addresses` catch-up, a rekey) brought every tombstone back.
+//!
 //! A local change is found by comparing each login's `updated` time (and the never-save list)
 //! with what sync last recorded, so nothing is lost if Krunk stops between the steps. Logins merge
 //! per entry, the newer edit (`updated`) winning; the losing version is kept inside the vault for
@@ -24,7 +30,7 @@
 use super::api::ApiError;
 use super::client::{Api, SResult, SyncFail};
 use super::dir::DirError;
-use super::envelope::{self, b64, unb64, Envelope, KeyKind, RecordPlain};
+use super::envelope::{self, b64, unb64, Envelope, KeyKind, RecordPlain, ID_LEN};
 use super::hlc::Hlc;
 use super::keys::{KeyError, PakState};
 use super::AccountId;
@@ -32,7 +38,7 @@ use crate::storage::Store;
 use crate::vault::{Address, AddressFields, Entry, KeyWrapper, Vault, VaultSync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The PAK collections this version syncs (`payments` is defined but not synced in 0.9.0;
@@ -227,6 +233,7 @@ struct Pend {
 }
 
 /// What this device sends: the write bodies (envelopes only) and what each one stands for.
+#[derive(Default)]
 pub struct Outgoing {
     pub writes: Vec<Value>,
     pend: Vec<Pend>,
@@ -268,10 +275,54 @@ fn seal_one(
     Ok(())
 }
 
+/// The logins and addresses a PAK run reads: the open vault, or a [`Snapshot`] of them.
+pub trait LocalItems {
+    fn entries(&self) -> &[Entry];
+    fn addresses(&self) -> &[Address];
+}
+
+impl LocalItems for Vault {
+    fn entries(&self) -> &[Entry] {
+        Vault::entries(self)
+    }
+    fn addresses(&self) -> &[Address] {
+        Vault::addresses(self)
+    }
+}
+
+/// A copy of the vault's logins and addresses, taken on the thread that holds the vault, so a
+/// run can prepare and merge elsewhere (0.38.0). `generation` tells whether the vault was written
+/// meanwhile: then the merge is dropped and redone by the next run.
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub entries: Vec<Entry>,
+    pub addresses: Vec<Address>,
+    pub generation: u64,
+}
+
+impl Snapshot {
+    pub fn of(vault: &Vault) -> Snapshot {
+        Snapshot {
+            entries: vault.entries().to_vec(),
+            addresses: vault.addresses().to_vec(),
+            generation: vault.generation(),
+        }
+    }
+}
+
+impl LocalItems for Snapshot {
+    fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+    fn addresses(&self) -> &[Address] {
+        &self.addresses
+    }
+}
+
 /// Step 1 (vault open): every login and never-save origin that changed here since sync last saw
 /// it, encrypted under PAK.
-pub fn prepare(
-    vault: &Vault,
+pub fn prepare<L: LocalItems + ?Sized>(
+    vault: &L,
     pak: &PakState,
     never: &[String],
     acc: &AccountId,
@@ -298,14 +349,17 @@ pub fn prepare(
         }
         seal_one(&mut out, pak, acc, "addresses", &a.id, address_value(a), false, a.updated, item, dev, hlc, now_ms)?;
     }
+    let entry_ids: HashSet<&str> = vault.entries().iter().map(|e| e.id.as_str()).collect();
+    let address_ids: HashSet<&str> = vault.addresses().iter().map(|a| a.id.as_str()).collect();
+    let never_set: HashSet<&str> = never.iter().map(String::as_str).collect();
     for (k, item) in &book.items {
         if item.deleted || item.seq == 0 {
             continue;
         }
         let gone = match k.split_once('/') {
-            Some(("passwords", id)) => vault.entry(id).is_none().then_some(("passwords", id)),
-            Some(("never_save", o)) => (!never.iter().any(|n| n == o)).then_some(("never_save", o)),
-            Some(("addresses", id)) => vault.address(id).is_none().then_some(("addresses", id)),
+            Some(("passwords", id)) => (!entry_ids.contains(id)).then_some(("passwords", id)),
+            Some(("never_save", o)) => (!never_set.contains(o)).then_some(("never_save", o)),
+            Some(("addresses", id)) => (!address_ids.contains(id)).then_some(("addresses", id)),
             _ => None,
         };
         if let Some((c, nk)) = gone {
@@ -465,53 +519,158 @@ pub struct PakReport {
 /// What the merge does to the vault, collected for one write.
 #[derive(Default)]
 struct Changes {
-    puts: Vec<Entry>,
-    removes: Vec<String>,
-    address_puts: Vec<Address>,
-    address_removes: Vec<String>,
+    puts: BTreeMap<String, Entry>,
+    removes: BTreeSet<String>,
+    address_puts: BTreeMap<String, Address>,
+    address_removes: BTreeSet<String>,
 }
 
-impl Changes {
+/// A login with a given site and user name: one of the vault's as it was, or one put meanwhile.
+enum Twin {
+    Vault(usize),
+    Put(String),
+}
+
+/// A collection's id key and its record ids → natural keys.
+type RidMap = ([u8; 32], HashMap<[u8; ID_LEN], String>);
+
+/// One merge: the changes so far and the indexes that keep it linear (0.38.0).
+struct Work<'a> {
+    entries: &'a [Entry],
+    addresses: &'a [Address],
+    entry_at: HashMap<&'a str, usize>,
+    address_at: HashMap<&'a str, usize>,
+    /// (origin, user name) → the logins with them.
+    twins: HashMap<(String, String), Vec<Twin>>,
+    /// (collection, record id) → the book key that had it when it was last seen.
+    book_rid: HashMap<(&'static str, String), String>,
+    /// (collection, epoch) → the id key and record id → natural key of every local login or
+    /// address, built the first time a tombstone without a natural key needs it.
+    local_rid: HashMap<(&'static str, u32), RidMap>,
+    /// (collection, epoch) → its keys (two HKDFs, once per run, not per record).
+    keys: HashMap<(&'static str, u32), std::rc::Rc<envelope::CollectionKeys>>,
+    ch: Changes,
+}
+
+impl<'a> Work<'a> {
+    fn new<L: LocalItems + ?Sized>(local: &'a L, book: &PakBook) -> Work<'a> {
+        let entries = local.entries();
+        let addresses = local.addresses();
+        let mut twins: HashMap<(String, String), Vec<Twin>> = HashMap::new();
+        for (i, e) in entries.iter().enumerate() {
+            twins.entry((e.origin.clone(), e.username.clone())).or_default().push(Twin::Vault(i));
+        }
+        let mut book_rid = HashMap::new();
+        for (k, item) in &book.items {
+            let Some((c, _)) = k.split_once('/') else { continue };
+            let Some(c) = COLLECTIONS.iter().copied().find(|x| *x == c) else { continue };
+            // The first key in book order wins, as the scan it replaces did.
+            book_rid.entry((c, item.rid.clone())).or_insert_with(|| k.clone());
+        }
+        Work {
+            entries,
+            addresses,
+            entry_at: entries.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect(),
+            address_at: addresses.iter().enumerate().map(|(i, a)| (a.id.as_str(), i)).collect(),
+            twins,
+            book_rid,
+            local_rid: HashMap::new(),
+            keys: HashMap::new(),
+            ch: Changes::default(),
+        }
+    }
+
     /// The login as it stands after the changes so far.
-    fn current<'a>(&'a self, vault: &'a Vault, id: &str) -> Option<&'a Entry> {
-        if self.removes.iter().any(|r| r == id) {
+    fn current(&self, id: &str) -> Option<&Entry> {
+        if self.ch.removes.contains(id) {
             return None;
         }
-        self.puts.iter().rev().find(|e| e.id == id).or_else(|| vault.entry(id))
+        self.ch.puts.get(id).or_else(|| self.entry_at.get(id).map(|&i| &self.entries[i]))
     }
 
     fn put(&mut self, e: Entry) {
-        self.removes.retain(|r| *r != e.id);
-        self.puts.retain(|p| p.id != e.id);
-        self.puts.push(e);
+        self.ch.removes.remove(&e.id);
+        self.twins.entry((e.origin.clone(), e.username.clone())).or_default().push(Twin::Put(e.id.clone()));
+        for ((c, _), (ik, map)) in self.local_rid.iter_mut() {
+            if *c == "passwords" {
+                map.entry(envelope::record_id(ik, e.id.as_bytes())).or_insert_with(|| e.id.clone());
+            }
+        }
+        self.ch.puts.insert(e.id.clone(), e);
     }
 
     fn remove(&mut self, id: &str) {
-        self.puts.retain(|p| p.id != id);
-        if !self.removes.iter().any(|r| r == id) {
-            self.removes.push(id.to_string());
-        }
+        self.ch.puts.remove(id);
+        self.ch.removes.insert(id.to_string());
+    }
+
+    /// Another login with the site and user name of `remote` (the vault's as they were first,
+    /// then the ones put meanwhile), not removed.
+    fn twin(&self, nk: &str, remote: &Entry) -> Option<Entry> {
+        let list = self.twins.get(&(remote.origin.clone(), remote.username.clone()))?;
+        list.iter()
+            .filter_map(|t| match t {
+                Twin::Vault(i) => Some(&self.entries[*i]),
+                Twin::Put(id) => {
+                    self.ch.puts.get(id).filter(|e| e.origin == remote.origin && e.username == remote.username)
+                }
+            })
+            .find(|e| e.id != nk && !self.ch.removes.contains(&e.id))
+            .cloned()
     }
 
     /// The address as it stands after the changes so far.
-    fn current_address<'a>(&'a self, vault: &'a Vault, id: &str) -> Option<&'a Address> {
-        if self.address_removes.iter().any(|r| r == id) {
+    fn current_address(&self, id: &str) -> Option<&Address> {
+        if self.ch.address_removes.contains(id) {
             return None;
         }
-        self.address_puts.iter().rev().find(|a| a.id == id).or_else(|| vault.address(id))
+        self.ch.address_puts.get(id).or_else(|| self.address_at.get(id).map(|&i| &self.addresses[i]))
     }
 
     fn put_address(&mut self, a: Address) {
-        self.address_removes.retain(|r| *r != a.id);
-        self.address_puts.retain(|p| p.id != a.id);
-        self.address_puts.push(a);
+        self.ch.address_removes.remove(&a.id);
+        for ((c, _), (ik, map)) in self.local_rid.iter_mut() {
+            if *c == "addresses" {
+                map.entry(envelope::record_id(ik, a.id.as_bytes())).or_insert_with(|| a.id.clone());
+            }
+        }
+        self.ch.address_puts.insert(a.id.clone(), a);
     }
 
     fn remove_address(&mut self, id: &str) {
-        self.address_puts.retain(|p| p.id != id);
-        if !self.address_removes.iter().any(|r| r == id) {
-            self.address_removes.push(id.to_string());
+        self.ch.address_puts.remove(id);
+        self.ch.address_removes.insert(id.to_string());
+    }
+
+    /// The natural key the book has for a record id of collection `c`.
+    fn known(&self, book: &PakBook, c: &'static str, rid: &str) -> Option<String> {
+        let prefix_len = c.len() + 1;
+        // Every id the book had or got during this merge is in the index; an id never seen
+        // is not in the book.
+        let k = self.book_rid.get(&(c, rid.to_string()))?;
+        if book.items.get(k).is_some_and(|i| i.rid == rid) {
+            return Some(k[prefix_len..].to_string());
         }
+        // That key's record moved on to another id meanwhile: look for another key, rare.
+        let prefix = format!("{c}/");
+        book.items
+            .iter()
+            .find(|(k, i)| k.starts_with(&prefix) && i.rid == rid)
+            .map(|(k, _)| k[prefix_len..].to_string())
+    }
+
+    /// The local login or address whose record id is `rid` (one HMAC per local item per run).
+    fn local_named(&mut self, c: &'static str, epoch: u32, ik: &[u8; 32], rid: &[u8]) -> Option<String> {
+        let (entries, addresses, ch) = (self.entries, self.addresses, &self.ch);
+        let (_, map) = self.local_rid.entry((c, epoch)).or_insert_with(|| {
+            let ids: Vec<&String> = match c {
+                "passwords" => entries.iter().map(|e| &e.id).chain(ch.puts.keys()).collect(),
+                _ => addresses.iter().map(|a| &a.id).chain(ch.address_puts.keys()).collect(),
+            };
+            let map = ids.into_iter().map(|n| (envelope::record_id(ik, n.as_bytes()), n.clone())).collect();
+            (*ik, map)
+        });
+        map.get(rid).cloned()
     }
 }
 
@@ -529,6 +688,39 @@ pub fn finish(
     now_ms: i64,
     wrapper: &dyn KeyWrapper,
 ) -> SResult<PakReport> {
+    let never = store.never_save_list()?;
+    let merged = merge(&*vault, pak, never, acc, out, ex, hlc, now_ms)?;
+    apply(vault, pak, store, merged, wrapper)
+}
+
+/// What [`merge`] decided, for [`apply`].
+pub struct Merged {
+    ch: Changes,
+    never_before: Vec<String>,
+    never_now: Vec<String>,
+    report: PakReport,
+    now_ms: i64,
+}
+
+impl Merged {
+    pub fn report(&self) -> &PakReport {
+        &self.report
+    }
+}
+
+/// Step 3a (no vault needed, only its logins): records what was pushed and merges what came into
+/// `pak`'s book and a set of changes. Linear in the records and the logins.
+#[allow(clippy::too_many_arguments)]
+pub fn merge<L: LocalItems + ?Sized>(
+    local: &L,
+    pak: &mut PakState,
+    never: Vec<String>,
+    acc: &AccountId,
+    out: Outgoing,
+    ex: Exchanged,
+    hlc: &mut Hlc,
+    now_ms: i64,
+) -> SResult<Merged> {
     let mut report = PakReport { frozen: ex.frozen, full: ex.full, ..Default::default() };
     let mut incoming: Vec<Pulled> = ex.pulled;
     for (p, res) in out.pend.into_iter().zip(ex.results) {
@@ -549,22 +741,12 @@ pub fn finish(
             }
         }
     }
-    let mut ch = Changes::default();
-    let never: Vec<String> = store.never_save_list()?;
+    let mut w = Work::new(local, &pak.book);
     let mut never_now = never.clone();
     for r in &incoming {
-        if merge_one(vault, pak, acc, r, &mut ch, &mut never_now, hlc, now_ms, &mut report)? {
+        if merge_one(&mut w, pak, acc, r, &mut never_now, hlc, now_ms, &mut report)? {
             report.pulled += 1;
         }
-    }
-    // The never-save list first (idempotent), then the vault with the bookkeeping.
-    for o in never_now.iter().filter(|o| !never.contains(o)) {
-        store.never_save_add(o, now_ms)?;
-        report.never_save = true;
-    }
-    for o in never.iter().filter(|o| !never_now.contains(o)) {
-        store.never_save_remove(o)?;
-        report.never_save = true;
     }
     pak.book.previous.retain(|p| p.until > now_ms);
     // Everything pulled was merged (a freeze stops only the writes).
@@ -579,11 +761,40 @@ pub fn finish(
         }
     }
     pak.book.primed = true;
+    let ch = w.ch;
     report.passwords = !ch.puts.is_empty() || !ch.removes.is_empty();
     report.addresses = !ch.address_puts.is_empty() || !ch.address_removes.is_empty();
+    Ok(Merged { ch, never_before: never, never_now, report, now_ms })
+}
+
+/// Step 3b (vault open): the never-save list first (idempotent), then one vault write with the
+/// changes and `pak` (the book [`merge`] updated).
+pub fn apply(
+    vault: &mut Vault,
+    pak: &PakState,
+    store: &Store,
+    merged: Merged,
+    wrapper: &dyn KeyWrapper,
+) -> SResult<PakReport> {
+    let Merged { ch, never_before, never_now, mut report, now_ms } = merged;
+    for o in never_now.iter().filter(|o| !never_before.contains(o)) {
+        store.never_save_add(o, now_ms)?;
+        report.never_save = true;
+    }
+    for o in never_before.iter().filter(|o| !never_now.contains(o)) {
+        store.never_save_remove(o)?;
+        report.never_save = true;
+    }
     let part = VaultSync { state: pak.to_bytes(), dirty: Vec::new() };
     let skipped = vault
-        .sync_apply(ch.puts, &ch.removes, ch.address_puts, &ch.address_removes, part, wrapper)
+        .sync_apply(
+            ch.puts.into_values().collect(),
+            &ch.removes.into_iter().collect::<Vec<_>>(),
+            ch.address_puts.into_values().collect(),
+            &ch.address_removes.into_iter().collect::<Vec<_>>(),
+            part,
+            wrapper,
+        )
         .map_err(|e| SyncFail::Local(e.to_string()))?;
     report.skipped += skipped.len();
     Ok(report)
@@ -593,11 +804,10 @@ pub fn finish(
 /// version than the one applied).
 #[allow(clippy::too_many_arguments)]
 fn merge_one(
-    vault: &Vault,
+    w: &mut Work<'_>,
     pak: &mut PakState,
     acc: &AccountId,
     r: &Pulled,
-    ch: &mut Changes,
     never: &mut Vec<String>,
     hlc: &mut Hlc,
     now_ms: i64,
@@ -613,36 +823,37 @@ fn merge_one(
         // A newer passwords key than ours: the directories must be followed first.
         return Err(SyncFail::Keys(KeyError::Dir(DirError::Gap)));
     };
-    let keys = envelope::collection_keys(root, acc, c, env.e);
+    let keys =
+        w.keys.entry((c, env.e)).or_insert_with(|| envelope::collection_keys(root, acc, c, env.e).into()).clone();
     let mut plain = envelope::open_record(&keys.ck, acc, env).map_err(|_| alarm())?;
     let rid = unb64(&env.id)?;
     let bucket = unb64(&env.ct).map(|ct| ct.len().saturating_sub(16)).unwrap_or(0);
     let nk = if plain.deleted {
         // A tombstone names its natural key; one from an older client is found by its record id.
-        let known = pak.book.items.iter().find(|(k, i)| k.starts_with(&format!("{c}/")) && i.rid == env.id);
-        let local: Vec<String> = match c {
-            "passwords" => vault.entries().iter().chain(ch.puts.iter()).map(|e| e.id.clone()).collect(),
-            "addresses" => vault.addresses().iter().chain(ch.address_puts.iter()).map(|a| a.id.clone()).collect(),
-            _ => never.clone(),
-        };
         let named = plain.data.get("nk").and_then(Value::as_str).map(str::to_string);
-        match (named, known) {
-            (Some(n), _) => {
+        match named {
+            Some(n) => {
                 if envelope::record_id(&keys.ik, n.as_bytes()).as_slice() != rid.as_slice() {
                     return Err(alarm());
                 }
                 n
             }
-            (None, Some((k, _))) => k[c.len() + 1..].to_string(),
-            (None, None) => {
-                match local
-                    .into_iter()
-                    .find(|n| envelope::record_id(&keys.ik, n.as_bytes()).as_slice() == rid.as_slice())
-                {
-                    Some(n) => n,
-                    None => return Ok(false),
+            None => match w.known(&pak.book, c, &env.id) {
+                Some(k) => k,
+                None => {
+                    let found = match c {
+                        "passwords" | "addresses" => w.local_named(c, env.e, &keys.ik, &rid),
+                        _ => never
+                            .iter()
+                            .find(|n| envelope::record_id(&keys.ik, n.as_bytes()).as_slice() == rid.as_slice())
+                            .cloned(),
+                    };
+                    match found {
+                        Some(n) => n,
+                        None => return Ok(false),
+                    }
                 }
-            }
+            },
         }
     } else {
         let nk = match c {
@@ -671,6 +882,7 @@ fn merge_one(
                     // The same version under a new id (a rekey): follow it.
                     i.seq = r.seq;
                     i.rid = env.id.clone();
+                    w.book_rid.insert((c, env.id.clone()), k.clone());
                 }
             }
             return Ok(false);
@@ -680,7 +892,7 @@ fn merge_one(
     let mut stamp = item.as_ref().map_or(0, |i| i.stamp);
     match c {
         "passwords" => {
-            let local = ch.current(vault, &nk).cloned();
+            let local = w.current(&nk).cloned();
             let changed_here = match (&local, &item) {
                 (Some(l), Some(i)) => i.deleted || l.updated != i.stamp,
                 (Some(_), None) => true,
@@ -691,7 +903,7 @@ fn merge_one(
                 match local {
                     Some(l) if !changed_here => {
                         keep_previous(&mut pak.book, &l, now_ms);
-                        ch.remove(&nk);
+                        w.remove(&nk);
                     }
                     // Edited here meanwhile: the edit wins over the deletion (pushed next).
                     _ => {}
@@ -711,21 +923,7 @@ fn merge_one(
                         // A login new here for a site and user name this vault already has (saved
                         // on two devices): one login on every device, under the smaller id, with
                         // the newer content; the other id is deleted everywhere.
-                        let twin = if item.is_none() {
-                            vault
-                                .entries()
-                                .iter()
-                                .chain(ch.puts.iter())
-                                .find(|e| {
-                                    e.id != nk
-                                        && e.origin == remote.origin
-                                        && e.username == remote.username
-                                        && !ch.removes.contains(&e.id)
-                                })
-                                .cloned()
-                        } else {
-                            None
-                        };
+                        let twin = if item.is_none() { w.twin(&nk, &remote) } else { None };
                         if let Some(t) = twin {
                             let keep = if nk < t.id { nk.clone() } else { t.id.clone() };
                             let remote_won = newer(&remote, &t);
@@ -736,13 +934,13 @@ fn merge_one(
                             }
                             stamp = if keep == nk && remote_won { win.updated } else { 0 };
                             if keep != t.id {
-                                ch.remove(&t.id);
+                                w.remove(&t.id);
                             }
-                            ch.put(Entry { id: keep, created, ..win });
+                            w.put(Entry { id: keep, created, ..win });
                         } else {
                             // New here (or deleted here and edited there: the edit wins).
                             stamp = remote.updated;
-                            ch.put(remote);
+                            w.put(remote);
                         }
                     }
                     Some(l) => {
@@ -752,7 +950,7 @@ fn merge_one(
                                 keep_previous(&mut pak.book, &l, now_ms);
                             }
                             stamp = remote.updated;
-                            ch.put(remote);
+                            w.put(remote);
                         } else if !same_login(&l, &remote) {
                             // The local edit is newer: kept (and pushed next); the remote one is
                             // the previous version.
@@ -763,7 +961,7 @@ fn merge_one(
             }
         }
         "addresses" => {
-            let local = ch.current_address(vault, &nk).cloned();
+            let local = w.current_address(&nk).cloned();
             let changed_here = match (&local, &item) {
                 (Some(l), Some(i)) => i.deleted || l.updated != i.stamp,
                 (Some(_), None) => true,
@@ -773,7 +971,7 @@ fn merge_one(
             if plain.deleted {
                 // Edited here meanwhile: the edit wins over the deletion (pushed next).
                 if local.is_some() && !changed_here {
-                    ch.remove_address(&nk);
+                    w.remove_address(&nk);
                 }
             } else {
                 let data = std::mem::take(&mut plain.data);
@@ -798,7 +996,7 @@ fn merge_one(
                 };
                 if remote_wins {
                     stamp = remote.updated;
-                    ch.put_address(remote);
+                    w.put_address(remote);
                 }
             }
         }
@@ -821,6 +1019,7 @@ fn merge_one(
             wipe(&mut plain.data);
         }
     }
+    w.book_rid.insert((c, env.id.clone()), k.clone());
     pak.book
         .items
         .insert(k, PakItem { rid: env.id.clone(), seq: r.seq, ver: plain.ver, deleted: plain.deleted, stamp, bucket });

@@ -390,9 +390,9 @@ mod tests {
     fn presets_and_wallpapers() {
         assert_eq!(ua_presets().len(), 10);
         assert!(ua_presets().iter().any(|p| p.id == "chrome-android"));
-        assert!(effective_user_agent(String::new(), false).contains("Mobile Safari"));
-        assert!(effective_user_agent(String::new(), true).contains("Windows NT 10.0"));
-        assert_eq!(effective_user_agent("X/1".into(), true), "X/1");
+        // Android 0.18.0: Default keeps GeckoView's own identity (no override).
+        assert_eq!(effective_user_agent(String::new()), None);
+        assert_eq!(effective_user_agent("X/1".into()).as_deref(), Some("X/1"));
         let w = wallpapers();
         assert_eq!(w.len(), 13);
         assert!(w.iter().all(|w| w.look == "dark" || w.look == "light"));
