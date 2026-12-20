@@ -655,14 +655,21 @@ fn url_rows(conn: &Connection, nk: &str) -> DbResult<Vec<UrlRow>> {
         .prepare("SELECT id, url, title, visit_count, last_visit FROM urls WHERE url = ?1")?
         .query_map([nk], row)?
         .collect::<DbResult<_>>()?;
-    // Then variants of the same page stored under another spelling (the same site, bounded).
-    let host_end = nk.find("://").map(|i| i + 3).and_then(|s| nk[s..].find('/').map(|j| s + j)).unwrap_or(nk.len());
-    let prefix = nk[..host_end].to_ascii_lowercase();
-    let mut st = conn.prepare(
+    // Then variants of the same page stored under another spelling: the same page with query
+    // parameters `history_key` strips (tracking) or a fragment. 0.38.1: these are index ranges
+    // on `url` (the UNIQUE index). 0.22.3–0.38.0 compared `lower(url)` over the whole site,
+    // which no index serves: every call read all of `urls`, twice per pulled history record,
+    // inside the pull's write transaction; with a big history a sync run held browser.db
+    // locked for many minutes and the UI thread waited on it ("Not Responding"). Stored URLs
+    // come from the engine already canonical (lower-case scheme and host, no default port),
+    // so a case-insensitive whole-site match found nothing more.
+    let page = &nk[..nk.find(['?', '#']).unwrap_or(nk.len())];
+    let mut st = conn.prepare_cached(
         "SELECT id, url, title, visit_count, last_visit FROM urls
-         WHERE lower(url) >= ?1 AND lower(url) < ?2 AND url <> ?3 LIMIT 2000",
+         WHERE (url = ?1 OR (url >= ?1 || '?' AND url < ?1 || '@') OR (url >= ?1 || '#' AND url < ?1 || '$'))
+           AND url <> ?2 LIMIT 2000",
     )?;
-    let variants = st.query_map(params![prefix, format!("{prefix}\u{10ffff}"), nk], row)?;
+    let variants = st.query_map(params![page, nk], row)?;
     for v in variants {
         let v = v?;
         if history_key(&v.1).as_deref() == Some(nk) {
@@ -905,7 +912,8 @@ pub fn resolve_visit_devices(conn: &Connection, devices: &[(u16, String)], own_s
 }
 
 pub fn has_unresolved_visits(conn: &Connection) -> DbResult<bool> {
-    conn.query_row("SELECT EXISTS (SELECT 1 FROM visits WHERE device LIKE '#%')", [], |r| r.get(0))
+    // A range (not `LIKE '#%'`) so `visits_device_ts` serves it instead of a scan of every visit.
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM visits WHERE device >= '#' AND device < '$')", [], |r| r.get(0))
 }
 
 // ---- Settings, pins, allowlist, tabs, device names ------------------------------------------------------
@@ -1195,5 +1203,56 @@ mod tests {
         assert_eq!(natural_key("settings", &json!({"key": "proxy"})), None, "a device-local setting never travels");
         assert_eq!(natural_key("settings", &json!({"key": "homepage"})).as_deref(), Some("homepage"));
         assert_eq!(natural_key("tabs", &json!({"device": "d1"})).as_deref(), Some("d1"));
+    }
+
+    /// 0.38.1 (the 0.38.0 hang, seen in the user's dump): the per-record history lookups of a
+    /// pull must use indexes, never read all of `urls` or `visits`.
+    #[test]
+    fn history_lookups_use_indexes() {
+        let s = crate::storage::Store::open_in_memory().unwrap();
+        let c = s.sync_conn();
+        let plan = |sql: &str| -> String {
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let rows = st.query_map([], |r| r.get::<_, String>(3)).unwrap();
+            rows.map(Result::unwrap).collect::<Vec<_>>().join("; ")
+        };
+        let variants = plan(
+            "SELECT id, url, title, visit_count, last_visit FROM urls
+             WHERE (url = 'p' OR (url >= 'p' || '?' AND url < 'p' || '@') OR (url >= 'p' || '#' AND url < 'p' || '$'))
+               AND url <> 'n' LIMIT 2000",
+        );
+        assert!(!variants.contains("SCAN urls"), "{variants}");
+        let devices = plan("SELECT EXISTS (SELECT 1 FROM visits WHERE device >= '#' AND device < '$')");
+        assert!(!devices.contains("SCAN visits"), "{devices}");
+    }
+
+    #[test]
+    fn url_rows_finds_the_page_and_its_variants_only() {
+        let s = crate::storage::Store::open_in_memory().unwrap();
+        for (u, t) in [
+            ("https://example.com/a", 1),
+            ("https://example.com/a?utm_source=x", 2),
+            ("https://example.com/a#top", 3),
+            ("https://example.com/a?id=5", 4),
+            ("https://example.com/ab", 5),
+            ("https://example.com/a/b", 6),
+            ("https://example.com/", 7),
+        ] {
+            s.record_visit(u, "", t).unwrap();
+        }
+        let urls = |nk: &str| -> Vec<String> {
+            let mut v: Vec<String> = url_rows(s.sync_conn(), nk).unwrap().into_iter().map(|r| r.1).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            urls("https://example.com/a"),
+            ["https://example.com/a", "https://example.com/a#top", "https://example.com/a?utm_source=x"]
+        );
+        assert_eq!(urls("https://example.com/a?id=5"), ["https://example.com/a?id=5"]);
+        assert_eq!(urls("https://example.com/"), ["https://example.com/"]);
+        // A page that has no row of its own still finds its stored variant.
+        s.record_visit("https://example.com/c?fbclid=y", "", 8).unwrap();
+        assert_eq!(urls("https://example.com/c"), ["https://example.com/c?fbclid=y"]);
     }
 }

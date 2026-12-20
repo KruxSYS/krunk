@@ -3,6 +3,15 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.38.1 — 2026-12-20
+
+- **Fixed: Krunk could still freeze ("Not Responding") about half a minute after it started,
+  with one core at 100%,** when sync downloaded many history entries (for example after another
+  device synced for the first time) and this device has a large browsing history. For every
+  downloaded page Krunk searched the whole history for other spellings of its address, without
+  an index, while it held the history database. The window had to wait for it, and saving the
+  open tabs failed ("database is locked"). Each lookup now takes a fraction of a millisecond.
+
 ## 0.38.0 — 2026-12-20
 
 - **Fixed: Krunk could freeze ("Not Responding") about half a minute after it started, with one
