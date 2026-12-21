@@ -79,12 +79,36 @@ struct State {
     blob: Vec<u8>,
     /// Why the installed guard is not used (it failed to protect the key).
     fallback: Option<String>,
+    /// Secrets kept for the whole process ([`pin`]), sealed under this key; a rotation seals
+    /// them again under the new one.
+    pinned: Vec<([u8; NONCE_LEN], Vec<u8>)>,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
         self.blob.zeroize();
+        for (_, ct) in &mut self.pinned {
+            ct.zeroize();
+        }
     }
+}
+
+impl State {
+    /// The unprotected key as a cipher (it wipes its copy on drop).
+    fn cipher(&self) -> SealResult<XChaCha20Poly1305> {
+        let mut raw = Zeroizing::new([0u8; KEY_LEN]);
+        self.guard.unprotect(&self.blob, &mut raw).map_err(SealError)?;
+        Ok(XChaCha20Poly1305::new((&*raw).into()))
+    }
+}
+
+fn seal_raw(c: &XChaCha20Poly1305, data: &[u8]) -> SealResult<([u8; NONCE_LEN], Vec<u8>)> {
+    let mut nonce = [0u8; NONCE_LEN];
+    getrandom::fill(&mut nonce).map_err(|_| SealError("no system randomness".into()))?;
+    let ct = c
+        .encrypt(&XNonce::from(nonce), Payload { msg: data, aad: AAD })
+        .map_err(|_| SealError("encryption failed".into()))?;
+    Ok((nonce, ct))
 }
 
 static GUARD: OnceLock<Box<dyn MemGuard>> = OnceLock::new();
@@ -116,7 +140,9 @@ fn new_state() -> State {
                 // A guard that can't give the key back is useless: check it once.
                 let mut back = Zeroizing::new([0u8; KEY_LEN]);
                 match g.unprotect(&blob, &mut back) {
-                    Ok(()) if *back == *key => return State { guard: g.as_ref(), blob, fallback: None },
+                    Ok(()) if *back == *key => {
+                        return State { guard: g.as_ref(), blob, fallback: None, pinned: Vec::new() }
+                    }
                     Ok(()) => return plain_state(&key, Some(format!("{} gave a different key back", g.name()))),
                     Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
                 }
@@ -129,7 +155,7 @@ fn new_state() -> State {
 
 fn plain_state(key: &[u8; KEY_LEN], fallback: Option<String>) -> State {
     static PLAIN: PlainGuard = PlainGuard;
-    State { guard: &PLAIN, blob: key.to_vec(), fallback }
+    State { guard: &PLAIN, blob: key.to_vec(), fallback, pinned: Vec::new() }
 }
 
 /// Runs `f` on the current state, making it first if needed. `batch`: counts an outermost
@@ -169,9 +195,43 @@ pub fn rotate_if_idle() -> bool {
     if LIVE.load(Ordering::SeqCst) != 0 || ACTIVE.load(Ordering::SeqCst) != 0 {
         return false;
     }
-    // The old state is dropped here (its blob wiped; a page guard overwrites its page).
-    *g = Some(new_state());
+    let mut next = new_state();
+    if let Some(old) = g.as_ref() {
+        // The pinned secrets move to the new key (opened only for that).
+        let (Ok(oc), Ok(nc)) = (old.cipher(), next.cipher()) else { return false };
+        for (nonce, ct) in &old.pinned {
+            let Ok(pt) = oc.decrypt(&XNonce::from(*nonce), Payload { msg: ct, aad: AAD }).map(Zeroizing::new) else {
+                return false;
+            };
+            let Ok(sealed) = seal_raw(&nc, &pt) else { return false };
+            next.pinned.push(sealed);
+        }
+    }
+    // The old state is dropped here (its blob and pinned ciphertexts wiped; a page guard
+    // overwrites its page).
+    *g = Some(next);
     true
+}
+
+/// Keeps `data` sealed for the whole process (a long-lived key, such as the browser's IPC key):
+/// it does not hold up a rotation, which seals it again. Returns its handle for [`open_pinned`].
+pub fn pin(data: &[u8]) -> SealResult<usize> {
+    let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
+    let st = g.get_or_insert_with(new_state);
+    let sealed = seal_raw(&st.cipher()?, data)?;
+    st.pinned.push(sealed);
+    Ok(st.pinned.len() - 1)
+}
+
+/// The pinned secret `id`, opened (wiped when dropped).
+pub fn open_pinned(id: usize) -> SealResult<Zeroizing<Vec<u8>>> {
+    with_state(false, |st| {
+        let (nonce, ct) = st.pinned.get(id).ok_or_else(|| SealError("no such pinned secret".into()))?;
+        st.cipher()?
+            .decrypt(&XNonce::from(*nonce), Payload { msg: ct, aad: AAD })
+            .map(Zeroizing::new)
+            .map_err(|_| SealError("a pinned secret failed authentication".into()))
+    })
 }
 
 /// Non-empty sealed values alive right now (diagnostics and tests).

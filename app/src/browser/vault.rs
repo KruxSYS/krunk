@@ -305,8 +305,12 @@ impl Browser {
         // 0.39.0: with nothing sealed left, a fresh memory key: what the vault left in freed
         // memory can't be opened any more. (Secrets that outlive an automatic lock on purpose,
         // or a conversation's generated passwords, keep the key until they go.)
-        if had && memseal::rotate_if_idle() {
-            info!("memory key renewed after the lock");
+        if had {
+            if memseal::rotate_if_idle() {
+                info!("memory key renewed after the lock");
+            } else {
+                info!("memory key kept after the lock ({} sealed values alive)", memseal::live_count());
+            }
         }
         if let Some(w) = self.app() {
             w.kill_timer(VAULT_TIMER);

@@ -3,6 +3,29 @@
 What changed in each Krunk release, newest first. Krunk for Android has its own list:
 `CHANGELOG-android.md`.
 
+## 0.39.0 — 2026-12-21
+
+- **Your passwords stay encrypted in Krunk's memory while the vault is open.** Until now an
+  unlocked vault kept every saved password, note and card number readable in memory, so a memory
+  dump of Krunk (a crash dump, a debugger, the page file) contained them all, together with the
+  key that opens the vault file. Now passwords, notes, card numbers and billing addresses stay
+  encrypted in memory and are decrypted only at the moment they are used (filling a form, Show,
+  Copy, saving, sync), into buffers that are wiped right after. The key for that is protected by
+  Windows (`CryptProtectMemory`): it is held by the system, not in Krunk's memory. Site addresses
+  and user names stay readable, since Krunk needs them to find the right login for a page.
+- **No key to your vault is left in memory.** The key derived from your master password is no
+  longer kept while the vault is open, and nothing of it remains after locking (before, copies of
+  it could survive the lock). When you lock the vault, Krunk also switches to a new memory key,
+  so anything left behind in freed memory can no longer be decrypted.
+- **Logins and passwords cross between Krunk's processes encrypted.** What a page sends to Krunk
+  (a login you sign in with, the master password you type on the passwords page) and what Krunk
+  sends back to it (a fill, a password you reveal) is now encrypted end to end between the page's
+  process and Krunk's main process. The browser engine only ever copies ciphertext, so no
+  leftover plaintext copies remain in its memory.
+- Also kept encrypted in memory: a login waiting for "Save password?", a generated password,
+  the Undo of an automatic save, a card seen at checkout, the last sign-in typed into a site's
+  sign-in dialog and the passwords the AI agent generated.
+
 ## 0.38.1 — 2026-12-20
 
 - **Fixed: Krunk could still freeze ("Not Responding") about half a minute after it started,

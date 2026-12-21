@@ -404,9 +404,9 @@ The design is in README, "VPN (0.14.0)", and `vpn/README.md`. What matters for s
 ### Assets
 | Asset | Where it lives |
 |-------|----------------|
-| Saved logins (origin, username, password, note) | `vault.json`, encrypted. Plaintext exists only in memory while the vault is unlocked, in the UI while an entry is shown or edited, and on the clipboard for at most 30 s after "Copy". |
+| Saved logins (origin, username, password, note) | `vault.json`, encrypted. While the vault is unlocked (0.39.0) passwords, notes, card numbers and billing addresses stay encrypted in memory too (below); origins and usernames are readable in memory. Plaintext exists only at the point of use (a fill, Show, Copy, a save, a sync run) in wiped buffers, in the UI while an entry is shown or edited, and on the clipboard for at most 30 s after "Copy". |
 | Master password | Never stored. It passes once through the passwords page or the unlock prompt to the host, is wiped after the KDF, and is never logged. |
-| Keys (KEK, vault key VK) | KEK is derived on unlock and dropped right away. VK is held in a `Zeroizing` buffer only while unlocked, and is stored only wrapped (KEK, then DPAPI). |
+| Keys (KEK, vault key VK) | KEK is derived on unlock, used to open the vault key and the key-check record, and then kept only encrypted under the memory key (Android's biometric switch reads it; Windows never does). A master-password check opens the key-check record with a freshly derived key. VK is kept encrypted under the memory key while unlocked, and is stored only wrapped (KEK, then DPAPI). Keys are passed by reference, never moved, so no stale copy stays behind. |
 | Unlock state | The host only. The UI never decides whether the vault is unlocked. |
 | Never-save list | `browser.db` (`vault_never`): origins only, no secrets. |
 
@@ -489,9 +489,21 @@ VK  --XChaCha20-Poly1305--> manifest (ordered entry ids + generation)
   its own form, as with any browser.
 - **Weak master passwords.** Argon2id only slows guessing. The setup page shows a strength hint
   and requires at least 8 characters.
-- **Memory hygiene is best effort.** Secrets live in `Zeroizing` buffers and are wiped on drop,
-  including the master password parsed from JSON (`protocol::Secret`) and our copy of each page
-  message. The engine's IPC strings, serde_json's internal scratch buffer for escaped strings,
-  the page's DOM, and clipboard memory (owned by Windows) are outside our control.
+- **Memory (0.39.0).** Vault secrets are sealed in memory under a random per-process *memory key*
+  (`core::memseal`, XChaCha20-Poly1305) and opened only at the point of use, in `Zeroizing`
+  buffers sized so they never grow. On Windows the memory key itself is kept only as a
+  `CryptProtectMemory(CRYPTPROTECTMEMORY_SAME_PROCESS)` blob: the key that protects it is in the
+  kernel, so a dump of Krunk holds neither plaintext secrets nor a key that opens them. Sealed
+  values are wiped when they go, and at every lock the memory key is replaced once nothing sealed
+  is left. Messages between pages and the browser process are HPKE-sealed end to end
+  (`core::ipcseal`): renderers seal everything they send to the browser's key (passed on their
+  command line) and name their own key; fills and reveals are sealed back to it, so the engine's
+  IPC copies are ciphertext. Verified with canary dumps on Windows (0.39.0: no password, note or
+  KEK in the browser process while unlocked or after a lock). Still outside our control: code
+  running inside Krunk (it can use the key like Krunk does), the DOM and script memory of the page
+  being filled and of the passwords page while it shows a secret, the master password typed into
+  the unlock form (in the page's renderer), serde_json's scratch buffer for escaped strings while
+  the vault file is read, and clipboard memory (owned by Windows). Origins and usernames are kept
+  readable on purpose.
 - **Rolling the whole vault file back to an older copy.** This is not detected; it would
   restore older (still encrypted) logins.

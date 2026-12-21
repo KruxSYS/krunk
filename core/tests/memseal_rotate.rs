@@ -5,6 +5,7 @@ use lb_core::memseal::{self, SecretString};
 
 #[test]
 fn rotates_when_idle_and_keeps_working() {
+    let pinned = memseal::pin(b"long-lived key").unwrap();
     let s = SecretString::new("before").unwrap();
     assert!(!memseal::rotate_if_idle(), "a live secret blocks it");
     let copy = s.clone();
@@ -17,4 +18,5 @@ fn rotates_when_idle_and_keeps_working() {
     let t = SecretString::new("after").unwrap();
     assert_eq!(t.reveal().unwrap().as_str(), "after");
     assert!(SecretString::default().reveal().unwrap().is_empty());
+    assert_eq!(&memseal::open_pinned(pinned).unwrap()[..], b"long-lived key", "sealed again, not lost");
 }

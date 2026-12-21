@@ -8,7 +8,7 @@
 
 use cef::*;
 use lb_core::ipcseal;
-use lb_core::memseal::{self, SecretBytes};
+use lb_core::memseal;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -22,7 +22,8 @@ pub(super) const SEALED_TO_PAGE: &str = "lb.sevt";
 const MAX_REPLY_KEYS: usize = 4096;
 
 struct BrowserKey {
-    sk: SecretBytes,
+    /// The private key, pinned under the memory key (`memseal::pin`).
+    sk: usize,
     pk: [u8; 32],
 }
 
@@ -31,7 +32,7 @@ static KEY: OnceLock<Option<BrowserKey>> = OnceLock::new();
 fn browser_key() -> Option<&'static BrowserKey> {
     KEY.get_or_init(|| {
         let (sk, pk) = ipcseal::keypair()?;
-        Some(BrowserKey { sk: SecretBytes::new(sk.as_ref()).ok()?, pk })
+        Some(BrowserKey { sk: memseal::pin(sk.as_ref()).ok()?, pk })
     })
     .as_ref()
 }
@@ -68,13 +69,10 @@ pub(super) fn open_incoming(args: &ListValue, frame_id: &str) -> Option<Zeroizin
         bin.data(Some(&mut data), 0);
     }
     let k = browser_key()?;
-    let opened = memseal::with_key(|mk| {
-        let mut sk = Zeroizing::new([0u8; 32]);
-        mk.open_key(&k.sk, &mut sk).ok()?;
-        ipcseal::open(&sk, &data)
-    })
-    .ok()
-    .flatten();
+    let opened = memseal::open_pinned(k.sk).ok().and_then(|sk| {
+        let sk: &[u8; 32] = sk.as_slice().try_into().ok()?;
+        ipcseal::open(sk, &data)
+    });
     let Some((reply, mut pt)) = opened else {
         crate::log::warning!("a sealed page message did not open (dropped)");
         return None;
