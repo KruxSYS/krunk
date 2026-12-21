@@ -660,7 +660,7 @@ impl KrunkVault {
     /// the biometric switch only: Kotlin encrypts it at once and keeps the result with
     /// `set_bio_blob`.
     pub fn unlock_key(&self) -> VaultResult<Vec<u8>> {
-        self.read(|v| Ok(v.unlock_key().to_vec()))
+        self.read(|v| Ok(v.unlock_key()?.to_vec()))
     }
 
     /// Locks: drops the open vault, which wipes its keys and entries. An unlock that is still
@@ -704,7 +704,7 @@ impl KrunkVault {
                 id: e.id.clone(),
                 origin: e.origin.clone(),
                 username: e.username.clone(),
-                note: e.note.to_string(),
+                note: e.note.reveal().map_err(VaultError::from)?.to_string(),
                 created: e.created,
                 updated: e.updated,
             })
@@ -713,7 +713,11 @@ impl KrunkVault {
 
     /// The password of one entry (the view screen's "Show" and "Copy").
     pub fn reveal(&self, id: String) -> VaultResult<String> {
-        self.read(|v| v.entry(&id).map(|e| e.password.to_string()).ok_or(VaultFfiError::NotFound))
+        self.read(|v| {
+            let e = v.entry(&id).ok_or(VaultFfiError::NotFound)?;
+            // Opened for Kotlin only now (sealed in memory, 0.39.0).
+            Ok(e.password.reveal().map_err(VaultError::from)?.to_string())
+        })
     }
 
     /// Saves a submitted login: new, or the new password of the entry with the same origin and
@@ -787,7 +791,8 @@ impl KrunkVault {
             if core_vault::match_kind(&e.origin, &page_url).is_none() {
                 return Err(VaultFfiError::NotAllowed);
             }
-            Ok(VaultSecret { username: e.username.clone(), password: e.password.to_string() })
+            let password = e.password.reveal().map_err(VaultError::from)?;
+            Ok(VaultSecret { username: e.username.clone(), password: password.to_string() })
         })
     }
 
@@ -797,7 +802,7 @@ impl KrunkVault {
         let password = Zeroizing::new(password);
         self.peek(|v| {
             Ok(match v.for_origin(&url).into_iter().find(|e| e.username == username) {
-                Some(e) if *e.password == *password => SaveDecision::Unchanged,
+                Some(e) if e.password.matches(&password).map_err(VaultError::from)? => SaveDecision::Unchanged,
                 Some(e) => SaveDecision::Update { id: e.id.clone() },
                 None => SaveDecision::New,
             })

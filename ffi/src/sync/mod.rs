@@ -637,16 +637,15 @@ impl Engine {
     }
 
     fn pak(&self) -> Option<PakState> {
-        self.vault.as_ref()?.sync_view(|v| v.sync_part().and_then(|p| PakState::from_bytes(&p.state).ok()))?
+        self.vault.as_ref()?.sync_view(|v| v.sync_part().and_then(|p| PakState::from_bytes(&p.state().ok()?).ok()))?
     }
 
     fn set_pak(&self, p: Option<&PakState>) {
         let Some(vault) = &self.vault else { return };
         let _ = vault.sync_change(|v, w| {
-            let part = p.map(|p| VaultSync {
-                state: p.to_bytes(),
-                dirty: v.sync_part().map(|x| x.dirty.clone()).unwrap_or_default(),
-            });
+            let part = p
+                .map(|p| VaultSync::new(&p.to_bytes(), v.sync_part().map(|x| x.dirty.clone()).unwrap_or_default()))
+                .transpose()?;
             v.set_sync_part(part, w)
         });
     }

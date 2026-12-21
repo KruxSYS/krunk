@@ -620,12 +620,14 @@ fn a_lost_device_key_is_key_lost_and_the_file_stays_as_it_is() {
     v.unlock(s(PW), T0 + 5_000).unwrap();
     assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
 
-    // A key store that fails while saving: the change is refused, the file and the open vault keep
-    // what they had.
+    // 0.39.0: a save writes the wrapped vault key as it was read (it is remade only when the keys
+    // change), so a key store that can't protect right now doesn't stop a save.
     switches.fail_protect.store(true, Ordering::SeqCst);
-    let before = std::fs::read(dir.file()).unwrap();
-    assert!(matches!(v.save_login(s("https://new.example/"), s("u"), s("p"), T0), Err(VaultFfiError::KeyLost { .. })));
-    assert_eq!(std::fs::read(dir.file()).unwrap(), before);
+    let new = v.save_login(s("https://new.example/"), s("u"), s("p"), T0).unwrap();
+    switches.fail_protect.store(false, Ordering::SeqCst);
+    v.lock();
+    v.unlock(s(PW), T0 + 10_000).unwrap();
+    assert_eq!(v.reveal(new).unwrap(), "p");
 }
 
 #[test]
@@ -783,7 +785,7 @@ fn the_exported_constructor_wraps_with_the_foreign_key_wrapper() {
     v.lock();
     let core_view =
         Vault::open(&dir.file(), PW, &Flaky { name: "android-keystore", switches: Arc::default() }).unwrap();
-    assert_eq!(core_view.entries()[0].password.as_str(), "s3cret-one");
+    assert_eq!(core_view.entries()[0].password.reveal().unwrap().as_str(), "s3cret-one");
     assert!(matches!(Vault::open(&dir.file(), PW, &NoWrap), Err(VaultError::Wrap(_))), "not without the device key");
     drop(core_view);
 
@@ -858,10 +860,7 @@ fn generate_the_format_4_fixture() {
     let dir = TestDir::new("gen-f4");
     dir.install(&fixtures().join("vault-format3.json"));
     let mut v = Vault::open(&dir.file(), FIXTURE_PW, &NoWrap).unwrap();
-    let part = VaultSync {
-        state: Zeroizing::new(b"fixture sync state".to_vec()),
-        dirty: vec![s("0123456789abcdef0123456789abcdef")],
-    };
+    let part = VaultSync::new(b"fixture sync state", vec![s("0123456789abcdef0123456789abcdef")]).unwrap();
     v.set_sync_part(Some(part), &NoWrap).unwrap();
     drop(v);
     assert_eq!(json(&dir.file())["format"], 4);
@@ -909,32 +908,37 @@ fn vaults_of_formats_2_3_and_4_keep_everything_this_app_does_not_show() {
 
         // What the core sees after.
         let after = Vault::open(&dir.file(), FIXTURE_PW, &NoWrap).unwrap();
-        let logins: BTreeSet<(&str, &str)> =
-            after.entries().iter().map(|e| (e.username.as_str(), e.password.as_str())).collect();
-        assert_eq!(logins, [("alice", "changed-one"), ("bob", "s3cret-two"), ("carol", "s3cret-three")].into());
-        assert_eq!(after.entry(&alice).unwrap().note.as_str(), "edited on Android");
+        let logins: BTreeSet<(String, String)> =
+            after.entries().iter().map(|e| (e.username.clone(), e.password.reveal().unwrap().to_string())).collect();
+        let want: BTreeSet<(String, String)> =
+            [("alice", "changed-one"), ("bob", "s3cret-two"), ("carol", "s3cret-three")]
+                .iter()
+                .map(|(u, p)| (u.to_string(), p.to_string()))
+                .collect();
+        assert_eq!(logins, want);
+        assert_eq!(after.entry(&alice).unwrap().note.reveal().unwrap().as_str(), "edited on Android");
         let kept = &after.cards()[0];
         assert_eq!(after.cards().len(), 1);
         assert_eq!(
             (
                 &kept.id,
-                kept.number.as_str(),
+                kept.number.reveal().unwrap().as_str(),
                 kept.exp_month,
                 kept.exp_year,
                 &kept.name,
                 &kept.nickname,
-                kept.address.as_str(),
+                kept.address.reveal().unwrap().as_str(),
                 kept.created,
                 kept.updated
             ),
             (
                 &card.id,
-                card.number.as_str(),
+                card.number.reveal().unwrap().as_str(),
                 card.exp_month,
                 card.exp_year,
                 &card.name,
                 &card.nickname,
-                card.address.as_str(),
+                card.address.reveal().unwrap().as_str(),
                 card.created,
                 card.updated
             ),
@@ -944,7 +948,7 @@ fn vaults_of_formats_2_3_and_4_keep_everything_this_app_does_not_show() {
         match (after.sync_part(), &sync) {
             (None, None) => {}
             (Some(now), Some(before)) => {
-                assert_eq!(now.state, before.state, "the sync state");
+                assert_eq!(*now.state().unwrap(), *before.state().unwrap(), "the sync state");
                 // The two entries changed here are queued for sync's next push, after what was
                 // queued already: that is the core's rule for a vault that syncs.
                 let mut queue = before.dirty.clone();
@@ -968,7 +972,10 @@ fn vaults_of_formats_2_3_and_4_keep_everything_this_app_does_not_show() {
             assert_eq!(recovered.entries().len(), 3);
             assert_eq!(recovered.cards().len(), 1);
             assert_eq!(recovered.recovery_created(), recovery);
-            assert_eq!(recovered.sync_part().map(|p| p.state.clone()), sync.as_ref().map(|p| p.state.clone()));
+            assert_eq!(
+                recovered.sync_part().map(|p| p.state().unwrap().to_vec()),
+                sync.as_ref().map(|p| p.state().unwrap().to_vec())
+            );
             drop(recovered);
             assert_eq!(json(&copy.file())["format"], format);
             let reopened = copy.open();
