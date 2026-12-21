@@ -22,7 +22,8 @@
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{OnceLock, RwLock};
 use zeroize::{Zeroize, Zeroizing};
 
 pub const KEY_LEN: usize = 32;
@@ -80,44 +81,50 @@ struct State {
     fallback: Option<String>,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.blob.zeroize();
+    }
+}
+
 static GUARD: OnceLock<Box<dyn MemGuard>> = OnceLock::new();
-static STATE: OnceLock<State> = OnceLock::new();
+static STATE: RwLock<Option<State>> = RwLock::new(None);
+/// Non-empty sealed values alive (see [`rotate_if_idle`]).
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// Outermost `with_key` batches running on any thread (a rotation waits for none).
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
 /// Installs the platform's guard. Call it once at start-up, before anything is sealed; `false`
 /// if a guard was installed already or the memory key exists already (then the call has no
 /// effect). The guard is first used (the key made and protected) at the first seal.
 pub fn install(guard: Box<dyn MemGuard>) -> bool {
-    STATE.get().is_none() && GUARD.set(guard).is_ok()
+    let fresh = STATE.read().map(|s| s.is_none()).unwrap_or(false);
+    fresh && GUARD.set(guard).is_ok()
 }
 
-fn state() -> &'static State {
-    STATE.get_or_init(|| {
-        let mut key = Zeroizing::new([0u8; KEY_LEN]);
-        if getrandom::fill(key.as_mut()).is_err() {
-            // No randomness at all: nothing else in the vault works either. A key of zeros keeps
-            // this total (sealing still fails later on its own nonce).
-            key.zeroize();
-        }
-        if let Some(g) = GUARD.get() {
-            match g.protect(&key) {
-                Ok(blob) => {
-                    // A guard that can't give the key back is useless: check it once.
-                    let mut back = Zeroizing::new([0u8; KEY_LEN]);
-                    match g.unprotect(&blob, &mut back) {
-                        Ok(()) if *back == *key => {
-                            return State { guard: g.as_ref(), blob, fallback: None };
-                        }
-                        Ok(()) => {
-                            return plain_state(&key, Some(format!("{} gave a different key back", g.name())));
-                        }
-                        Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
-                    }
+/// A new memory key, protected by the installed guard (or plain, with the reason).
+fn new_state() -> State {
+    let mut key = Zeroizing::new([0u8; KEY_LEN]);
+    if getrandom::fill(key.as_mut()).is_err() {
+        // No randomness at all: nothing else in the vault works either. A key of zeros keeps
+        // this total (sealing still fails later on its own nonce).
+        key.zeroize();
+    }
+    if let Some(g) = GUARD.get() {
+        match g.protect(&key) {
+            Ok(blob) => {
+                // A guard that can't give the key back is useless: check it once.
+                let mut back = Zeroizing::new([0u8; KEY_LEN]);
+                match g.unprotect(&blob, &mut back) {
+                    Ok(()) if *back == *key => return State { guard: g.as_ref(), blob, fallback: None },
+                    Ok(()) => return plain_state(&key, Some(format!("{} gave a different key back", g.name()))),
+                    Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
                 }
-                Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
             }
+            Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
         }
-        plain_state(&key, None)
-    })
+    }
+    plain_state(&key, None)
 }
 
 fn plain_state(key: &[u8; KEY_LEN], fallback: Option<String>) -> State {
@@ -125,11 +132,51 @@ fn plain_state(key: &[u8; KEY_LEN], fallback: Option<String>) -> State {
     State { guard: &PLAIN, blob: key.to_vec(), fallback }
 }
 
+/// Runs `f` on the current state, making it first if needed. `batch`: counts an outermost
+/// `with_key` as active while the lock is held, so a rotation either sees it or came before.
+fn with_state<R>(batch: bool, f: impl FnOnce(&State) -> R) -> R {
+    {
+        let g = STATE.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(st) = g.as_ref() {
+            if batch {
+                ACTIVE.fetch_add(1, Ordering::SeqCst);
+            }
+            return f(st);
+        }
+    }
+    let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
+    if batch {
+        ACTIVE.fetch_add(1, Ordering::SeqCst);
+    }
+    let st = g.get_or_insert_with(new_state);
+    f(st)
+}
+
 /// The guard in use (it makes the memory key on the first call) and, when the installed one
 /// failed, why.
 pub fn guard_name() -> (&'static str, Option<String>) {
-    let s = state();
-    (s.guard.name(), s.fallback.clone())
+    with_state(false, |s| (s.guard.name(), s.fallback.clone()))
+}
+
+/// Replaces the memory key with a fresh one when no sealed value is alive any more (the vault
+/// was locked and nothing else holds a secret), so anything sealed under the old key that is
+/// still lying in freed memory can't be opened. `true` if it rotated. Called at every lock.
+pub fn rotate_if_idle() -> bool {
+    if LIVE.load(Ordering::SeqCst) != 0 || CURRENT.with(|c| c.borrow().is_some()) {
+        return false;
+    }
+    let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
+    if LIVE.load(Ordering::SeqCst) != 0 || ACTIVE.load(Ordering::SeqCst) != 0 {
+        return false;
+    }
+    // The old state is dropped here (its blob wiped; a page guard overwrites its page).
+    *g = Some(new_state());
+    true
+}
+
+/// Non-empty sealed values alive right now (diagnostics and tests).
+pub fn live_count() -> usize {
+    LIVE.load(Ordering::SeqCst)
 }
 
 /// The memory key, unprotected for one batch of work (see [`with_key`]). Not `Clone`; it lives
@@ -150,6 +197,7 @@ struct Reset;
 impl Drop for Reset {
     fn drop(&mut self) {
         CURRENT.with(|c| c.borrow_mut().take());
+        ACTIVE.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -160,14 +208,15 @@ pub fn with_key<R>(f: impl FnOnce(&MemKey) -> R) -> SealResult<R> {
     if let Some(key) = CURRENT.with(|c| c.borrow().clone()) {
         return Ok(f(&key));
     }
-    let st = state();
     let mut raw = Zeroizing::new([0u8; KEY_LEN]);
-    st.guard.unprotect(&st.blob, &mut raw).map_err(SealError)?;
+    let r = with_state(true, |st| st.guard.unprotect(&st.blob, &mut raw));
+    // From here the batch counts as active; `Reset` ends it (also on an error or unwind).
+    let _reset = Reset;
+    r.map_err(SealError)?;
     // The cipher keeps its own copy of the key and wipes it on drop (the `zeroize` feature).
     let key = std::rc::Rc::new(MemKey { cipher: XChaCha20Poly1305::new((&*raw).into()) });
     raw.zeroize();
     CURRENT.with(|c| *c.borrow_mut() = Some(key.clone()));
-    let _reset = Reset;
     Ok(f(&key))
 }
 
@@ -182,6 +231,7 @@ impl MemKey {
             .cipher
             .encrypt(&XNonce::from(nonce), Payload { msg: data, aad: AAD })
             .map_err(|_| SealError("encryption failed".into()))?;
+        LIVE.fetch_add(1, Ordering::SeqCst);
         Ok(SecretBytes { nonce, ct: ct.into_boxed_slice() })
     }
 
@@ -221,11 +271,31 @@ impl MemKey {
     }
 }
 
-/// Bytes sealed under the memory key. The empty value is kept as nothing (no key needed).
-#[derive(Clone, Default)]
+/// Bytes sealed under the memory key. The empty value is kept as nothing (no key needed). The
+/// ciphertext is wiped when the value goes, so a later key rotation leaves nothing behind that
+/// the current key opens.
+#[derive(Default)]
 pub struct SecretBytes {
     nonce: [u8; NONCE_LEN],
     ct: Box<[u8]>,
+}
+
+impl Clone for SecretBytes {
+    fn clone(&self) -> Self {
+        if !self.ct.is_empty() {
+            LIVE.fetch_add(1, Ordering::SeqCst);
+        }
+        SecretBytes { nonce: self.nonce, ct: self.ct.clone() }
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        if !self.ct.is_empty() {
+            self.ct.zeroize();
+            LIVE.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl SecretBytes {
@@ -387,6 +457,17 @@ mod tests {
         .unwrap();
         assert_eq!(outer, ("inner".to_string(), "again".to_string()));
         assert!(CURRENT.with(|c| c.borrow().is_none()), "cleared after the outer call");
+    }
+
+    #[test]
+    fn rotation_waits_for_live_secrets() {
+        // Other tests run in parallel and keep secrets alive: only the refusal is certain.
+        let s = SecretString::new("kept").unwrap();
+        assert!(live_count() >= 1);
+        assert!(!rotate_if_idle(), "a live secret blocks rotation");
+        assert_eq!(s.reveal().unwrap().as_str(), "kept");
+        let inside = with_key(|_| rotate_if_idle()).unwrap();
+        assert!(!inside, "never inside a batch");
     }
 
     #[test]

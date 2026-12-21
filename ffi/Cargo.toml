@@ -41,3 +41,7 @@ vpn = { path = "../vpn", default-features = false }
 [dev-dependencies]
 # The in-memory sync server for the sync tests (never in the library that ships).
 lb_core = { path = "../core", package = "core", features = ["test-support"] }
+
+[target.'cfg(unix)'.dependencies]
+# The memory key's page (mmap, madvise MADV_DONTDUMP, mlock): src/memguard.rs.
+libc = "0.2"

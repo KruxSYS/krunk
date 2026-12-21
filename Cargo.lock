@@ -2127,6 +2127,7 @@ version = "0.38.1"
 dependencies = [
  "base64ct",
  "core",
+ "libc",
  "psl",
  "serde",
  "serde_json",

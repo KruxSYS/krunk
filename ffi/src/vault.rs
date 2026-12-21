@@ -550,6 +550,8 @@ impl KrunkVault {
     /// is created or read from the key store here.
     #[uniffi::constructor]
     pub fn new(dir: String, wrapper: Arc<dyn VaultKeyWrapper>) -> Arc<Self> {
+        // 0.39.0: the memory key that seals secrets in memory lives on a no-dump page.
+        crate::memguard::install();
         Self::with_wrapper(PathBuf::from(dir), Box::new(ForeignWrapper(wrapper)), KdfParams::default())
     }
 
@@ -670,6 +672,10 @@ impl KrunkVault {
         inner.locks = inner.locks.wrapping_add(1);
         inner.vault = None;
         inner.used_since = false;
+        drop(inner);
+        // 0.39.0: nothing sealed left: a fresh memory key, so what the vault left in freed
+        // memory can't be opened.
+        lb_core::memseal::rotate_if_idle();
     }
 
     /// Changes the vault password (new salt, new keys, every entry sealed again). The biometric

@@ -4,13 +4,15 @@
 //! schema, settings validation, the tab model, the memory policy) stays in `core`, so Android and
 //! Windows behave the same. Kotlin bindings are generated from the built library by
 //! `android/scripts/build-rust.sh` (package `org.krunk.ffi`).
-#![forbid(unsafe_code)]
+// `unsafe` only in `memguard` (the memory key's locked, no-dump page; 0.39.0).
+#![deny(unsafe_code)]
 
 uniffi::setup_scaffolding!();
 
 mod blocker;
 mod downloads;
 mod error;
+mod memguard;
 mod memory;
 mod navmenu;
 mod settings;

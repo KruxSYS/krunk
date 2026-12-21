@@ -297,6 +297,16 @@ impl Browser {
             self.vaults.verifiers.borrow_mut().clear();
             self.vaults.held.borrow_mut().clear();
             self.vaults.offers.borrow_mut().clear();
+            // 0.39.0: nothing sealed should outlive a deliberate lock.
+            self.vaults.generated.borrow_mut().take();
+            self.vaults.auto_saved.borrow_mut().take();
+            self.vaults.pending_card.borrow_mut().take();
+        }
+        // 0.39.0: with nothing sealed left, a fresh memory key: what the vault left in freed
+        // memory can't be opened any more. (Secrets that outlive an automatic lock on purpose,
+        // or a conversation's generated passwords, keep the key until they go.)
+        if had && memseal::rotate_if_idle() {
+            info!("memory key renewed after the lock");
         }
         if let Some(w) = self.app() {
             w.kill_timer(VAULT_TIMER);

@@ -47,7 +47,8 @@ pub fn norm_user(u: &str) -> String {
 /// The memory-only verifier set. 0.39.0: its key is sealed under the memory key
 /// ([`crate::memseal`]), so a dump of the process can't test password guesses against the tags.
 pub struct Verifiers {
-    key: SecretBytes,
+    /// Made at the first `learn` and dropped by `clear` (so a lock can rotate the memory key).
+    key: Option<SecretBytes>,
     tags: HashSet<[u8; 32]>,
 }
 
@@ -60,19 +61,23 @@ impl Default for Verifiers {
 impl Verifiers {
     /// A fresh key from the system's randomness (never derived from the vault's).
     pub fn new() -> Verifiers {
-        let mut key = Zeroizing::new([0u8; 32]);
-        getrandom::fill(key.as_mut()).expect("system randomness");
-        // Without a usable memory key there are no verifiers: `tag` fails, nothing is learnt and
-        // every login counts as unknown (Krunk asks).
-        Verifiers { key: SecretBytes::new(key.as_ref()).unwrap_or_default(), tags: HashSet::new() }
+        Verifiers { key: None, tags: HashSet::new() }
     }
 
-    /// The tag of a login; `None` when the key can't be used.
-    fn tag(&self, site: &str, user: Option<&str>, password: &str) -> Option<[u8; 32]> {
-        if self.key.is_empty() {
-            return None;
+    /// A fresh key from the system's randomness (never derived from the vault's). Without a
+    /// usable memory key there are no verifiers: `tag` fails, nothing is learnt and every login
+    /// counts as unknown (Krunk asks).
+    fn ensure_key(&mut self) {
+        if self.key.is_none() {
+            let mut key = Zeroizing::new([0u8; 32]);
+            getrandom::fill(key.as_mut()).expect("system randomness");
+            self.key = SecretBytes::new(key.as_ref()).ok();
         }
-        let key = self.key.reveal().ok()?;
+    }
+
+    /// The tag of a login; `None` when there is no usable key.
+    fn tag(&self, site: &str, user: Option<&str>, password: &str) -> Option<[u8; 32]> {
+        let key = self.key.as_ref()?.reveal().ok()?;
         let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).expect("any key length");
         // Lengths first: no two different triples give the same input.
         for part in [site, user.unwrap_or("\u{0}any"), password] {
@@ -85,6 +90,7 @@ impl Verifiers {
     /// A login that is in the vault (`origin` as saved).
     pub fn learn(&mut self, origin: &str, username: &str, password: &str) {
         let Some(site) = site_key(origin) else { return };
+        self.ensure_key();
         let u = norm_user(username);
         let (Some(a), Some(b)) = (self.tag(&site, Some(&u), password), self.tag(&site, None, password)) else {
             return;
@@ -96,6 +102,7 @@ impl Verifiers {
     /// Forgets everything (the vault was deleted or replaced, or the user locked it on purpose).
     pub fn clear(&mut self) {
         self.tags.clear();
+        self.key = None;
     }
 
     pub fn is_empty(&self) -> bool {

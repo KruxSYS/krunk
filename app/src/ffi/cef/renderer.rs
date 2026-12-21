@@ -46,9 +46,12 @@ fn browser_key() -> Option<&'static [u8; 32]> {
     .as_ref()
 }
 
+/// A key pair (private, public).
+type KeyPair = (zeroize::Zeroizing<[u8; 32]>, [u8; 32]);
+
 /// This renderer's key pair: the browser seals secret answers to its public key.
-fn own_key() -> Option<&'static (zeroize::Zeroizing<[u8; 32]>, [u8; 32])> {
-    static KEY: std::sync::OnceLock<Option<(zeroize::Zeroizing<[u8; 32]>, [u8; 32])>> = std::sync::OnceLock::new();
+fn own_key() -> Option<&'static KeyPair> {
+    static KEY: std::sync::OnceLock<Option<KeyPair>> = std::sync::OnceLock::new();
     KEY.get_or_init(lb_core::ipcseal::keypair).as_ref()
 }
 

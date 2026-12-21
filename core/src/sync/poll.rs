@@ -119,7 +119,7 @@ mod tests {
                 if t - start < 120_000 {
                     errors += 1;
                     let wait = st.failed(t);
-                    assert!(wait >= TICK_MS && wait <= FAIL_MAX_MS);
+                    assert!((TICK_MS..=FAIL_MAX_MS).contains(&wait));
                 } else {
                     st.ok();
                 }
