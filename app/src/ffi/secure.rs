@@ -5,7 +5,8 @@ use lb_core::vault::KeyWrapper;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HLOCAL, HWND};
 use windows::Win32::Security::Cryptography::{
-    CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    CryptProtectData, CryptProtectMemory, CryptUnprotectData, CryptUnprotectMemory, CRYPTPROTECTMEMORY_SAME_PROCESS,
+    CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
@@ -38,6 +39,38 @@ fn take_blob(out: &CRYPT_INTEGER_BLOB) -> Zeroizing<Vec<u8>> {
         slice.fill(0);
         let _ = LocalFree(Some(HLOCAL(out.pbData as *mut std::ffi::c_void)));
         copy
+    }
+}
+
+/// The guard of the memory key (0.39.0, `lb_core::memseal`): `CryptProtectMemory` with
+/// `CRYPTPROTECTMEMORY_SAME_PROCESS`. Windows keeps the key it encrypts with in the kernel, so a
+/// dump of Krunk's memory has only the protected blob; only this process can turn it back.
+pub struct MemoryGuard;
+
+/// 32 bytes: a multiple of `CRYPTPROTECTMEMORY_BLOCK_SIZE` (16), as the API requires.
+const GUARDED_LEN: u32 = 32;
+
+impl lb_core::memseal::MemGuard for MemoryGuard {
+    fn name(&self) -> &'static str {
+        "CryptProtectMemory"
+    }
+
+    fn protect(&self, key: &[u8; 32]) -> Result<Vec<u8>, String> {
+        let mut blob = key.to_vec();
+        // SAFETY: `blob` is a live, writable 32-byte buffer; the API encrypts it in place.
+        unsafe { CryptProtectMemory(blob.as_mut_ptr().cast(), GUARDED_LEN, CRYPTPROTECTMEMORY_SAME_PROCESS) }
+            .map_err(|e| format!("CryptProtectMemory: {e}"))?;
+        Ok(blob)
+    }
+
+    fn unprotect(&self, blob: &[u8], out: &mut [u8; 32]) -> Result<(), String> {
+        if blob.len() != GUARDED_LEN as usize {
+            return Err("bad blob".into());
+        }
+        out.copy_from_slice(blob);
+        // SAFETY: `out` is a live, writable 32-byte buffer; the API decrypts it in place.
+        unsafe { CryptUnprotectMemory(out.as_mut_ptr().cast(), GUARDED_LEN, CRYPTPROTECTMEMORY_SAME_PROCESS) }
+            .map_err(|e| format!("CryptUnprotectMemory: {e}"))
     }
 }
 
@@ -497,9 +530,20 @@ mod tests {
         assert!(text.contains("\"wrap\": \"dpapi\""));
         assert!(!text.contains("s3cret") && !text.contains("alice"));
         let v = Vault::open(&path, "master password", &Dpapi).unwrap();
-        assert_eq!(v.for_origin("https://a.example/")[0].password.as_str(), "s3cret");
+        assert_eq!(v.for_origin("https://a.example/")[0].password.reveal().unwrap().as_str(), "s3cret");
         assert_eq!(Vault::open(&path, "wrong password!", &Dpapi).unwrap_err(), VaultError::WrongPassword);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_guard_round_trips() {
+        use lb_core::memseal::MemGuard;
+        let key = [9u8; 32];
+        let blob = MemoryGuard.protect(&key).unwrap();
+        assert_ne!(blob, key.to_vec(), "protected, not the key");
+        let mut out = [0u8; 32];
+        MemoryGuard.unprotect(&blob, &mut out).unwrap();
+        assert_eq!(out, key);
     }
 }
 

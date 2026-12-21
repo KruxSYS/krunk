@@ -62,11 +62,11 @@ impl Browser {
     }
 
     /// Posts a reply built by hand (one that carries a secret in a wiped buffer) to window
-    /// `win`'s panel.
-    pub(super) fn post_panel_json(&self, win: WindowId, json: &str) {
+    /// `win`'s panel, sealed to the panel's renderer (0.39.0).
+    pub(super) fn post_panel_secret_json(&self, win: WindowId, json: &str) {
         let view = self.panel.panels.borrow().get(&win).filter(|p| p.ready).map(|p| p.view.clone());
         if let Some(v) = view {
-            v.post_json(json);
+            v.post_secret_json(json);
         }
     }
 

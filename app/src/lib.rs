@@ -70,6 +70,12 @@ fn run() -> Result<i32, String> {
         perf::init(&dirs.root().join("perf.log"));
     }
     info!("Krunk {} starting, data dir {}", env!("CARGO_PKG_VERSION"), dirs.root().display());
+    // 0.39.0: vault secrets stay sealed in memory under a key CryptProtectMemory guards.
+    lb_core::memseal::install(Box::new(ffi::secure::MemoryGuard));
+    match lb_core::memseal::guard_name() {
+        (name, None) => info!("memory key guarded by {name}"),
+        (name, Some(why)) => log::warning!("memory key: {name} (the guard failed: {why})"),
+    }
     if let Some(m) = migration {
         info!("{m}");
     }

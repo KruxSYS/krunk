@@ -77,8 +77,8 @@ struct AgentWin {
     /// When Stop was asked (for the "stopped in N ms" log line).
     stop_at: Option<Instant>,
     /// 0.16.0: the passwords Krunk generated for this conversation's `fill_password` calls, by
-    /// the id of their card in the panel.
-    passwords: Vec<(u32, Zeroizing<String>)>,
+    /// the id of their card in the panel. Sealed in memory (0.39.0).
+    passwords: Vec<(u32, lb_core::memseal::SecretString)>,
     next_password: u32,
 }
 
@@ -452,13 +452,13 @@ impl Browser {
     /// The generated password of card `id` in window `win`'s panel.
     fn agent_password(&self, win: WindowId, id: u32) -> Option<Zeroizing<String>> {
         let wins = self.agent.wins.borrow();
-        wins.get(&win)?.passwords.iter().find(|(n, _)| *n == id).map(|(_, pw)| pw.clone())
+        wins.get(&win)?.passwords.iter().find(|(n, _)| *n == id).and_then(|(_, pw)| pw.reveal().ok())
     }
 
     /// Show on a password card: the value goes to that window's panel only, in a wiped buffer.
     fn agent_password_show(&self, win: WindowId, req_id: Option<u32>, id: u32) {
         match self.agent_password(win, id) {
-            Some(pw) => self.post_panel_json(win, &super::vault::secret_reply(req_id, &pw, None)),
+            Some(pw) => self.post_panel_secret_json(win, &super::vault::secret_reply(req_id, &pw, None)),
             None => self.post_panel(win, &Event::err(req_id, "This password is no longer kept.")),
         }
     }
@@ -467,6 +467,7 @@ impl Browser {
     /// the panel (masked: the event has no value).
     pub(super) fn agent_keep_password(&self, win: WindowId, site: &str, password: Zeroizing<String>, fields: u32) {
         let length = password.chars().count() as u32;
+        let Ok(password) = lb_core::memseal::SecretString::take(password) else { return };
         let id = {
             let mut wins = self.agent.wins.borrow_mut();
             let Some(w) = wins.get_mut(&win) else { return };
@@ -489,7 +490,13 @@ impl Browser {
         let mut out: Vec<Zeroizing<String>> = {
             let wins = self.agent.wins.borrow();
             wins.get(&win)
-                .map(|w| w.passwords.iter().flat_map(|(_, pw)| redact::secret_forms(pw)).collect())
+                .map(|w| {
+                    w.passwords
+                        .iter()
+                        .filter_map(|(_, pw)| pw.reveal().ok())
+                        .flat_map(|pw| redact::secret_forms(&pw))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         if let Some(v) = self.vaults.vault.borrow().as_ref() {

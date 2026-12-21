@@ -15,6 +15,7 @@
 //!   ten in all, for 30 minutes) and decided silently at the next unlock: dropped when it is
 //!   unchanged, offered as an update when it changed.
 
+use crate::memseal::{SecretBytes, SecretString};
 use crate::vault::registrable_domain;
 use hmac::{Hmac, KeyInit, Mac};
 use std::collections::HashSet;
@@ -43,9 +44,10 @@ pub fn norm_user(u: &str) -> String {
     u.trim().to_lowercase()
 }
 
-/// The memory-only verifier set.
+/// The memory-only verifier set. 0.39.0: its key is sealed under the memory key
+/// ([`crate::memseal`]), so a dump of the process can't test password guesses against the tags.
 pub struct Verifiers {
-    key: Zeroizing<[u8; 32]>,
+    key: SecretBytes,
     tags: HashSet<[u8; 32]>,
 }
 
@@ -58,27 +60,35 @@ impl Default for Verifiers {
 impl Verifiers {
     /// A fresh key from the system's randomness (never derived from the vault's).
     pub fn new() -> Verifiers {
-        let mut key = [0u8; 32];
-        getrandom::fill(&mut key).expect("system randomness");
-        Verifiers { key: Zeroizing::new(key), tags: HashSet::new() }
+        let mut key = Zeroizing::new([0u8; 32]);
+        getrandom::fill(key.as_mut()).expect("system randomness");
+        // Without a usable memory key there are no verifiers: `tag` fails, nothing is learnt and
+        // every login counts as unknown (Krunk asks).
+        Verifiers { key: SecretBytes::new(key.as_ref()).unwrap_or_default(), tags: HashSet::new() }
     }
 
-    fn tag(&self, site: &str, user: Option<&str>, password: &str) -> [u8; 32] {
-        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&*self.key).expect("any key length");
+    /// The tag of a login; `None` when the key can't be used.
+    fn tag(&self, site: &str, user: Option<&str>, password: &str) -> Option<[u8; 32]> {
+        if self.key.is_empty() {
+            return None;
+        }
+        let key = self.key.reveal().ok()?;
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).expect("any key length");
         // Lengths first: no two different triples give the same input.
         for part in [site, user.unwrap_or("\u{0}any"), password] {
             mac.update(&(part.len() as u64).to_le_bytes());
             mac.update(part.as_bytes());
         }
-        mac.finalize().into_bytes().into()
+        Some(mac.finalize().into_bytes().into())
     }
 
     /// A login that is in the vault (`origin` as saved).
     pub fn learn(&mut self, origin: &str, username: &str, password: &str) {
         let Some(site) = site_key(origin) else { return };
         let u = norm_user(username);
-        let a = self.tag(&site, Some(&u), password);
-        let b = self.tag(&site, None, password);
+        let (Some(a), Some(b)) = (self.tag(&site, Some(&u), password), self.tag(&site, None, password)) else {
+            return;
+        };
         self.tags.insert(a);
         self.tags.insert(b);
     }
@@ -98,7 +108,7 @@ impl Verifiers {
         let Some(site) = site_key(origin) else { return false };
         let u = norm_user(username);
         let user = if u.is_empty() { None } else { Some(u.as_str()) };
-        self.tags.contains(&self.tag(&site, user, password))
+        self.tag(&site, user, password).is_some_and(|t| self.tags.contains(&t))
     }
 }
 
@@ -115,7 +125,8 @@ pub struct Pending {
     pub origin: String,
     pub tab: u32,
     pub username: String,
-    pub password: Zeroizing<String>,
+    /// Sealed in memory (0.39.0).
+    pub password: SecretString,
     pub at: i64,
 }
 
@@ -130,6 +141,8 @@ impl PendingLogins {
     /// [`MAX_PENDING`]).
     pub fn hold(&mut self, origin: &str, tab: u32, username: &str, password: Zeroizing<String>, now: i64) {
         let Some(site) = site_key(origin) else { return };
+        // Without a usable memory key the login isn't held (it is decided like any other).
+        let Ok(password) = SecretString::take(password) else { return };
         self.expire(now);
         self.items.retain(|p| p.site != site);
         if self.items.len() >= MAX_PENDING {
@@ -281,14 +294,14 @@ mod tests {
             origin: "https://a.example".into(),
             tab: 1,
             username: "me".into(),
-            password: pw("new"),
+            password: SecretString::new("new").unwrap(),
             at: 0,
         };
         o.add(p, 0);
         assert!(o.has("https://login.a.example/signin", 5) && !o.has("https://b.example", 5));
         assert!(!o.has("https://a.example", PENDING_MS), "expired");
         let got = o.take("https://a.example/x", 5).unwrap();
-        assert_eq!(&*got.password, "new");
+        assert_eq!(&*got.password.reveal().unwrap(), "new");
         assert!(!o.has("https://a.example", 5));
     }
 }

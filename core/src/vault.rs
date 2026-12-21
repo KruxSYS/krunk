@@ -21,11 +21,19 @@
 //! (new key pair) makes the old one useless. Like the master path it needs the same Windows
 //! account (DPAPI).
 //!
-//! The file is JSON with base64 fields. All plaintext secrets live in
-//! `Zeroizing` buffers and are wiped on drop; locking the vault means
-//! dropping the [`Vault`]. Writes go to a temp file that is synced and then
+//! The file is JSON with base64 fields. Writes go to a temp file that is synced and then
 //! renamed over the old one, so the vault is never half-written.
+//!
+//! In memory (0.39.0, [`crate::memseal`]): an unlocked vault keeps passwords, notes, card numbers
+//! and billing addresses, the KEK, the VK and sync's part sealed under the process's memory key;
+//! they are opened only where they are used, into `Zeroizing` buffers. Origins and usernames stay
+//! readable (matching and listing need them). There is no plaintext KEK at all: the password is
+//! checked against the key-check record, and the wrapped VK is written as it was read (both are
+//! remade only when the keys change). A save re-seals only the logins that changed (a cache of
+//! each login's file ciphertext), so it does not open every password. Locking the vault means
+//! dropping the [`Vault`].
 
+use crate::memseal::{self, MemKey, SealError, SecretBytes, SecretString};
 use crate::urlclean::origin_of;
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64ct::{Base64, Encoding};
@@ -117,6 +125,13 @@ impl std::fmt::Display for VaultError {
 }
 
 impl std::error::Error for VaultError {}
+
+/// The memory key failed (its guard): reported like a key-wrapping failure.
+impl From<SealError> for VaultError {
+    fn from(e: SealError) -> Self {
+        VaultError::Wrap(e.to_string())
+    }
+}
 
 pub type VResult<T> = Result<T, VaultError>;
 
@@ -288,13 +303,40 @@ struct Manifest {
 /// What sync keeps inside the vault (PROTOCOL §8), sealed under the vault key: `state` is owned
 /// by `core::sync` (the vault X25519 key, PAK by epoch, the PAK pins), `dirty` lists the entries
 /// changed since sync last pushed them (the PAK queue, so it never sits outside the vault).
-#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+///
+/// 0.39.0: `state` is sealed under the memory key while the vault is open ([`VaultSync::state`]
+/// opens it where sync uses it).
+#[derive(Clone, Default)]
 pub struct VaultSync {
-    #[serde(with = "zeroizing_b64")]
-    pub state: Zeroizing<Vec<u8>>,
-    #[serde(default)]
+    pub state: SecretBytes,
     pub dirty: Vec<String>,
+}
+
+impl VaultSync {
+    pub fn new(state: &[u8], dirty: Vec<String>) -> VResult<VaultSync> {
+        Ok(VaultSync { state: SecretBytes::new(state)?, dirty })
+    }
+
+    /// The state, opened for its use.
+    pub fn state(&self) -> VResult<Zeroizing<Vec<u8>>> {
+        Ok(self.state.reveal()?)
+    }
+}
+
+/// The sync part as the file has it (inside the vault-key seal).
+#[derive(Serialize)]
+struct VaultSyncOut<'a> {
+    state: &'a str,
+    dirty: &'a [String],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultSyncIn {
+    #[serde(with = "zeroizing_b64")]
+    state: Zeroizing<Vec<u8>>,
+    #[serde(default)]
+    dirty: Vec<String>,
 }
 
 impl std::fmt::Debug for VaultSync {
@@ -308,12 +350,8 @@ impl std::fmt::Debug for VaultSync {
 
 mod zeroizing_b64 {
     use base64ct::{Base64, Encoding};
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer};
     use zeroize::Zeroizing;
-
-    pub fn serialize<S: Serializer>(v: &Zeroizing<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&Zeroizing::new(Base64::encode_string(v)))
-    }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Zeroizing<Vec<u8>>, D::Error> {
         let text = Zeroizing::new(String::deserialize(d)?);
@@ -329,14 +367,14 @@ fn sync_hash(sealed: &Sealed) -> String {
 #[derive(Clone)]
 pub struct Card {
     pub id: String,
-    /// Digits only (12–19).
-    pub number: Zeroizing<String>,
+    /// Digits only (12–19); sealed in memory.
+    pub number: SecretString,
     pub exp_month: u8,
     pub exp_year: u16,
     pub name: String,
     pub nickname: String,
-    /// Billing address, free text (optional).
-    pub address: Zeroizing<String>,
+    /// Billing address, free text (optional); sealed in memory.
+    pub address: SecretString,
     pub created: i64,
     pub updated: i64,
 }
@@ -366,12 +404,12 @@ struct CardOut<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CardIn {
-    number: String,
+    number: Zeroizing<String>,
     exp_month: u8,
     exp_year: u16,
     name: String,
     nickname: String,
-    address: String,
+    address: Zeroizing<String>,
     created: i64,
     updated: i64,
 }
@@ -713,15 +751,16 @@ pub fn validate_address(f: &AddressFields) -> VResult<()> {
     Ok(())
 }
 
-/// A decrypted login. Secret fields are wiped on drop.
+/// A login. The password and the note stay sealed in memory ([`SecretString::reveal`] where
+/// they are used); origin and username are readable.
 #[derive(Clone)]
 pub struct Entry {
     pub id: String,
     /// Exact origin (`scheme://host[:port]`) the login belongs to.
     pub origin: String,
     pub username: String,
-    pub password: Zeroizing<String>,
-    pub note: Zeroizing<String>,
+    pub password: SecretString,
+    pub note: SecretString,
     pub created: i64,
     pub updated: i64,
 }
@@ -754,8 +793,8 @@ struct EntryOut<'a> {
 struct EntryIn {
     origin: String,
     username: String,
-    password: String,
-    note: String,
+    password: Zeroizing<String>,
+    note: Zeroizing<String>,
     created: i64,
     updated: i64,
 }
@@ -794,14 +833,53 @@ fn json_err(e: serde_json::Error) -> VaultError {
     VaultError::Corrupt(format!("invalid data ({:?})", e.classify()))
 }
 
-fn derive_kek(password: &str, salt: &[u8], p: KdfParams) -> VResult<Zeroizing<[u8; KEY_LEN]>> {
+/// The KEK of `password`, written into the caller's buffer (no copy of it is left behind).
+fn derive_kek(password: &str, salt: &[u8], p: KdfParams, out: &mut [u8; KEY_LEN]) -> VResult<()> {
     let params = Params::new(p.m_kib, p.t, p.p, Some(KEY_LEN))
         .map_err(|_| VaultError::Corrupt("invalid KDF parameters".into()))?;
-    let mut out = Zeroizing::new([0u8; KEY_LEN]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(password.as_bytes(), salt, out.as_mut())
-        .map_err(|_| VaultError::Corrupt("key derivation failed".into()))?;
-    Ok(out)
+        .hash_password_into(password.as_bytes(), salt, out)
+        .map_err(|_| VaultError::Corrupt("key derivation failed".into()))
+}
+
+/// The key-check record and the wrapped vault key for a KEK and VK (made when the keys are new;
+/// every save writes them as they are).
+fn key_records(kek: &[u8; KEY_LEN], vk: &[u8; KEY_LEN], wrapper: &dyn KeyWrapper) -> VResult<(Sealed, String)> {
+    let check = seal(kek, CHECK_PLAINTEXT, AAD_CHECK)?;
+    let sealed_vk = seal(kek, vk, AAD_VAULT_KEY)?;
+    let mut inner = Zeroizing::new(unb64(&sealed_vk.nonce)?);
+    inner.extend_from_slice(&unb64(&sealed_vk.ct)?);
+    let vault_key = b64(&wrapper.protect(&inner).map_err(VaultError::Wrap)?);
+    Ok((check, vault_key))
+}
+
+/// Whether `password` opens the key-check record.
+fn check_password(password: &str, salt: &[u8], params: KdfParams, check: &Sealed) -> bool {
+    let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+    derive_kek(password, salt, params, &mut kek).is_ok()
+        && open_sealed(&kek, check, AAD_CHECK).is_some_and(|c| c.as_slice() == CHECK_PLAINTEXT)
+}
+
+/// What changes in a login's file record (`sha256` over its fields and the sealed secrets'
+/// ciphertexts): equal means the cached file ciphertext still holds the login as it is.
+fn entry_fingerprint(e: &Entry) -> [u8; 32] {
+    let (pn, pc) = e.password.fingerprint_bytes();
+    let (nn, nc) = e.note.fingerprint_bytes();
+    let created = e.created.to_le_bytes();
+    let updated = e.updated.to_le_bytes();
+    let lens: Vec<u8> =
+        [e.origin.len(), e.username.len(), pc.len(), nc.len()].iter().flat_map(|n| (*n as u64).to_le_bytes()).collect();
+    crate::sync::crypto::sha256(&[
+        &lens,
+        e.origin.as_bytes(),
+        e.username.as_bytes(),
+        &created,
+        &updated,
+        pn,
+        pc,
+        nn,
+        nc,
+    ])
 }
 
 fn cipher(key: &[u8; KEY_LEN]) -> XChaCha20Poly1305 {
@@ -865,21 +943,18 @@ impl RateLimiter {
     }
 }
 
-/// Checks a master password against an unlocked vault's key (see
-/// [`Vault::verifier`]). Wiped on drop.
+/// Checks a master password against an unlocked vault (see [`Vault::verifier`]): the key the
+/// password derives must open the vault's key-check record. Holds no secret.
 #[derive(Clone)]
 pub struct Verifier {
     salt: [u8; SALT_LEN],
     params: KdfParams,
-    kek: Zeroizing<[u8; KEY_LEN]>,
+    check: Sealed,
 }
 
 impl Verifier {
     pub fn verify(&self, password: &str) -> bool {
-        derive_kek(password, &self.salt, self.params).is_ok_and(|k| {
-            // Constant-time comparison of the two derived keys.
-            k.iter().zip(self.kek.iter()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
-        })
+        check_password(password, &self.salt, self.params, &self.check)
     }
 }
 
@@ -1081,8 +1156,16 @@ pub struct Vault {
     path: PathBuf,
     params: KdfParams,
     salt: [u8; SALT_LEN],
-    kek: Zeroizing<[u8; KEY_LEN]>,
-    vk: Zeroizing<[u8; KEY_LEN]>,
+    /// The KEK, sealed under the memory key: only [`Vault::unlock_key`] opens it.
+    kek: SecretBytes,
+    /// The vault key, sealed under the memory key.
+    vk: SecretBytes,
+    /// The file's key-check record and wrapped vault key, written as they are by every save.
+    check: Sealed,
+    vault_key: String,
+    /// Each login's file record as last written or read, by id, with the fingerprint of the
+    /// login it holds ([`entry_fingerprint`]); a save re-seals only the logins that changed.
+    file_cache: std::collections::HashMap<String, ([u8; 32], SealedEntry)>,
     generation: u64,
     pub(crate) entries: Vec<Entry>,
     pub(crate) cards: Vec<Card>,
@@ -1107,19 +1190,29 @@ impl Vault {
             return Err(VaultError::Io("vault already exists".into()));
         }
         let salt = random::<SALT_LEN>()?;
-        let mut vault = Vault {
-            path: path.to_path_buf(),
-            params,
-            salt,
-            kek: derive_kek(password, &salt, params)?,
-            vk: Zeroizing::new(random::<KEY_LEN>()?),
-            generation: 0,
-            entries: Vec::new(),
-            cards: Vec::new(),
-            addresses: Vec::new(),
-            recovery: None,
-            sync: None,
-        };
+        let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+        derive_kek(password, &salt, params, &mut kek)?;
+        let mut vk = Zeroizing::new([0u8; KEY_LEN]);
+        getrandom::fill(vk.as_mut()).map_err(|_| VaultError::Random)?;
+        let (check, vault_key) = key_records(&kek, &vk, wrapper)?;
+        let mut vault = memseal::with_key(|mk| -> VResult<Vault> {
+            Ok(Vault {
+                path: path.to_path_buf(),
+                params,
+                salt,
+                kek: mk.seal_bytes(kek.as_ref())?,
+                vk: mk.seal_bytes(vk.as_ref())?,
+                check,
+                vault_key,
+                file_cache: Default::default(),
+                generation: 0,
+                entries: Vec::new(),
+                cards: Vec::new(),
+                addresses: Vec::new(),
+                recovery: None,
+                sync: None,
+            })
+        })??;
         vault.save(wrapper)?;
         Ok(vault)
     }
@@ -1150,8 +1243,9 @@ impl Vault {
 
     fn open_str(path: &Path, text: &str, password: &str, wrapper: &dyn KeyWrapper) -> VResult<Vault> {
         let (file, params, salt) = Self::parse_file(text, wrapper)?;
-        let kek = derive_kek(password, &salt, params)?;
-        Self::open_parsed(path, file, params, salt, kek, wrapper)
+        let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+        derive_kek(password, &salt, params, &mut kek)?;
+        Self::open_parsed(path, file, params, salt, &kek, wrapper)
     }
 
     /// Unlocks the vault at `path` with the key [`Vault::unlock_key`] gave earlier instead of the
@@ -1160,15 +1254,17 @@ impl Vault {
     pub fn open_with_key(path: &Path, key: &[u8; KEY_LEN], wrapper: &dyn KeyWrapper) -> VResult<Vault> {
         let text = Zeroizing::new(std::fs::read_to_string(path).map_err(|e| VaultError::Io(e.to_string()))?);
         let (file, params, salt) = Self::parse_file(&text, wrapper)?;
-        Self::open_parsed(path, file, params, salt, Zeroizing::new(*key), wrapper)
+        Self::open_parsed(path, file, params, salt, key, wrapper)
     }
 
     /// A copy of the key the master password derives (the KEK), for [`Vault::open_with_key`].
     /// It opens this vault until the master password changes, so the caller must keep it as
     /// carefully as the password: Android stores it only encrypted under a key-store key that
     /// needs the user's biometric authentication for every use. Wiped on drop.
-    pub fn unlock_key(&self) -> Zeroizing<[u8; KEY_LEN]> {
-        self.kek.clone()
+    pub fn unlock_key(&self) -> VResult<Zeroizing<[u8; KEY_LEN]>> {
+        let mut out = Zeroizing::new([0u8; KEY_LEN]);
+        memseal::with_key(|mk| mk.open_key(&self.kek, &mut out))??;
+        Ok(out)
     }
 
     /// The parsed file opened with the key the password derives.
@@ -1177,11 +1273,11 @@ impl Vault {
         file: VaultFile,
         params: KdfParams,
         salt: [u8; SALT_LEN],
-        kek: Zeroizing<[u8; KEY_LEN]>,
+        kek: &[u8; KEY_LEN],
         wrapper: &dyn KeyWrapper,
     ) -> VResult<Vault> {
         // Key check: wrong password (or tampered salt/params) fails here.
-        let check = open_sealed(&kek, &file.check, AAD_CHECK).ok_or(VaultError::WrongPassword)?;
+        let check = open_sealed(kek, &file.check, AAD_CHECK).ok_or(VaultError::WrongPassword)?;
         if check.as_slice() != CHECK_PLAINTEXT {
             return Err(VaultError::WrongPassword);
         }
@@ -1193,26 +1289,29 @@ impl Vault {
         }
         let (nonce, ct) = inner.split_at(NONCE_LEN);
         let sealed_vk = Sealed { nonce: b64(nonce), ct: b64(ct) };
-        let vk_bytes = open_sealed(&kek, &sealed_vk, AAD_VAULT_KEY)
+        let vk_bytes = open_sealed(kek, &sealed_vk, AAD_VAULT_KEY)
             .ok_or_else(|| VaultError::Corrupt("vault key failed authentication".into()))?;
         let mut vk = Zeroizing::new([0u8; KEY_LEN]);
         if vk_bytes.len() != KEY_LEN {
             return Err(VaultError::Corrupt("vault key length".into()));
         }
         vk.copy_from_slice(&vk_bytes);
-        Self::with_keys(path, file, params, salt, kek, vk)
+        drop(vk_bytes);
+        memseal::with_key(|mk| Self::with_keys(mk, path, file, params, salt, kek, &vk))?
     }
 
-    /// The vault from its file once the keys are known: every entry and card authenticated.
+    /// The vault from its file once the keys are known: every entry and card authenticated, the
+    /// secrets sealed under the memory key `mk` as they come out of the file.
     fn with_keys(
+        mk: &MemKey,
         path: &Path,
         file: VaultFile,
         params: KdfParams,
         salt: [u8; SALT_LEN],
-        kek: Zeroizing<[u8; KEY_LEN]>,
-        vk: Zeroizing<[u8; KEY_LEN]>,
+        kek: &[u8; KEY_LEN],
+        vk: &[u8; KEY_LEN],
     ) -> VResult<Vault> {
-        let manifest_bytes = open_sealed(&vk, &file.manifest, AAD_MANIFEST)
+        let manifest_bytes = open_sealed(vk, &file.manifest, AAD_MANIFEST)
             .ok_or_else(|| VaultError::Corrupt("manifest failed authentication".into()))?;
         let manifest: Manifest = serde_json::from_slice(&manifest_bytes).map_err(json_err)?;
         let ids: Vec<&str> = file.entries.iter().map(|e| e.id.as_str()).collect();
@@ -1225,17 +1324,17 @@ impl Vault {
         }
         let mut cards = Vec::with_capacity(file.cards.len());
         for sc in &file.cards {
-            let pt = open_sealed(&vk, &Sealed { nonce: sc.nonce.clone(), ct: sc.ct.clone() }, &card_aad(&sc.id))
+            let pt = open_sealed(vk, &Sealed { nonce: sc.nonce.clone(), ct: sc.ct.clone() }, &card_aad(&sc.id))
                 .ok_or_else(|| VaultError::Corrupt("card failed authentication".into()))?;
             let c: CardIn = serde_json::from_slice(&pt).map_err(json_err)?;
             cards.push(Card {
                 id: sc.id.clone(),
-                number: Zeroizing::new(c.number),
+                number: mk.seal_str(&c.number)?,
                 exp_month: c.exp_month,
                 exp_year: c.exp_year,
                 name: c.name,
                 nickname: c.nickname,
-                address: Zeroizing::new(c.address),
+                address: mk.seal_str(&c.address)?,
                 created: c.created,
                 updated: c.updated,
             });
@@ -1246,26 +1345,29 @@ impl Vault {
         }
         let mut addresses = Vec::with_capacity(file.addresses.len());
         for sa in &file.addresses {
-            let pt = open_sealed(&vk, &Sealed { nonce: sa.nonce.clone(), ct: sa.ct.clone() }, &address_aad(&sa.id))
+            let pt = open_sealed(vk, &Sealed { nonce: sa.nonce.clone(), ct: sa.ct.clone() }, &address_aad(&sa.id))
                 .ok_or_else(|| VaultError::Corrupt("address failed authentication".into()))?;
             let a: AddressIn = serde_json::from_slice(&pt).map_err(json_err)?;
             addresses.push(Address { id: sa.id.clone(), fields: a.fields, created: a.created, updated: a.updated });
         }
 
         let mut entries = Vec::with_capacity(file.entries.len());
-        for se in &file.entries {
-            let pt = open_sealed(&vk, &Sealed { nonce: se.nonce.clone(), ct: se.ct.clone() }, &entry_aad(&se.id))
+        let mut file_cache = std::collections::HashMap::with_capacity(file.entries.len());
+        for se in file.entries {
+            let pt = open_sealed(vk, &Sealed { nonce: se.nonce.clone(), ct: se.ct.clone() }, &entry_aad(&se.id))
                 .ok_or_else(|| VaultError::Corrupt("entry failed authentication".into()))?;
             let e: EntryIn = serde_json::from_slice(&pt).map_err(json_err)?;
-            entries.push(Entry {
+            let entry = Entry {
                 id: se.id.clone(),
                 origin: e.origin,
                 username: e.username,
-                password: Zeroizing::new(e.password),
-                note: Zeroizing::new(e.note),
+                password: mk.seal_str(&e.password)?,
+                note: mk.seal_str(&e.note)?,
                 created: e.created,
                 updated: e.updated,
-            });
+            };
+            file_cache.insert(se.id.clone(), (entry_fingerprint(&entry), se));
+            entries.push(entry);
         }
         let recovery = match &file.recovery {
             Some(r) => Some(Self::recovery_key(r)?),
@@ -1274,9 +1376,10 @@ impl Vault {
         let sync = match (&file.sync, &manifest.sync) {
             (None, None) => None,
             (Some(sealed), Some(hash)) if sync_hash(sealed) == *hash => {
-                let pt = open_sealed(&vk, sealed, AAD_SYNC)
+                let pt = open_sealed(vk, sealed, AAD_SYNC)
                     .ok_or_else(|| VaultError::Corrupt("sync part failed authentication".into()))?;
-                Some(serde_json::from_slice::<VaultSync>(&pt).map_err(json_err)?)
+                let part: VaultSyncIn = serde_json::from_slice(&pt).map_err(json_err)?;
+                Some(VaultSync { state: mk.seal_bytes(&part.state)?, dirty: part.dirty })
             }
             _ => return Err(VaultError::Corrupt("the sync part doesn't match the manifest".into())),
         };
@@ -1284,8 +1387,11 @@ impl Vault {
             path: path.to_path_buf(),
             params,
             salt,
-            kek,
-            vk,
+            kek: mk.seal_bytes(kek)?,
+            vk: mk.seal_bytes(vk)?,
+            check: file.check,
+            vault_key: file.vault_key,
+            file_cache,
             generation: manifest.generation,
             entries,
             cards,
@@ -1293,6 +1399,24 @@ impl Vault {
             recovery,
             sync,
         })
+    }
+
+    /// New keys (a recovered or changed master password): the key check and the wrapped vault
+    /// key are made for them, and the cached file records (sealed under the old vault key) go.
+    fn set_keys(
+        &mut self,
+        mk: &MemKey,
+        kek: &[u8; KEY_LEN],
+        vk: &[u8; KEY_LEN],
+        wrapper: &dyn KeyWrapper,
+    ) -> VResult<()> {
+        let (check, vault_key) = key_records(kek, vk, wrapper)?;
+        self.kek = mk.seal_bytes(kek)?;
+        self.vk = mk.seal_bytes(vk)?;
+        self.check = check;
+        self.vault_key = vault_key;
+        self.file_cache.clear();
+        Ok(())
     }
 
     fn recovery_key(r: &RecoverySlot) -> VResult<RecoveryKey> {
@@ -1335,11 +1459,18 @@ impl Vault {
         };
         let vk = crate::sync::crypto::open_key(&sk, RECOVERY_INFO, &sealed)
             .map_err(|_| VaultError::Corrupt("recovery seal failed authentication".into()))?;
-        // The old KEK is not known: a placeholder until the new password is set below.
-        let mut vault = Self::with_keys(path, file, params, salt, Zeroizing::new([0u8; KEY_LEN]), vk)?;
-        vault.salt = random::<SALT_LEN>()?;
-        vault.kek = derive_kek(new, &vault.salt, vault.params)?;
-        vault.vk = Zeroizing::new(random::<KEY_LEN>()?);
+        let new_salt = random::<SALT_LEN>()?;
+        let mut new_kek = Zeroizing::new([0u8; KEY_LEN]);
+        derive_kek(new, &new_salt, params, &mut new_kek)?;
+        let mut new_vk = Zeroizing::new([0u8; KEY_LEN]);
+        getrandom::fill(new_vk.as_mut()).map_err(|_| VaultError::Random)?;
+        let mut vault = memseal::with_key(|mk| -> VResult<Vault> {
+            // The old KEK is not known: a placeholder until the new keys are put in.
+            let mut vault = Self::with_keys(mk, path, file, params, salt, &[0u8; KEY_LEN], &vk)?;
+            vault.salt = new_salt;
+            vault.set_keys(mk, &new_kek, &new_vk, wrapper)?;
+            Ok(vault)
+        })??;
         vault.save(wrapper)?;
         Ok(vault)
     }
@@ -1380,13 +1511,13 @@ impl Vault {
 
     /// Re-checks the master password (for revealing a password).
     pub fn verify_password(&self, password: &str) -> bool {
-        self.verifier().verify(password)
+        check_password(password, &self.salt, self.params, &self.check)
     }
 
-    /// A `Send` copy of what is needed to check the master password, so the
+    /// A `Send` copy of what is needed to check the master password (no secret in it), so the
     /// slow Argon2 run can happen off the UI thread.
     pub fn verifier(&self) -> Verifier {
-        Verifier { salt: self.salt, params: self.params, kek: self.kek.clone() }
+        Verifier { salt: self.salt, params: self.params, check: self.check.clone() }
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -1456,6 +1587,7 @@ impl Vault {
     ) -> VResult<String> {
         let origin = origin_of(url).ok_or(VaultError::InvalidEntry("origin"))?;
         validate(username, Some(&password), "")?;
+        let password = SecretString::take(password)?;
         let existing = self.entries.iter().position(|e| e.origin == origin && e.username == username);
         let id = match existing {
             Some(i) => {
@@ -1470,7 +1602,7 @@ impl Vault {
                     origin,
                     username: username.to_string(),
                     password,
-                    note: Zeroizing::new(String::new()),
+                    note: SecretString::default(),
                     created: now,
                     updated: now,
                 });
@@ -1497,6 +1629,8 @@ impl Vault {
     ) -> VResult<String> {
         let origin = origin_of(url).ok_or(VaultError::InvalidEntry("origin"))?;
         validate(username, password.as_deref().map(String::as_str), note.as_deref().map_or("", String::as_str))?;
+        let password = password.map(SecretString::take).transpose()?;
+        let note = note.map(SecretString::take).transpose()?;
         let id = match id {
             Some(id) => {
                 let e = self.entries.iter_mut().find(|e| e.id == id).ok_or(VaultError::NotFound)?;
@@ -1541,25 +1675,44 @@ impl Vault {
         self.cards.iter().find(|c| c.id == id)
     }
 
-    pub fn card_summaries(&self) -> Vec<CardSummary> {
-        self.cards
-            .iter()
-            .map(|c| CardSummary {
-                id: c.id.clone(),
-                nickname: c.nickname.clone(),
-                brand: card_brand(&c.number).to_string(),
-                last4: c.number.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect(),
-                exp_month: c.exp_month,
-                exp_year: c.exp_year,
-                name: c.name.clone(),
-                has_address: !c.address.is_empty(),
-            })
-            .collect()
+    /// The cards as listed (each number opened for its brand and last four digits).
+    pub fn card_summaries(&self) -> VResult<Vec<CardSummary>> {
+        if self.cards.is_empty() {
+            return Ok(Vec::new());
+        }
+        memseal::with_key(|mk| {
+            self.cards
+                .iter()
+                .map(|c| {
+                    let number = mk.open_str(&c.number)?;
+                    Ok(CardSummary {
+                        id: c.id.clone(),
+                        nickname: c.nickname.clone(),
+                        brand: card_brand(&number).to_string(),
+                        last4: number.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect(),
+                        exp_month: c.exp_month,
+                        exp_year: c.exp_year,
+                        name: c.name.clone(),
+                        has_address: !c.address.is_empty(),
+                    })
+                })
+                .collect()
+        })?
     }
 
     /// A card with this number is already stored.
-    pub fn has_card_number(&self, number: &str) -> bool {
-        self.cards.iter().any(|c| *c.number == *number)
+    pub fn has_card_number(&self, number: &str) -> VResult<bool> {
+        if self.cards.is_empty() {
+            return Ok(false);
+        }
+        memseal::with_key(|mk| -> VResult<bool> {
+            for c in &self.cards {
+                if c.number.len() == number.len() && *mk.open_str(&c.number)? == *number {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })?
     }
 
     /// Adds (`id` = `None`) or edits a card; `number`/`address` = `None` keep the stored ones.
@@ -1580,14 +1733,28 @@ impl Vault {
         let id = match id {
             Some(id) => {
                 let c = self.cards.iter_mut().find(|c| c.id == id).ok_or(VaultError::NotFound)?;
-                let number_ref = number.as_ref().unwrap_or(&c.number);
-                let address_ref = address.as_ref().unwrap_or(&c.address);
+                let stored_number;
+                let number_ref = match &number {
+                    Some(n) => n,
+                    None => {
+                        stored_number = c.number.reveal()?;
+                        &stored_number
+                    }
+                };
+                let stored_address;
+                let address_ref = match &address {
+                    Some(a) => a,
+                    None => {
+                        stored_address = c.address.reveal()?;
+                        &stored_address
+                    }
+                };
                 validate_card(number_ref, exp_month, exp_year, name, nickname, address_ref)?;
                 if let Some(n) = number {
-                    c.number = n;
+                    c.number = SecretString::take(n)?;
                 }
                 if let Some(a) = address {
-                    c.address = a;
+                    c.address = SecretString::take(a)?;
                 }
                 c.exp_month = exp_month;
                 c.exp_year = exp_year;
@@ -1603,12 +1770,12 @@ impl Vault {
                 let id = random_id()?;
                 self.cards.push(Card {
                     id: id.clone(),
-                    number,
+                    number: SecretString::take(number)?,
                     exp_month,
                     exp_year,
                     name: name.to_string(),
                     nickname: nickname.to_string(),
-                    address,
+                    address: SecretString::take(address)?,
                     created: now,
                     updated: now,
                 });
@@ -1775,11 +1942,15 @@ impl Vault {
         let mut at: std::collections::HashMap<String, usize> =
             self.entries.iter().enumerate().map(|(i, x)| (x.id.clone(), i)).collect();
         let mut skipped = Vec::new();
-        for e in puts {
+        // The checks need the secrets' lengths in characters: one memory-key use for the batch.
+        let valid: Vec<bool> = memseal::with_key(|mk| -> VResult<Vec<bool>> {
+            puts.iter()
+                .map(|e| Ok(validate(&e.username, Some(&mk.open_str(&e.password)?), &mk.open_str(&e.note)?).is_ok()))
+                .collect()
+        })??;
+        for (e, valid) in puts.into_iter().zip(valid) {
             let id_ok = e.id.len() == 32 && e.id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            let ok = id_ok
-                && origin_of(&e.origin).as_deref() == Some(e.origin.as_str())
-                && validate(&e.username, Some(&e.password), &e.note).is_ok();
+            let ok = id_ok && origin_of(&e.origin).as_deref() == Some(e.origin.as_str()) && valid;
             if !ok {
                 skipped.push(e.id.clone());
                 continue;
@@ -1830,67 +2001,90 @@ impl Vault {
             return Err(VaultError::WeakPassword);
         }
         let salt = random::<SALT_LEN>()?;
-        let params = self.params;
-        let kek = derive_kek(new, &salt, params)?;
-        let vk = Zeroizing::new(random::<KEY_LEN>()?);
-        let old_state = (self.salt, self.params, self.kek.clone(), self.vk.clone());
-        self.salt = salt;
-        self.params = params;
-        self.kek = kek;
-        self.vk = vk;
-        if let Err(e) = self.save(wrapper) {
+        let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+        derive_kek(new, &salt, self.params, &mut kek)?;
+        let mut vk = Zeroizing::new([0u8; KEY_LEN]);
+        getrandom::fill(vk.as_mut()).map_err(|_| VaultError::Random)?;
+        let old_state = (
+            self.salt,
+            self.kek.clone(),
+            self.vk.clone(),
+            self.check.clone(),
+            self.vault_key.clone(),
+            self.file_cache.clone(),
+        );
+        let r = memseal::with_key(|mk| -> VResult<()> {
+            self.set_keys(mk, &kek, &vk, wrapper)?;
+            self.salt = salt;
+            self.save_with(mk, wrapper)
+        })
+        .map_err(VaultError::from)
+        .and_then(|r| r);
+        if let Err(e) = r {
             // Keep the in-memory state consistent with the file on disk.
-            (self.salt, self.params, self.kek, self.vk) = old_state;
+            (self.salt, self.kek, self.vk, self.check, self.vault_key, self.file_cache) = old_state;
             return Err(e);
         }
         Ok(())
     }
 
-    /// Encrypts everything with fresh nonces and atomically replaces the file.
+    /// Writes the file atomically: changed logins, the cards, addresses and sync's part sealed
+    /// afresh, unchanged logins as cached.
     pub(crate) fn save(&mut self, wrapper: &dyn KeyWrapper) -> VResult<()> {
-        let generation = self.generation + 1;
-        let check = seal(&self.kek, CHECK_PLAINTEXT, AAD_CHECK)?;
-        let sealed_vk = seal(&self.kek, self.vk.as_ref(), AAD_VAULT_KEY)?;
-        let mut inner = Zeroizing::new(unb64(&sealed_vk.nonce)?);
-        inner.extend_from_slice(&unb64(&sealed_vk.ct)?);
-        let vault_key = b64(&wrapper.protect(&inner).map_err(VaultError::Wrap)?);
+        memseal::with_key(|mk| self.save_with(mk, wrapper))?
+    }
 
+    fn save_with(&mut self, mk: &MemKey, wrapper: &dyn KeyWrapper) -> VResult<()> {
+        let generation = self.generation + 1;
+        let mut vk = Zeroizing::new([0u8; KEY_LEN]);
+        mk.open_key(&self.vk, &mut vk)?;
+        let vk: &[u8; KEY_LEN] = &vk;
+
+        let mut cache = std::collections::HashMap::with_capacity(self.entries.len());
         let mut entries = Vec::with_capacity(self.entries.len());
         for e in &self.entries {
-            let mut pt = Zeroizing::new(Vec::new());
-            serde_json::to_writer(
-                &mut *pt,
-                &EntryOut {
-                    origin: &e.origin,
-                    username: &e.username,
-                    password: &e.password,
-                    note: &e.note,
-                    created: e.created,
-                    updated: e.updated,
-                },
-            )
-            .map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
-            let s = seal(&self.vk, &pt, &entry_aad(&e.id))?;
-            entries.push(SealedEntry { id: e.id.clone(), nonce: s.nonce, ct: s.ct });
+            let fp = entry_fingerprint(e);
+            let sealed = match self.file_cache.get(&e.id) {
+                Some((cached, se)) if *cached == fp && se.id == e.id => se.clone(),
+                _ => {
+                    let password = mk.open_str(&e.password)?;
+                    let note = mk.open_str(&e.note)?;
+                    let pt = json_buffer(
+                        &EntryOut {
+                            origin: &e.origin,
+                            username: &e.username,
+                            password: &password,
+                            note: &note,
+                            created: e.created,
+                            updated: e.updated,
+                        },
+                        e.origin.len() + e.username.len() + password.len() + note.len(),
+                    )?;
+                    let s = seal(vk, &pt, &entry_aad(&e.id))?;
+                    SealedEntry { id: e.id.clone(), nonce: s.nonce, ct: s.ct }
+                }
+            };
+            cache.insert(e.id.clone(), (fp, sealed.clone()));
+            entries.push(sealed);
         }
         let mut cards = Vec::with_capacity(self.cards.len());
         for c in &self.cards {
-            let mut pt = Zeroizing::new(Vec::new());
-            serde_json::to_writer(
-                &mut *pt,
+            let number = mk.open_str(&c.number)?;
+            let address = mk.open_str(&c.address)?;
+            let pt = json_buffer(
                 &CardOut {
-                    number: &c.number,
+                    number: &number,
                     exp_month: c.exp_month,
                     exp_year: c.exp_year,
                     name: &c.name,
                     nickname: &c.nickname,
-                    address: &c.address,
+                    address: &address,
                     created: c.created,
                     updated: c.updated,
                 },
-            )
-            .map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
-            let s = seal(&self.vk, &pt, &card_aad(&c.id))?;
+                number.len() + address.len() + c.name.len() + c.nickname.len(),
+            )?;
+            let s = seal(vk, &pt, &card_aad(&c.id))?;
             cards.push(SealedEntry { id: c.id.clone(), nonce: s.nonce, ct: s.ct });
         }
         let mut addresses = Vec::with_capacity(self.addresses.len());
@@ -1898,14 +2092,16 @@ impl Vault {
             let mut pt = Zeroizing::new(Vec::new());
             serde_json::to_writer(&mut *pt, &AddressOut { fields: &a.fields, created: a.created, updated: a.updated })
                 .map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
-            let s = seal(&self.vk, &pt, &address_aad(&a.id))?;
+            let s = seal(vk, &pt, &address_aad(&a.id))?;
             addresses.push(SealedEntry { id: a.id.clone(), nonce: s.nonce, ct: s.ct });
         }
         let sync = match &self.sync {
             Some(v) => {
-                let pt =
-                    Zeroizing::new(serde_json::to_vec(v).map_err(|_| VaultError::Corrupt("encoding failed".into()))?);
-                Some(seal(&self.vk, &pt, AAD_SYNC)?)
+                let state = mk.open_bytes(&v.state)?;
+                let text = Zeroizing::new(Base64::encode_string(&state));
+                drop(state);
+                let pt = json_buffer(&VaultSyncOut { state: &text, dirty: &v.dirty }, text.len() + 64 * v.dirty.len())?;
+                Some(seal(vk, &pt, AAD_SYNC)?)
             }
             None => None,
         };
@@ -1917,13 +2113,13 @@ impl Vault {
             address_ids: self.addresses.iter().map(|a| a.id.clone()).collect(),
         };
         let manifest = seal(
-            &self.vk,
+            vk,
             &serde_json::to_vec(&manifest).map_err(|_| VaultError::Corrupt("encoding failed".into()))?,
             AAD_MANIFEST,
         )?;
         let recovery = match &self.recovery {
             Some(r) => {
-                let sealed = crate::sync::crypto::seal(&r.public, RECOVERY_INFO, self.vk.as_ref())
+                let sealed = crate::sync::crypto::seal(&r.public, RECOVERY_INFO, vk)
                     .map_err(|_| VaultError::Corrupt("recovery key".into()))?;
                 let mut inner = Zeroizing::new(sealed.enc.to_vec());
                 inner.extend_from_slice(&sealed.ct);
@@ -1950,8 +2146,8 @@ impl Vault {
             },
             kdf: KdfRecord { alg: "argon2id".into(), params: self.params, salt: b64(&self.salt) },
             wrap: wrapper.name().into(),
-            check,
-            vault_key,
+            check: self.check.clone(),
+            vault_key: self.vault_key.clone(),
             manifest,
             entries,
             cards,
@@ -1962,8 +2158,17 @@ impl Vault {
         let json = serde_json::to_vec_pretty(&file).map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
         write_atomic(&self.path, &json).map_err(|e| VaultError::Io(e.to_string()))?;
         self.generation = generation;
+        self.file_cache = cache;
         Ok(())
     }
+}
+
+/// `value` as JSON in a wiped buffer big enough for any escaping of `text_len` bytes of strings
+/// (`\uXXXX` is six bytes per byte), so it never grows and leaves a copy in freed memory.
+fn json_buffer<T: Serialize>(value: &T, text_len: usize) -> VResult<Zeroizing<Vec<u8>>> {
+    let mut pt = Zeroizing::new(Vec::with_capacity(text_len * 6 + 256));
+    serde_json::to_writer(&mut *pt, value).map_err(|_| VaultError::Corrupt("encoding failed".into()))?;
+    Ok(pt)
 }
 
 impl Drop for Vault {
@@ -2077,8 +2282,11 @@ mod tests {
         let dir = TestDir::new("addresses");
         let mut v = fast_vault(&dir);
         // Format 4 (a sync part) without addresses: no address key in the file.
-        v.set_sync_part(Some(VaultSync { state: z("state").as_bytes().to_vec().into(), dirty: vec![] }), &NoWrap)
-            .unwrap();
+        v.set_sync_part(
+            Some(VaultSync { state: SecretBytes::new(z("state").as_bytes()).unwrap(), dirty: vec![] }),
+            &NoWrap,
+        )
+        .unwrap();
         let before = std::fs::read_to_string(dir.file()).unwrap();
         assert!(before.contains("\"format\": 4") && !before.contains("addresses") && !before.contains("addressIds"));
         let id = v.save_address(None, ann(), 10, &NoWrap).unwrap();
@@ -2231,7 +2439,7 @@ mod tests {
         // Forgotten password: the phrase opens it with a new one.
         let v = Vault::recover(&dir.file(), &phrase(0x42), "a brand new master", &NoWrap).unwrap();
         assert_eq!(v.entries().len(), 2);
-        assert_eq!(v.entries()[0].password.as_str(), SECRET);
+        assert_eq!(v.entries()[0].password.reveal().unwrap().as_str(), SECRET);
         assert_eq!(v.cards().len(), 1);
         assert_eq!(v.recovery_created(), Some(77), "the phrase stays");
         drop(v);
@@ -2381,20 +2589,20 @@ mod tests {
         let after = std::fs::read_to_string(dir.file()).unwrap();
         assert!(after.contains("\"format\": 2") && after.contains("\"cards\""), "format 2 once a card exists");
         assert!(!after.contains("4111") && !after.contains("Alice"), "nothing in clear");
-        let s = &v.card_summaries()[0];
+        let s = &v.card_summaries().unwrap()[0];
         assert_eq!(
             (s.brand.as_str(), s.last4.as_str(), s.exp_month, s.exp_year, s.nickname.as_str(), s.has_address),
             ("Visa", "1111", 12, 2030, "Visa work", true)
         );
-        assert!(v.has_card_number("4111111111111111") && !v.has_card_number("5500000000000004"));
+        assert!(v.has_card_number("4111111111111111").unwrap() && !v.has_card_number("5500000000000004").unwrap());
         drop(v);
         let mut v2 = Vault::open(&dir.file(), PW, &NoWrap).unwrap();
         assert_eq!(v2.cards().len(), 1);
-        assert_eq!(*v2.card(&id).unwrap().number, "4111111111111111");
-        assert_eq!(*v2.card(&id).unwrap().address, "1 Main St");
+        assert_eq!(*v2.card(&id).unwrap().number.reveal().unwrap(), "4111111111111111");
+        assert_eq!(*v2.card(&id).unwrap().address.reveal().unwrap(), "1 Main St");
         // Edit keeps the number and address when they are not given.
         v2.save_card(Some(&id), None, 1, 2031, "Alice E.", "Visa", None, 6, &NoWrap).unwrap();
-        assert_eq!((*v2.card(&id).unwrap().number).as_str(), "4111111111111111");
+        assert_eq!(v2.card(&id).unwrap().number.reveal().unwrap().as_str(), "4111111111111111");
         assert_eq!(v2.card(&id).unwrap().exp_year, 2031);
         assert_eq!(v2.entries().len(), 2, "logins untouched");
         v2.delete_card(&id, &NoWrap).unwrap();
@@ -2421,7 +2629,7 @@ mod tests {
         let e = v.entry(&id).unwrap();
         assert_eq!(e.origin, "https://bank.example");
         assert_eq!(e.username, "alice");
-        assert_eq!(e.password.as_str(), SECRET);
+        assert_eq!(e.password.reveal().unwrap().as_str(), SECRET);
         let text = std::fs::read_to_string(dir.file()).unwrap();
         assert!(text.contains("\"m_kib\": 65536"), "parameters stored with the vault");
     }
@@ -2540,18 +2748,54 @@ mod tests {
         // Same plaintext twice must still give different nonces/ciphertexts.
         v.save_login("https://c.example/", "same", z("same"), 3, &NoWrap).unwrap();
         v.save_login("https://d.example/", "same", z("same"), 3, &NoWrap).unwrap();
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..5 {
-            v.save(&NoWrap).unwrap();
+        // 0.39.0: unchanged records are written as they are (the same nonce with the same
+        // ciphertext, which is no reuse); a nonce never seals two different ciphertexts, and every
+        // changed record and every manifest gets a fresh one.
+        let mut by_nonce: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut manifests = std::collections::HashSet::new();
+        let mut entry_nonces = std::collections::HashSet::new();
+        for i in 0..5 {
+            v.save_login("https://c.example/", "same", z(&format!("changed {i}")), 4 + i, &NoWrap).unwrap();
             let f: VaultFile = serde_json::from_slice(&std::fs::read(dir.file()).unwrap()).unwrap();
-            let all =
-                f.entries.iter().map(|e| e.nonce.clone()).chain([f.check.nonce, f.manifest.nonce]).collect::<Vec<_>>();
-            for n in all {
+            let all = f
+                .entries
+                .iter()
+                .map(|e| (e.nonce.clone(), e.ct.clone()))
+                .chain([(f.check.nonce, f.check.ct), (f.manifest.nonce.clone(), f.manifest.ct)])
+                .collect::<Vec<_>>();
+            for (n, ct) in all {
                 assert_eq!(Base64::decode_vec(&n).unwrap().len(), NONCE_LEN);
-                assert!(seen.insert(n), "nonce reused");
+                let prev = by_nonce.entry(n).or_insert_with(|| ct.clone());
+                assert_eq!(*prev, ct, "a nonce sealed two different ciphertexts");
             }
+            assert!(manifests.insert(f.manifest.nonce), "fresh manifest nonce");
+            entry_nonces.extend(f.entries.iter().map(|e| e.nonce.clone()));
         }
-        assert_eq!(seen.len(), 5 * 6);
+        // fast_vault's two logins and d.example unchanged, c.example sealed afresh 5 times.
+        assert_eq!(entry_nonces.len(), 3 + 5);
+    }
+
+    #[test]
+    fn unlocked_secrets_stay_sealed_in_memory() {
+        let dir = TestDir::new("sealed-mem");
+        fast_vault(&dir);
+        let v = Vault::open(&dir.file(), PW, &NoWrap).unwrap();
+        let e = &v.for_origin("https://bank.example/")[0];
+        let (_, ct) = e.password.fingerprint_bytes();
+        assert!(!ct.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()), "no plaintext password in the entry");
+        assert_eq!(e.password.reveal().unwrap().as_str(), SECRET);
+        // The KEK is not kept in the clear: the verifier works from the key-check record.
+        assert!(v.verifier().verify(PW));
+        assert!(!v.verifier().verify("not the password"));
+        // A save after a change re-seals only that login; reopening gives every secret back.
+        let id = e.id.clone();
+        let mut v = v;
+        v.upsert(Some(&id), "https://bank.example/", "alice", None, Some(z("a note")), 9, &NoWrap).unwrap();
+        let again = Vault::open(&dir.file(), PW, &NoWrap).unwrap();
+        let a = &again.for_origin("https://bank.example/")[0];
+        assert_eq!(a.password.reveal().unwrap().as_str(), SECRET);
+        assert_eq!(a.note.reveal().unwrap().as_str(), "a note");
+        assert_eq!(again.for_origin("https://mail.example:8443/")[0].password.reveal().unwrap().as_str(), "p2");
     }
 
     #[test]
@@ -2573,7 +2817,7 @@ mod tests {
         assert_eq!(Vault::open(&dir.file(), PW, &NoWrap).unwrap_err(), VaultError::WrongPassword);
         let v = Vault::open(&dir.file(), "new password 123", &NoWrap).unwrap();
         assert_eq!(v.entries().len(), 2);
-        assert_eq!(v.for_origin("https://bank.example/other")[0].password.as_str(), SECRET);
+        assert_eq!(v.for_origin("https://bank.example/other")[0].password.reveal().unwrap().as_str(), SECRET);
         assert!(v.verify_password("new password 123"));
         assert!(!v.verify_password(PW));
     }
@@ -2598,13 +2842,13 @@ mod tests {
         // Saving the same origin+username updates instead of duplicating.
         let id = v.save_login("https://bank.example/", "alice", z("rotated"), 5, &NoWrap).unwrap();
         assert_eq!(v.entries().len(), 2);
-        assert_eq!(v.entry(&id).unwrap().password.as_str(), "rotated");
+        assert_eq!(v.entry(&id).unwrap().password.reveal().unwrap().as_str(), "rotated");
         v.upsert(Some(&id), "https://bank.example/", "alice2", None, Some(z("note")), 6, &NoWrap).unwrap();
-        assert_eq!(v.entry(&id).unwrap().password.as_str(), "rotated", "None keeps password");
-        assert_eq!(v.entry(&id).unwrap().note.as_str(), "note");
+        assert_eq!(v.entry(&id).unwrap().password.reveal().unwrap().as_str(), "rotated", "None keeps password");
+        assert_eq!(v.entry(&id).unwrap().note.reveal().unwrap().as_str(), "note");
         // Editing without a note (the page sends null when the field is left empty) keeps it.
         v.upsert(Some(&id), "https://bank.example/", "alice3", None, None, 7, &NoWrap).unwrap();
-        assert_eq!(v.entry(&id).unwrap().note.as_str(), "note", "None keeps note");
+        assert_eq!(v.entry(&id).unwrap().note.reveal().unwrap().as_str(), "note", "None keeps note");
         assert_eq!(v.entry(&id).unwrap().username, "alice3");
         assert!(v.upsert(None, "not a url", "x", Some(z("p")), None, 7, &NoWrap).is_err());
         assert!(v.upsert(None, "https://x.example/", "x", Some(z("")), None, 7, &NoWrap).is_err());
@@ -2840,7 +3084,7 @@ mod tests {
         // The old vault still opens with the old password and its data.
         drop(v);
         let v = Vault::open(&dir.file(), PW, &XorWrap).unwrap();
-        assert_eq!(v.for_origin("https://a.example/")[0].password.as_str(), SECRET);
+        assert_eq!(v.for_origin("https://a.example/")[0].password.reveal().unwrap().as_str(), SECRET);
         assert!(Vault::open(&dir.file(), "new password 1", &XorWrap).is_err());
     }
 
@@ -2902,12 +3146,12 @@ mod tests {
     fn the_unlock_key_reopens_the_vault_until_the_password_changes() {
         let dir = TestDir::new("unlock-key");
         let mut v = fast_vault(&dir);
-        let key = v.unlock_key();
+        let key = v.unlock_key().unwrap();
         let again = Vault::open_with_key(&dir.file(), &key, &NoWrap).unwrap();
         assert_eq!(again.entries().len(), 2);
-        assert_eq!(again.for_origin("https://bank.example/")[0].password.as_str(), SECRET);
+        assert_eq!(again.for_origin("https://bank.example/")[0].password.reveal().unwrap().as_str(), SECRET);
         assert!(again.verify_password(PW), "the reopened vault has the same key");
-        assert_eq!(*again.unlock_key(), *key);
+        assert_eq!(*again.unlock_key().unwrap(), *key);
         drop(again);
 
         // A wrong key is a wrong password, and leaves the file alone.
@@ -2927,7 +3171,7 @@ mod tests {
         // After a password change the old key no longer opens the vault; the new one does.
         v.change_password(PW, "new password 123", &NoWrap).unwrap();
         assert_eq!(Vault::open_with_key(&dir.file(), &key, &NoWrap).unwrap_err(), VaultError::WrongPassword);
-        let new_key = v.unlock_key();
+        let new_key = v.unlock_key().unwrap();
         assert_ne!(*new_key, *key);
         assert_eq!(Vault::open_with_key(&dir.file(), &new_key, &NoWrap).unwrap().entries().len(), 2);
     }
@@ -2947,7 +3191,7 @@ mod tests {
             }
         }
         let dir = TestDir::new("unlock-key-wrap");
-        let key = fast_vault(&dir).unlock_key();
+        let key = fast_vault(&dir).unlock_key().unwrap();
         assert_eq!(Vault::open_with_key(&dir.file(), &key, &Failing).unwrap_err(), VaultError::Wrap("key gone".into()));
     }
 
@@ -2967,7 +3211,7 @@ mod tests {
     }
 
     fn part(bytes: &[u8]) -> VaultSync {
-        VaultSync { state: Zeroizing::new(bytes.to_vec()), dirty: Vec::new() }
+        VaultSync::new(bytes, Vec::new()).unwrap()
     }
 
     #[test]
@@ -2978,7 +3222,7 @@ mod tests {
             let mut v = Vault::open(&path, FIXTURE_PW, &NoWrap).unwrap();
             let users: Vec<&str> = v.entries().iter().map(|e| e.username.as_str()).collect();
             assert_eq!(users, ["alice", "bob"], "format {f}");
-            assert_eq!(&*v.entries()[0].password, "s3cret-one");
+            assert_eq!(&*v.entries()[0].password.reveal().unwrap(), "s3cret-one");
             assert_eq!(v.cards().len(), usize::from(f >= 2));
             assert_eq!(v.recovery_created().is_some(), f >= 3);
             assert!(v.sync_part().is_none());
@@ -3008,7 +3252,7 @@ mod tests {
         drop(v);
         let mut v = Vault::open(&path, FIXTURE_PW, &NoWrap).unwrap();
         let p = v.sync_part().unwrap().clone();
-        assert_eq!(&*p.state, b"pak state");
+        assert_eq!(&*p.state().unwrap(), b"pak state");
         assert_eq!(p.dirty, vec![alice.clone(), new.clone(), bob.clone()], "each id once, in order");
         assert_eq!(v.recovery_created(), Some(1_793_000_300_000), "the recovery slot stays");
         // Turning sync off removes the part: back to format 3.
@@ -3055,6 +3299,6 @@ mod tests {
         tamper(&dir2, |f| f["sync"] = old["sync"].clone());
         assert!(matches!(Vault::open(&p2, FIXTURE_PW, &NoWrap), Err(VaultError::Corrupt(_))));
         std::fs::write(&path, &good).unwrap();
-        assert_eq!(&*Vault::open(&path, FIXTURE_PW, &NoWrap).unwrap().sync_part().unwrap().state, b"new");
+        assert_eq!(&*Vault::open(&path, FIXTURE_PW, &NoWrap).unwrap().sync_part().unwrap().state().unwrap(), b"new");
     }
 }

@@ -11,6 +11,7 @@ use super::Browser;
 use crate::ffi::cursor;
 use crate::ffi::secure::Dpapi;
 use crate::log::{info, warning};
+use lb_core::memseal::{self, SecretString};
 use lb_core::passgen::FieldAttrs;
 use lb_core::protocol::{FieldKind, FieldRect, PopupContent, PopupKind, PopupRect, SuggestChoice, UnlockPurpose};
 use lb_core::storage::now_ms;
@@ -80,8 +81,8 @@ pub(super) struct SuggestHost {
     unlock_frame: RefCell<Option<Open>>,
     index: RefCell<Option<HintIndex>>,
     tags: RefCell<Option<Vec<String>>>,
-    /// The password the open dropdown offers for a new-password field (0.6.0).
-    generated: RefCell<Option<Zeroizing<String>>>,
+    /// The password the open dropdown offers for a new-password field (0.6.0); sealed (0.39.0).
+    generated: RefCell<Option<SecretString>>,
 }
 
 impl Browser {
@@ -183,7 +184,7 @@ impl Browser {
             address: false,
         });
         let offered = generated.as_ref().map(|g| g.to_string());
-        *self.suggest.generated.borrow_mut() = generated;
+        *self.suggest.generated.borrow_mut() = generated.and_then(|g| SecretString::take(g).ok());
         self.show_popup(
             PopupContent::Suggest {
                 tab_id: tab,
@@ -349,13 +350,13 @@ impl Browser {
             let Some(a) = vault.as_ref().and_then(|v| v.address(address_id)) else { return };
             let Ok(fields) = serde_json::to_string(&a.fields) else { return };
             let fields = Zeroizing::new(fields);
-            let mut m = Zeroizing::new(String::with_capacity(fields.len() + 32));
+            let mut m = super::vault::secret_json(fields.len());
             m.push_str("{\"lbFill\":{\"address\":");
             m.push_str(&fields);
             m.push_str("}}");
             m
         };
-        if view.post_json_to_frame(&o.frame_id, &message) {
+        if view.post_secret_json_to_frame(&o.frame_id, &message) {
             info!("tab {tab}: address filled");
             *self.suggest.quiet.borrow_mut() = Some((o.tab, o.frame_id.clone(), now_ms() + QUIET_AFTER_FILL_MS));
             self.touch_vault();
@@ -369,6 +370,7 @@ impl Browser {
             .as_ref()
             .map(|v| {
                 v.card_summaries()
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|c| lb_core::protocol::CardChoice {
                         id: c.id,
@@ -404,15 +406,19 @@ impl Browser {
         let message = {
             let vault = self.vaults.vault.borrow();
             let Some(c) = vault.as_ref().and_then(|v| v.card(card_id)) else { return };
-            let mut m = Zeroizing::new(String::with_capacity(c.number.len() + c.name.len() + 96));
+            let Ok(number) = c.number.reveal() else {
+                warning!("card fill failed: the number could not be read");
+                return;
+            };
+            let mut m = super::vault::secret_json(number.len() + c.name.len());
             m.push_str("{\"lbFill\":{\"card\":{\"number\":");
-            super::vault::push_json_string(&mut m, &c.number);
+            super::vault::push_json_string(&mut m, &number);
             m.push_str(&format!(",\"expMonth\":{},\"expYear\":{},\"name\":", c.exp_month, c.exp_year));
             super::vault::push_json_string(&mut m, &c.name);
             m.push_str("}}}");
             m
         };
-        if view.post_json_to_frame(&o.frame_id, &message) {
+        if view.post_secret_json_to_frame(&o.frame_id, &message) {
             info!("tab {tab}: card filled");
             *self.suggest.quiet.borrow_mut() = Some((o.tab, o.frame_id.clone(), now_ms() + QUIET_AFTER_FILL_MS));
             self.touch_vault();
@@ -449,7 +455,9 @@ impl Browser {
         let open = self.suggest.open.borrow_mut().take();
         let generated = self.suggest.generated.borrow_mut().take();
         self.hide_popup();
-        let (Some(o), Some(pw)) = (open.filter(|o| o.tab == tab && o.frame_id == frame_id), generated) else {
+        let (Some(o), Some(Ok(pw))) =
+            (open.filter(|o| o.tab == tab && o.frame_id == frame_id), generated.map(|g| g.reveal()))
+        else {
             info!("generated password dropped: no dropdown for that frame");
             return;
         };
@@ -462,11 +470,11 @@ impl Browser {
             info!("generated password dropped: the frame navigated");
             return;
         }
-        let mut m = Zeroizing::new(String::with_capacity(pw.len() + 48));
+        let mut m = super::vault::secret_json(pw.len());
         m.push_str("{\"lbFill\":{\"generated\":true,\"password\":");
         super::vault::push_json_string(&mut m, &pw);
         m.push_str("}}");
-        if view.post_json_to_frame(&o.frame_id, &m) {
+        if view.post_secret_json_to_frame(&o.frame_id, &m) {
             info!("tab {tab}: generated password filled ({} characters)", pw.len());
             *self.suggest.quiet.borrow_mut() = Some((o.tab, o.frame_id.clone(), now_ms() + QUIET_AFTER_FILL_MS));
             self.remember_generated(o.tab, &o.origin, pw);
@@ -559,15 +567,19 @@ impl Browser {
                 warning!("fill refused: entry origin does not match the frame");
                 return;
             }
-            let mut m = Zeroizing::new(String::with_capacity(e.password.len() + e.username.len() + 48));
+            let Ok(password) = e.password.reveal() else {
+                warning!("fill failed: the password could not be read");
+                return;
+            };
+            let mut m = super::vault::secret_json(password.len() + e.username.len());
             m.push_str("{\"lbFill\":{\"username\":");
             super::vault::push_json_string(&mut m, &e.username);
             m.push_str(",\"password\":");
-            super::vault::push_json_string(&mut m, &e.password);
+            super::vault::push_json_string(&mut m, &password);
             m.push_str("}}");
             m
         };
-        if view.post_json_to_frame(&o.frame_id, &message) {
+        if view.post_secret_json_to_frame(&o.frame_id, &message) {
             info!("login filled from the suggestions");
             *self.suggest.quiet.borrow_mut() = Some((o.tab, o.frame_id.clone(), now_ms() + QUIET_AFTER_FILL_MS));
             self.touch_vault();
@@ -818,9 +830,14 @@ impl Browser {
             // 0.25.3: the memory-only verifiers follow the vault while it is open.
             if let Ok(mut ver) = self.vaults.verifiers.try_borrow_mut() {
                 ver.clear();
-                for e in v.entries() {
-                    ver.learn(&e.origin, &e.username, &e.password);
-                }
+                // One memory-key use for all of them; each password is open only for its tag.
+                let _ = memseal::with_key(|mk| {
+                    for e in v.entries() {
+                        if let Ok(pw) = mk.open_str(&e.password) {
+                            ver.learn(&e.origin, &e.username, &pw);
+                        }
+                    }
+                });
             }
             index.tags_for(v.summaries().iter().map(|s| s.origin.as_str()))
         };

@@ -321,17 +321,17 @@ impl Browser {
     fn sync_pak(&self) -> Option<PakState> {
         let v = self.vaults.vault.borrow();
         let part = v.as_ref()?.sync_part()?;
-        PakState::from_bytes(&part.state).ok()
+        // Opened for this run only (sealed in the vault, 0.39.0).
+        PakState::from_bytes(&part.state().ok()?).ok()
     }
 
     fn sync_set_pak(&self, pak: Option<&PakState>) {
         let mut v = self.vaults.vault.borrow_mut();
         let Some(vault) = v.as_mut() else { return };
-        let part = pak.map(|p| VaultSync {
-            state: p.to_bytes(),
-            dirty: vault.sync_part().map(|x| x.dirty.clone()).unwrap_or_default(),
-        });
-        if let Err(e) = vault.set_sync_part(part, &Dpapi) {
+        let part = pak
+            .map(|p| VaultSync::new(&p.to_bytes(), vault.sync_part().map(|x| x.dirty.clone()).unwrap_or_default()))
+            .transpose();
+        if let Err(e) = part.and_then(|part| vault.set_sync_part(part, &Dpapi)) {
             warning!("sync: the vault could not be updated: {e}");
         }
     }

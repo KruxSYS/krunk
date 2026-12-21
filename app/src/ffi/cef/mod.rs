@@ -15,6 +15,7 @@ mod data;
 pub mod entry;
 pub mod fetch;
 mod hints;
+mod ipc;
 mod net;
 pub mod relay;
 mod renderer;

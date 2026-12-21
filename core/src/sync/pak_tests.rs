@@ -11,6 +11,7 @@ use super::keys::{self, Me, PakPin, PakState};
 use super::memserver::Mem;
 use super::pak::{self, PakReport};
 use super::state::{self, parse_account_id, AkPin, SyncState};
+use crate::memseal::SecretString;
 use crate::storage::{now_ms, Store};
 use crate::vault::{KdfParams, NoWrap, Vault, VaultSync};
 use serde_json::{json, Value};
@@ -43,7 +44,7 @@ fn dev(name: &str, short: u16) -> Dev {
         pak_old: vec![],
         book: Default::default(),
     };
-    vault.set_sync_part(Some(VaultSync { state: pak.to_bytes(), dirty: vec![] }), &NoWrap).unwrap();
+    vault.set_sync_part(Some(VaultSync::new(&pak.to_bytes(), vec![]).unwrap()), &NoWrap).unwrap();
     let store = Store::open_in_memory().unwrap();
     store.sync_set_tracking(true).unwrap();
     let st = SyncState {
@@ -63,7 +64,7 @@ fn rand_tag() -> u64 {
 }
 
 fn pak_of(d: &Dev) -> PakState {
-    PakState::from_bytes(&d.vault.sync_part().unwrap().state).unwrap()
+    PakState::from_bytes(&d.vault.sync_part().unwrap().state().unwrap()).unwrap()
 }
 
 fn try_psync_at(d: &mut Dev, mem: &Mem, now: i64) -> Result<PakReport, SyncFail> {
@@ -97,7 +98,15 @@ fn logins(d: &Dev) -> Vec<(String, String, String, String, String)> {
         .vault
         .entries()
         .iter()
-        .map(|e| (e.id.clone(), e.origin.clone(), e.username.clone(), e.password.to_string(), e.note.to_string()))
+        .map(|e| {
+            (
+                e.id.clone(),
+                e.origin.clone(),
+                e.username.clone(),
+                e.password.reveal().unwrap().to_string(),
+                e.note.reveal().unwrap().to_string(),
+            )
+        })
         .collect();
     v.sort();
     v
@@ -141,7 +150,7 @@ fn logins_and_the_never_save_list_round_trip() {
     assert_eq!(r.pushed, 4, "{r:?}");
     psync(&mut a, &mem);
     assert_eq!(logins(&a), logins(&b));
-    assert_eq!(a.vault.entry(&id1).unwrap().password.as_str(), "second secret");
+    assert_eq!(a.vault.entry(&id1).unwrap().password.reveal().unwrap().as_str(), "second secret");
     assert!(a.vault.entry(&id2).is_none());
     assert_eq!(a.store.never_save_list().unwrap(), vec!["https://other.example".to_string()]);
     // A deletion by another device is kept as a previous version.
@@ -169,7 +178,7 @@ fn a_conflict_keeps_the_newer_edit_and_the_losing_version() {
     assert!(r.conflicts >= 1, "{r:?}");
     settle(&mut [&mut a, &mut b], &mem);
     assert_eq!(logins(&a), logins(&b));
-    assert_eq!(a.vault.entry(&id).unwrap().password.as_str(), "from b", "the newer edit wins");
+    assert_eq!(a.vault.entry(&id).unwrap().password.reveal().unwrap().as_str(), "from b", "the newer edit wins");
     let prev_a = pak_of(&a).book.previous;
     let prev_b = pak_of(&b).book.previous;
     assert!(
@@ -223,7 +232,7 @@ fn records_wait_for_the_vault_and_a_deletion_loses_to_an_edit() {
     b.vault.upsert(Some(&id), "https://mail.example", "ann", Some(pw("kept")), None, t + 10, &NoWrap).unwrap();
     settle(&mut [&mut a, &mut b], &mem);
     assert_eq!(logins(&a), logins(&b));
-    assert_eq!(a.vault.entry(&id).map(|e| e.password.to_string()).as_deref(), Some("kept"));
+    assert_eq!(a.vault.entry(&id).map(|e| e.password.reveal().unwrap().to_string()).as_deref(), Some("kept"));
 }
 
 #[test]
@@ -471,7 +480,7 @@ fn an_upgraded_device_catches_up_on_addresses_it_skipped() {
         p.book.pull_seq = mem.0.borrow().head as u64;
         p.book.addresses_primed = false;
         p.book.items.retain(|k, _| !k.starts_with("addresses/"));
-        b.vault.set_sync_part(Some(VaultSync { state: p.to_bytes(), dirty: vec![] }), &NoWrap).unwrap();
+        b.vault.set_sync_part(Some(VaultSync::new(&p.to_bytes(), vec![]).unwrap()), &NoWrap).unwrap();
     }
     let logins_before = logins(&b);
     let r = psync(&mut b, &mem);
@@ -551,8 +560,8 @@ fn a_full_repull_of_old_tombstones_merges_in_linear_time() {
             id: format!("{i:032x}"),
             origin: format!("https://site{i}.example"),
             username: "me".into(),
-            password: pw("secret"),
-            note: pw(""),
+            password: SecretString::new("secret").unwrap(),
+            note: SecretString::default(),
             created: 1,
             updated: 1,
         })

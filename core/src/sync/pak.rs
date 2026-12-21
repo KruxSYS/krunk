@@ -34,6 +34,7 @@ use super::envelope::{self, b64, unb64, Envelope, KeyKind, RecordPlain, ID_LEN};
 use super::hlc::Hlc;
 use super::keys::{KeyError, PakState};
 use super::AccountId;
+use crate::memseal::{SealError, SecretString};
 use crate::storage::Store;
 use crate::vault::{Address, AddressFields, Entry, KeyWrapper, Vault, VaultSync};
 use serde::{Deserialize, Serialize};
@@ -156,24 +157,32 @@ struct LoginData {
 }
 
 impl LoginData {
-    fn into_entry(self) -> Entry {
-        Entry {
+    /// The login, its secrets sealed in memory (0.39.0).
+    fn into_entry(self) -> SResult<Entry> {
+        Ok(Entry {
             id: self.id,
             origin: self.origin,
             username: self.username,
-            password: self.password,
-            note: self.note,
+            password: SecretString::take(self.password).map_err(seal_fail)?,
+            note: SecretString::take(self.note).map_err(seal_fail)?,
             created: self.created,
             updated: self.updated,
-        }
+        })
     }
 }
 
-fn login_value(e: &Entry) -> Value {
-    json!({
-        "id": e.id, "origin": e.origin, "username": e.username, "password": e.password.as_str(),
-        "note": e.note.as_str(), "created": e.created, "updated": e.updated,
-    })
+fn seal_fail(e: SealError) -> SyncFail {
+    SyncFail::Local(e.to_string())
+}
+
+/// A login's record payload (its secrets opened for it; the caller wipes the value).
+fn login_value(e: &Entry) -> SResult<Value> {
+    let password = e.password.reveal().map_err(seal_fail)?;
+    let note = e.note.reveal().map_err(seal_fail)?;
+    Ok(json!({
+        "id": e.id, "origin": e.origin, "username": e.username, "password": password.as_str(),
+        "note": note.as_str(), "created": e.created, "updated": e.updated,
+    }))
 }
 
 /// The payload of an address (0.37.0; `id` is the natural key).
@@ -197,27 +206,35 @@ fn newer_address(a: &Address, b: &Address) -> bool {
     (a.updated, ta.as_str()) >= (b.updated, tb.as_str())
 }
 
-fn same_login(a: &Entry, b: &Entry) -> bool {
-    a.origin == b.origin && a.username == b.username && *a.password == *b.password && *a.note == *b.note
+fn same_login(a: &Entry, b: &Entry) -> SResult<bool> {
+    Ok(a.origin == b.origin
+        && a.username == b.username
+        && a.password.same_as(&b.password).map_err(seal_fail)?
+        && a.note.same_as(&b.note).map_err(seal_fail)?)
 }
 
 /// `a` beats `b` (the later edit; equal times are decided by the content, the same way on every
 /// device).
-fn newer(a: &Entry, b: &Entry) -> bool {
-    (a.updated, a.password.as_str(), a.note.as_str(), a.username.as_str())
-        >= (b.updated, b.password.as_str(), b.note.as_str(), b.username.as_str())
+fn newer(a: &Entry, b: &Entry) -> SResult<bool> {
+    if a.updated != b.updated {
+        return Ok(a.updated > b.updated);
+    }
+    let (ap, an) = (a.password.reveal().map_err(seal_fail)?, a.note.reveal().map_err(seal_fail)?);
+    let (bp, bn) = (b.password.reveal().map_err(seal_fail)?, b.note.reveal().map_err(seal_fail)?);
+    Ok((ap.as_str(), an.as_str(), a.username.as_str()) >= (bp.as_str(), bn.as_str(), b.username.as_str()))
 }
 
-fn keep_previous(book: &mut PakBook, e: &Entry, now_ms: i64) {
+fn keep_previous(book: &mut PakBook, e: &Entry, now_ms: i64) -> SResult<()> {
     book.previous.push(Previous {
         id: e.id.clone(),
         origin: e.origin.clone(),
         username: e.username.clone(),
-        password: e.password.clone(),
-        note: e.note.clone(),
+        password: e.password.reveal().map_err(seal_fail)?,
+        note: e.note.reveal().map_err(seal_fail)?,
         updated: e.updated,
         until: now_ms + PREVIOUS_MS,
     });
+    Ok(())
 }
 
 // ---- 1. prepare ----------------------------------------------------------------------------
@@ -330,6 +347,19 @@ pub fn prepare<L: LocalItems + ?Sized>(
     hlc: &mut Hlc,
     now_ms: i64,
 ) -> SResult<Outgoing> {
+    // One memory-key use for the whole step (nested reveals reuse it).
+    crate::memseal::with_key(|_| prepare_inner(vault, pak, never, acc, dev, hlc, now_ms)).map_err(seal_fail)?
+}
+
+fn prepare_inner<L: LocalItems + ?Sized>(
+    vault: &L,
+    pak: &PakState,
+    never: &[String],
+    acc: &AccountId,
+    dev: u16,
+    hlc: &mut Hlc,
+    now_ms: i64,
+) -> SResult<Outgoing> {
     let book = &pak.book;
     let mut out = Outgoing { writes: Vec::new(), pend: Vec::new() };
     if !book.primed {
@@ -340,7 +370,7 @@ pub fn prepare<L: LocalItems + ?Sized>(
         if item.is_some_and(|i| !i.deleted && i.stamp == e.updated) {
             continue;
         }
-        seal_one(&mut out, pak, acc, "passwords", &e.id, login_value(e), false, e.updated, item, dev, hlc, now_ms)?;
+        seal_one(&mut out, pak, acc, "passwords", &e.id, login_value(e)?, false, e.updated, item, dev, hlc, now_ms)?;
     }
     for a in vault.addresses() {
         let item = book.items.get(&key("addresses", &a.id));
@@ -721,6 +751,20 @@ pub fn merge<L: LocalItems + ?Sized>(
     hlc: &mut Hlc,
     now_ms: i64,
 ) -> SResult<Merged> {
+    crate::memseal::with_key(|_| merge_inner(local, pak, never, acc, out, ex, hlc, now_ms)).map_err(seal_fail)?
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_inner<L: LocalItems + ?Sized>(
+    local: &L,
+    pak: &mut PakState,
+    never: Vec<String>,
+    acc: &AccountId,
+    out: Outgoing,
+    ex: Exchanged,
+    hlc: &mut Hlc,
+    now_ms: i64,
+) -> SResult<Merged> {
     let mut report = PakReport { frozen: ex.frozen, full: ex.full, ..Default::default() };
     let mut incoming: Vec<Pulled> = ex.pulled;
     for (p, res) in out.pend.into_iter().zip(ex.results) {
@@ -785,7 +829,7 @@ pub fn apply(
         store.never_save_remove(o)?;
         report.never_save = true;
     }
-    let part = VaultSync { state: pak.to_bytes(), dirty: Vec::new() };
+    let part = VaultSync::new(&pak.to_bytes(), Vec::new()).map_err(|e| SyncFail::Local(e.to_string()))?;
     let skipped = vault
         .sync_apply(
             ch.puts.into_values().collect(),
@@ -902,7 +946,7 @@ fn merge_one(
             if plain.deleted {
                 match local {
                     Some(l) if !changed_here => {
-                        keep_previous(&mut pak.book, &l, now_ms);
+                        keep_previous(&mut pak.book, &l, now_ms)?;
                         w.remove(&nk);
                     }
                     // Edited here meanwhile: the edit wins over the deletion (pushed next).
@@ -911,10 +955,11 @@ fn merge_one(
             } else {
                 let data = std::mem::take(&mut plain.data);
                 let parsed: Result<LoginData, _> = serde_json::from_value(data);
-                let Ok(remote) = parsed.map(LoginData::into_entry) else {
+                let Ok(remote) = parsed else {
                     report.skipped += 1;
                     return Ok(false);
                 };
+                let remote = remote.into_entry()?;
                 if remote.id != nk {
                     return Err(alarm());
                 }
@@ -926,11 +971,11 @@ fn merge_one(
                         let twin = if item.is_none() { w.twin(&nk, &remote) } else { None };
                         if let Some(t) = twin {
                             let keep = if nk < t.id { nk.clone() } else { t.id.clone() };
-                            let remote_won = newer(&remote, &t);
+                            let remote_won = newer(&remote, &t)?;
                             let created = remote.created.min(t.created);
                             let (win, lose) = if remote_won { (remote, t.clone()) } else { (t.clone(), remote) };
-                            if !same_login(&win, &lose) {
-                                keep_previous(&mut pak.book, &lose, now_ms);
+                            if !same_login(&win, &lose)? {
+                                keep_previous(&mut pak.book, &lose, now_ms)?;
                             }
                             stamp = if keep == nk && remote_won { win.updated } else { 0 };
                             if keep != t.id {
@@ -944,17 +989,17 @@ fn merge_one(
                         }
                     }
                     Some(l) => {
-                        let remote_wins = !changed_here || newer(&remote, &l);
+                        let remote_wins = !changed_here || newer(&remote, &l)?;
                         if remote_wins {
-                            if changed_here && !same_login(&l, &remote) {
-                                keep_previous(&mut pak.book, &l, now_ms);
+                            if changed_here && !same_login(&l, &remote)? {
+                                keep_previous(&mut pak.book, &l, now_ms)?;
                             }
                             stamp = remote.updated;
                             w.put(remote);
-                        } else if !same_login(&l, &remote) {
+                        } else if !same_login(&l, &remote)? {
                             // The local edit is newer: kept (and pushed next); the remote one is
                             // the previous version.
-                            keep_previous(&mut pak.book, &remote, now_ms);
+                            keep_previous(&mut pak.book, &remote, now_ms)?;
                         }
                     }
                 }
@@ -1045,8 +1090,8 @@ pub fn run(
     }
     // A pending passwords-key rotation, or a rekey left over, comes first.
     if super::rotate::pak_maintenance(api, st, pak)? {
-        let part =
-            VaultSync { state: pak.to_bytes(), dirty: vault.sync_part().map(|p| p.dirty.clone()).unwrap_or_default() };
+        let part = VaultSync::new(&pak.to_bytes(), vault.sync_part().map(|p| p.dirty.clone()).unwrap_or_default())
+            .map_err(|e| SyncFail::Local(e.to_string()))?;
         vault.set_sync_part(Some(part), wrapper).map_err(|e| SyncFail::Local(e.to_string()))?;
     }
     let acc = st.account_bytes().map_err(|_| SyncFail::BadAnswer("account id"))?;

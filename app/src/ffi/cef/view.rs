@@ -1064,22 +1064,39 @@ impl View {
         frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
     }
 
-    /// Posts a JSON message to one frame's `__lbHost` listeners (any frame with the
-    /// bridge); `false` if the frame is gone. Used for a login fill into the frame that
-    /// asked.
-    pub fn post_json_to_frame(&self, frame_id: &str, json: &str) -> bool {
+    /// Like [`View::post_json`] for a message with a secret in it (a fill, a revealed password):
+    /// sealed to the main frame's renderer (0.39.0), so the engine's copies are ciphertext.
+    pub fn post_secret_json(&self, json: &str) {
+        let Some(frame) = self.browser().and_then(|b| b.main_frame()) else { return };
+        let id = CefString::from(&frame.identifier()).to_string();
+        self.post_secret_to(&frame, &id, json);
+    }
+
+    /// Like [`View::post_json_to_frame`] for a message with a secret in it (sealed).
+    pub fn post_secret_json_to_frame(&self, frame_id: &str, json: &str) -> bool {
         let Some(frame) = self.browser().and_then(|b| b.frame_by_identifier(Some(&CefString::from(frame_id)))) else {
             return false;
         };
         if frame.is_valid() != 1 {
             return false;
         }
-        let Some(mut message) = process_message_create(Some(&CefString::from(TO_PAGE))) else { return false };
-        if let Some(args) = message.argument_list() {
-            args.set_string(0, Some(&CefString::from(json)));
-        }
-        frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+        self.post_secret_to(&frame, frame_id, json);
         true
+    }
+
+    fn post_secret_to(&self, frame: &Frame, frame_id: &str, json: &str) {
+        match super::ipc::sealed_message(frame_id, json) {
+            Some(mut message) => frame.send_process_message(ProcessId::RENDERER, Some(&mut message)),
+            None => {
+                // The frame never sent a sealed message (no key to seal to): sent as before.
+                crate::log::warning!("secret message sent unsealed: frame {frame_id} has no renderer key");
+                let Some(mut message) = process_message_create(Some(&CefString::from(TO_PAGE))) else { return };
+                if let Some(args) = message.argument_list() {
+                    args.set_string(0, Some(&CefString::from(json)));
+                }
+                frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
+            }
+        }
     }
 
     /// The committed URL of one frame, if it still exists.

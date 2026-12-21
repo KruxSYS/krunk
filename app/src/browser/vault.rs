@@ -1,8 +1,10 @@
 //! Password vault on the host: setup/unlock/lock, rate limiting, auto-lock,
 //! the save and fill prompts, and the passwords page.
 //!
-//! Secrets only ever live in `Zeroizing` buffers here. Nothing in this file
-//! logs, stores in SQLite or puts into an error string any password, master
+//! 0.39.0: secrets held here (a login waiting for "Save?", a generated password, a card seen at
+//! checkout, the Undo of an automatic save) are sealed under the memory key like the vault's own
+//! (`lb_core::memseal`); they are opened only where they are used, into `Zeroizing` buffers.
+//! Nothing in this file logs, stores in SQLite or puts into an error string any password, master
 //! password or vault content.
 
 use super::Browser;
@@ -10,6 +12,7 @@ use crate::ffi::secure::{self, Dpapi};
 use crate::log::{info, warning};
 use lb_core::layout;
 use lb_core::login_memory;
+use lb_core::memseal::{self, SecretString};
 use lb_core::pages::Page;
 use lb_core::passgen;
 use lb_core::protocol::{
@@ -23,11 +26,11 @@ use lb_core::vault::{self as core_vault, fill_allowed, prompt_still_valid, KdfPa
 use std::cell::{Cell, RefCell};
 use zeroize::Zeroizing;
 
-/// A card seen at checkout (0.6.0): the number stays in a zeroizing buffer until saved.
+/// A card seen at checkout (0.6.0): the number stays sealed until saved.
 pub(super) struct PendingCard {
     tab_id: TabId,
     origin: String,
-    number: Zeroizing<String>,
+    number: SecretString,
     exp_month: u8,
     exp_year: u16,
     name: String,
@@ -81,12 +84,12 @@ pub(super) struct PendingSave {
     tab_id: TabId,
     origin: String,
     username: String,
-    password: Zeroizing<String>,
+    password: SecretString,
     created: i64,
 }
 
 /// A generated password the user chose: tab, origin, the password, when (ms).
-type GeneratedPassword = (TabId, String, Zeroizing<String>, i64);
+type GeneratedPassword = (TabId, String, SecretString, i64);
 
 /// Vault state owned by the browser.
 #[derive(Default)]
@@ -110,7 +113,7 @@ pub(super) struct VaultHost {
     generated: RefCell<Option<GeneratedPassword>>,
     /// The last automatic save, for the toast's Undo: the entry and the password it replaced
     /// (`None`: the entry was new and is deleted).
-    auto_saved: RefCell<Option<(String, Option<Zeroizing<String>>)>>,
+    auto_saved: RefCell<Option<(String, Option<SecretString>)>>,
     pub(super) clipboard_seq: Cell<Option<u32>>,
     /// 0.25.3: memory-only "already saved" verifiers, the logins held while the vault was
     /// locked, and the changed ones offered on their site (see `lb_core::login_memory`).
@@ -143,10 +146,16 @@ pub(super) fn vault_error_message(e: &VaultError) -> String {
     }
 }
 
+/// A zeroizing buffer for JSON with `text_len` bytes of secret text in it, big enough for any
+/// escaping (`\uXXXX`: six bytes per byte), so it never grows and leaves a copy behind.
+pub(super) fn secret_json(text_len: usize) -> Zeroizing<String> {
+    Zeroizing::new(String::with_capacity(text_len * 6 + 128))
+}
+
 /// A reply carrying a secret, built in a zeroizing buffer (the generic
 /// `Event::ok` would leave unwiped copies in a serde_json::Value).
 pub(super) fn secret_reply(req_id: Option<u32>, secret: &str, note: Option<&str>) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::with_capacity(secret.len() + note.map_or(0, str::len) + 80));
+    let mut out = secret_json(secret.len() + note.map_or(0, str::len));
     out.push_str("{\"event\":\"reply\",\"reqId\":");
     match req_id {
         Some(id) => out.push_str(&id.to_string()),
@@ -166,6 +175,21 @@ pub(super) fn secret_reply(req_id: Option<u32>, secret: &str, note: Option<&str>
 /// what saving a login there compares with.
 fn own_matches<'a>(v: &'a Vault, url: &str) -> Vec<(&'a core_vault::Entry, core_vault::MatchKind)> {
     v.matches_for(url).into_iter().filter(|(_, k)| *k != core_vault::MatchKind::Related).collect()
+}
+
+/// Whether a sent login is saved unchanged among `m` (a site's logins): the same password (each
+/// opened only for the comparison) and, unless the step had no username, the same user name
+/// (trimmed, any case). See `login_memory::unchanged`.
+fn unchanged_among(m: &[(&core_vault::Entry, core_vault::MatchKind)], username: &str, password: &str) -> bool {
+    let u = login_memory::norm_user(username);
+    memseal::with_key(|mk| {
+        m.iter().any(|(e, _)| {
+            (u.is_empty() || login_memory::norm_user(&e.username) == u)
+                && e.password.len() == password.len()
+                && mk.open_str(&e.password).is_ok_and(|p| *p == *password)
+        })
+    })
+    .unwrap_or(false)
 }
 
 /// Appends `s` as a JSON string literal without intermediate allocations.
@@ -371,8 +395,11 @@ impl Browser {
                     Request::VaultRecoverySave => self.recovery_save(tab, req_id),
                     Request::VaultRecoveryRemove { password } => self.recovery_remove(tab, req_id, password),
                     Request::CardList => {
-                        let list = self.vaults.vault.borrow().as_ref().map(Vault::card_summaries).unwrap_or_default();
-                        self.reply(tab, Event::ok(req_id, list));
+                        let list = match self.vaults.vault.borrow().as_ref() {
+                            Some(v) => v.card_summaries(),
+                            None => Ok(Vec::new()),
+                        };
+                        self.reply_vault(tab, req_id, list);
                     }
                     Request::CardSave { card } => {
                         let CardInput { id, number, exp_month, exp_year, name, nickname, address } = card;
@@ -457,7 +484,7 @@ impl Browser {
     fn reply_secret(&self, tab: Option<TabId>, req_id: Option<u32>, secret: &str, note: Option<&str>) {
         if let Some(c) = tab.and_then(|t| self.tab_view(t)) {
             let json = secret_reply(req_id, secret, note);
-            c.post_json(&json);
+            c.post_secret_json(&json);
         }
     }
 
@@ -590,14 +617,20 @@ impl Browser {
                 b.vaults.rate.borrow_mut().record_success();
                 let _ = b.store.borrow().save_rate_limiter(&b.vaults.rate.borrow());
                 // The note is a secret too: shown only after the same re-authentication.
-                let found = b
-                    .vaults
-                    .vault
-                    .borrow()
-                    .as_ref()
-                    .and_then(|v| v.entry(&id).map(|e| (e.password.clone(), e.note.clone())));
+                let found = b.vaults.vault.borrow().as_ref().and_then(|v| {
+                    v.entry(&id).map(|e| {
+                        memseal::with_key(|mk| -> Result<_, memseal::SealError> {
+                            Ok((mk.open_str(&e.password)?, mk.open_str(&e.note)?))
+                        })
+                        .and_then(|r| r)
+                    })
+                });
                 match found {
-                    Some((pw, note)) => b.reply_secret(tab, req_id, &pw, Some(&note)),
+                    Some(Ok((pw, note))) => b.reply_secret(tab, req_id, &pw, Some(&note)),
+                    Some(Err(e)) => {
+                        warning!("vault: reveal failed: {e}");
+                        b.reply(tab, Event::err(req_id, "The password could not be read."));
+                    }
                     None => b.reply(tab, Event::err(req_id, "Entry not found (or the vault was locked)")),
                 }
             },
@@ -607,9 +640,9 @@ impl Browser {
     fn vault_copy(&self, tab: Option<TabId>, req_id: Option<u32>, id: &str, field: CopyField) {
         let Some(w) = self.app() else { return };
         let value: Option<Zeroizing<String>> = self.vaults.vault.borrow().as_ref().and_then(|v| {
-            v.entry(id).map(|e| match field {
-                CopyField::Username => Zeroizing::new(e.username.clone()),
-                CopyField::Password => e.password.clone(),
+            v.entry(id).and_then(|e| match field {
+                CopyField::Username => Some(Zeroizing::new(e.username.clone())),
+                CopyField::Password => e.password.reveal().ok(),
             })
         });
         let Some(value) = value else {
@@ -634,18 +667,21 @@ impl Browser {
             self.reply(tab, Event::err(req_id, "Wrong master password."));
             return;
         }
-        let card = self
-            .vaults
-            .vault
-            .borrow()
-            .as_ref()
-            .and_then(|v| v.card(&id).map(|c| (c.number.clone(), c.address.clone())));
+        let card = self.vaults.vault.borrow().as_ref().and_then(|v| {
+            v.card(&id).and_then(|c| {
+                memseal::with_key(|mk| -> Result<_, memseal::SealError> {
+                    Ok((mk.open_str(&c.number)?, mk.open_str(&c.address)?))
+                })
+                .and_then(|r| r)
+                .ok()
+            })
+        });
         let Some((number, address)) = card else {
             self.reply(tab, Event::err(req_id, "Card not found"));
             return;
         };
         let Some(c) = tab.and_then(|t| self.tab_view(t)) else { return };
-        let mut out = Zeroizing::new(String::with_capacity(number.len() + address.len() + 96));
+        let mut out = secret_json(number.len() + address.len());
         out.push_str("{\"event\":\"reply\",\"reqId\":");
         match req_id {
             Some(id) => out.push_str(&id.to_string()),
@@ -656,13 +692,13 @@ impl Browser {
         out.push_str(",\"address\":");
         push_json_string(&mut out, &address);
         out.push_str("}}");
-        c.post_json(&out);
+        c.post_secret_json(&out);
         self.touch_vault();
     }
 
     fn card_copy(&self, tab: Option<TabId>, req_id: Option<u32>, id: &str) {
         let Some(w) = self.app() else { return };
-        let number = self.vaults.vault.borrow().as_ref().and_then(|v| v.card(id).map(|c| c.number.clone()));
+        let number = self.vaults.vault.borrow().as_ref().and_then(|v| v.card(id).and_then(|c| c.number.reveal().ok()));
         let Some(number) = number else {
             self.reply(tab, Event::err(req_id, "Card not found"));
             return;
@@ -698,15 +734,17 @@ impl Browser {
             return;
         }
         let Some(number) = core_vault::normalize_card_number(number) else { return };
-        if self.vaults.vault.borrow().as_ref().is_some_and(|v| v.has_card_number(&number)) {
+        let number = Zeroizing::new(number);
+        if self.vaults.vault.borrow().as_ref().is_some_and(|v| v.has_card_number(&number).unwrap_or(false)) {
             return;
         }
         let brand = core_vault::card_brand(&number).to_string();
         let last4: String = number.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+        let Ok(number) = SecretString::take(number) else { return };
         *self.vaults.pending_card.borrow_mut() = Some(PendingCard {
             tab_id,
             origin: origin.to_string(),
-            number: Zeroizing::new(number),
+            number,
             exp_month,
             exp_year,
             name,
@@ -820,7 +858,12 @@ impl Browser {
             (1, 2000 + (now_ms() / 31_557_600_000) as u16 + 1)
         };
         let r = match self.vaults.vault.borrow_mut().as_mut() {
-            Some(v) => v.save_card(None, Some(p.number), month, year, &p.name, "", None, now_ms(), &Dpapi).map(|_| ()),
+            Some(v) => p
+                .number
+                .reveal()
+                .map_err(VaultError::from)
+                .and_then(|n| v.save_card(None, Some(n), month, year, &p.name, "", None, now_ms(), &Dpapi))
+                .map(|_| ()),
             None => return,
         };
         match r {
@@ -920,7 +963,7 @@ impl Browser {
         // A generated password the user chose on this site: saved at once with an Undo
         // toast when the vault is open; otherwise the usual prompt.
         let generated = self.vaults.generated.borrow().as_ref().is_some_and(|(t, o, pw, when)| {
-            *t == tab_id && o == origin && **pw == *password && now_ms() - when < GENERATED_MS
+            *t == tab_id && o == origin && now_ms() - when < GENERATED_MS && pw.matches(&password).unwrap_or(false)
         });
         if generated && self.vault_unlocked() {
             self.vaults.generated.borrow_mut().take();
@@ -932,8 +975,7 @@ impl Browser {
         let known = self.vaults.vault.borrow().as_ref().map(|v| {
             // The site's own logins (a related site's are another site's).
             let m = own_matches(v, origin);
-            let saved = m.iter().map(|(e, _)| (e.username.as_str(), e.password.as_str()));
-            let unchanged = login_memory::unchanged(saved, &username, &password);
+            let unchanged = unchanged_among(&m, &username, &password);
             let u = login_memory::norm_user(&username);
             (m.iter().any(|(e, _)| login_memory::norm_user(&e.username) == u), unchanged)
         });
@@ -957,11 +999,15 @@ impl Browser {
             }
             None => false,
         };
+        let Ok(password) = SecretString::take(password.into_zeroizing()) else {
+            warning!("vault: the login could not be kept for the save prompt");
+            return;
+        };
         *self.vaults.pending_save.borrow_mut() = Some(PendingSave {
             tab_id,
             origin: origin.to_string(),
             username: username.clone(),
-            password: password.into_zeroizing(),
+            password,
             created: now_ms(),
         });
         let content = PopupContent::SavePassword { tab_id, origin: origin.to_string(), username, update };
@@ -1047,7 +1093,8 @@ impl Browser {
     }
 
     pub(super) fn remember_generated(&self, tab: TabId, origin: &str, password: Zeroizing<String>) {
-        *self.vaults.generated.borrow_mut() = Some((tab, origin.to_string(), password, now_ms()));
+        let sealed = SecretString::take(password).ok();
+        *self.vaults.generated.borrow_mut() = sealed.map(|p| (tab, origin.to_string(), p, now_ms()));
     }
 
     /// Saves (or updates) the login and tells the shell, which shows "Saved · Undo · Edit".
@@ -1055,11 +1102,8 @@ impl Browser {
         let (result, previous) = {
             let mut guard = self.vaults.vault.borrow_mut();
             let Some(v) = guard.as_mut() else { return };
-            let previous = v
-                .for_origin(origin)
-                .into_iter()
-                .find(|e| e.username == username)
-                .map(|e| Zeroizing::new(e.password.to_string()));
+            let previous =
+                v.for_origin(origin).into_iter().find(|e| e.username == username).map(|e| e.password.clone());
             (v.save_login(origin, &username, password, now_ms(), &Dpapi), previous)
         };
         match result {
@@ -1090,7 +1134,9 @@ impl Browser {
                 Some(old) => {
                     let (origin, username) =
                         v.entry(&id).map(|e| (e.origin.clone(), e.username.clone())).unwrap_or_default();
-                    v.upsert(Some(&id), &origin, &username, Some(old), None, now_ms(), &Dpapi).map(|_| ())
+                    old.reveal().map_err(VaultError::from).and_then(|old| {
+                        v.upsert(Some(&id), &origin, &username, Some(old), None, now_ms(), &Dpapi).map(|_| ())
+                    })
                 }
             }
         };
@@ -1103,7 +1149,12 @@ impl Browser {
 
     fn store_pending(&self, p: PendingSave) {
         let r = match self.vaults.vault.borrow_mut().as_mut() {
-            Some(v) => v.save_login(&p.origin, &p.username, p.password, now_ms(), &Dpapi).map(|_| ()),
+            Some(v) => p
+                .password
+                .reveal()
+                .map_err(VaultError::from)
+                .and_then(|pw| v.save_login(&p.origin, &p.username, pw, now_ms(), &Dpapi))
+                .map(|_| ()),
             None => return,
         };
         match r {
@@ -1188,18 +1239,21 @@ impl Browser {
                 warning!("fill refused: entry origin does not match the page");
                 return;
             }
-            let mut m = Zeroizing::new(String::with_capacity(e.password.len() + e.username.len() + 48));
+            let Ok(password) = e.password.reveal() else {
+                warning!("fill failed: the password could not be read");
+                return;
+            };
+            let mut m = secret_json(password.len() + e.username.len());
             m.push_str("{\"lbFill\":{\"username\":");
             push_json_string(&mut m, &e.username);
             m.push_str(",\"password\":");
-            push_json_string(&mut m, &e.password);
+            push_json_string(&mut m, &password);
             m.push_str("}}");
             m
         };
-        // Posted to the main frame only (`View::post_json` sends the process
-        // message to the main frame; iframes have no bridge).
+        // Posted to the main frame only (sealed to its renderer, 0.39.0).
         if let Some(c) = self.tab_view(tab_id) {
-            c.post_json(&message);
+            c.post_secret_json(&message);
             self.touch_vault();
         }
     }
@@ -1322,11 +1376,7 @@ impl Browser {
         for p in held {
             let unchanged = self.vaults.vault.borrow().as_ref().is_some_and(|v| {
                 let m = own_matches(v, &p.origin);
-                login_memory::unchanged(
-                    m.iter().map(|(e, _)| (e.username.as_str(), e.password.as_str())),
-                    &p.username,
-                    &p.password,
-                )
+                p.password.reveal().is_ok_and(|pw| unchanged_among(&m, &p.username, &pw))
             });
             if unchanged {
                 same += 1;

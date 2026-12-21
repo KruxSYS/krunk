@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
-use zeroize::Zeroizing;
 
 /// Client for a view (also used for popups the engine creates for it).
 pub(super) fn for_view(inner: &ViewInner) -> Client {
@@ -174,7 +173,9 @@ wrap_client! {
             }
             let Some(view) = lookup(self.key) else { return 1 };
             let Some(args) = message.argument_list() else { return 1 };
-            let json = Zeroizing::new(CefString::from(&args.string(0)).to_string());
+            // 0.39.0: sealed by the renderer (the engine's copies are ciphertext).
+            let frame_id = CefString::from(&frame.identifier()).to_string();
+            let Some(json) = super::ipc::open_incoming(&args, &frame_id) else { return 1 };
             // The sender is the frame's committed URL; it counts as the main
             // frame only while it is the browser's current main frame.
             let current_main = browser.main_frame().is_some_and(|m| {

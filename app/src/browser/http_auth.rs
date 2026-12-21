@@ -22,7 +22,6 @@ use lb_core::storage::now_ms;
 use lb_core::tabs::TabId;
 use lb_core::urlclean;
 use std::cell::RefCell;
-use zeroize::Zeroizing;
 
 /// How long after a tab or window activation a waiting sign-in dialog comes back.
 const RESHOW_DELAY_MS: i64 = 150;
@@ -43,7 +42,8 @@ struct Answered {
     origin: String,
     realm: String,
     at: i64,
-    typed: Option<(String, Zeroizing<String>)>,
+    /// Sealed (0.39.0) until the save offer uses it.
+    typed: Option<(String, lb_core::memseal::SecretString)>,
 }
 
 #[derive(Default)]
@@ -157,7 +157,12 @@ impl Browser {
                     p.responder.cancel();
                     return;
                 };
-                (e.username.clone(), Zeroizing::new(e.password.to_string()), false)
+                let Ok(pass) = e.password.reveal() else {
+                    drop(vault);
+                    p.responder.cancel();
+                    return;
+                };
+                (e.username.clone(), pass, false)
             }
             None => (username, password.into_zeroizing(), true),
         };
@@ -167,7 +172,9 @@ impl Browser {
             origin: c.origin.clone(),
             realm: c.realm.clone(),
             at: now_ms(),
-            typed: (typed && !private).then(|| (user.clone(), pass.clone())),
+            typed: (typed && !private)
+                .then(|| lb_core::memseal::SecretString::new(&pass).ok().map(|p| (user.clone(), p)))
+                .flatten(),
         });
         info!("http auth: tab {tab}: answered ({})", if typed { "typed" } else { "a saved login" });
         p.responder.answer(&user, &pass);
@@ -310,7 +317,11 @@ impl Browser {
         }
         let on_origin = self.tab(tab).and_then(|t| urlclean::origin_of(&t.url)).is_some_and(|o| o == a.origin);
         if let (true, Some((user, pass))) = (on_origin, a.typed) {
-            self.login_submitted(tab, &a.origin, user, Secret::new(pass.to_string()));
+            if let Ok(pass) = pass.reveal() {
+                // Moved out of the wiped buffer into the request type (no copy).
+                let mut pass = pass;
+                self.login_submitted(tab, &a.origin, user, Secret::new(std::mem::take(&mut *pass)));
+            }
         }
     }
 }

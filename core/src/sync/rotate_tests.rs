@@ -56,7 +56,7 @@ fn vault_with(id: &str, pak: Option<PakState>) -> (Option<Vault>, PathBuf) {
     let path = std::env::temp_dir().join(format!("lb-rot-{id}-{}-{tag:x}", std::process::id()));
     let Some(p) = pak else { return (None, path) };
     let mut v = Vault::create(&path, "vault password", KdfParams::insecure_for_tests(), &NoWrap).unwrap();
-    v.set_sync_part(Some(VaultSync { state: p.to_bytes(), dirty: vec![] }), &NoWrap).unwrap();
+    v.set_sync_part(Some(VaultSync::new(&p.to_bytes(), vec![]).unwrap()), &NoWrap).unwrap();
     (Some(v), path)
 }
 
@@ -101,7 +101,7 @@ fn run(d: &mut Dev, mem: &Mem) -> Result<Report, SyncFail> {
 }
 
 fn pak_of(d: &Dev) -> PakState {
-    PakState::from_bytes(&d.vault.as_ref().unwrap().sync_part().unwrap().state).unwrap()
+    PakState::from_bytes(&d.vault.as_ref().unwrap().sync_part().unwrap().state().unwrap()).unwrap()
 }
 
 fn prun(d: &mut Dev, mem: &Mem) -> pak::PakReport {
@@ -433,7 +433,7 @@ fn finish_securing_writes_a_new_anchor() {
     assert!(a.st.secure_needed);
     let mut pa = pak_of(&a);
     prun(&mut a, &mem);
-    pa = PakState::from_bytes(&a.vault.as_ref().unwrap().sync_part().unwrap().state).unwrap_or(pa);
+    pa = PakState::from_bytes(&a.vault.as_ref().unwrap().sync_part().unwrap().state().unwrap()).unwrap_or(pa);
     let secret = Secret::Passphrase(Zeroizing::new(pass.clone()));
     client::finish_securing(&api(&mem, "A"), &mut a.st, Some(&mut pa), &secret).unwrap();
     assert!(!a.st.secure_needed);

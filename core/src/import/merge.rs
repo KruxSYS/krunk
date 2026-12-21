@@ -69,6 +69,22 @@ impl Vault {
     pub fn import_logins(&mut self, logins: Vec<Login>, now: i64, wrapper: &dyn KeyWrapper) -> VResult<LoginCounts> {
         let mut counts = LoginCounts::default();
         let mut changed = false;
+        // One memory-key use for the whole import (0.39.0: secrets are sealed in memory).
+        crate::memseal::with_key(|mk| self.merge_logins(mk, logins, now, &mut counts, &mut changed))??;
+        if changed {
+            self.save(wrapper)?;
+        }
+        Ok(counts)
+    }
+
+    fn merge_logins(
+        &mut self,
+        mk: &crate::memseal::MemKey,
+        logins: Vec<Login>,
+        now: i64,
+        counts: &mut LoginCounts,
+        changed: &mut bool,
+    ) -> VResult<()> {
         for login in logins {
             let Some(origin) = crate::urlclean::origin_of(&login.url) else {
                 counts.invalid += 1;
@@ -81,13 +97,19 @@ impl Vault {
                 counts.invalid += 1;
                 continue;
             }
-            match self.entries.iter_mut().find(|e| e.origin == origin && e.username == login.username) {
-                Some(e) if *e.password == *login.password => counts.merged += 1,
-                Some(e) => {
-                    e.password = login.password;
+            let at = self.entries.iter().position(|e| e.origin == origin && e.username == login.username);
+            let same = match at {
+                Some(i) => *mk.open_str(&self.entries[i].password)? == *login.password,
+                None => false,
+            };
+            match at {
+                Some(_) if same => counts.merged += 1,
+                Some(i) => {
+                    let e = &mut self.entries[i];
+                    e.password = mk.seal_str(&login.password)?;
                     e.updated = now;
                     counts.updated += 1;
-                    changed = true;
+                    *changed = true;
                 }
                 None => {
                     let created = login.created_ms.filter(|t| *t > 0 && *t <= now).unwrap_or(now);
@@ -95,20 +117,17 @@ impl Vault {
                         id: crate::vault::random_id().map_err(|_| VaultError::InvalidEntry("id"))?,
                         origin,
                         username: login.username,
-                        password: login.password,
-                        note: Zeroizing::new(login.note.chars().take(2048).collect()),
+                        password: mk.seal_str(&login.password)?,
+                        note: mk.seal_str(&Zeroizing::new(login.note.chars().take(2048).collect::<String>()))?,
                         created,
                         updated: now,
                     });
                     counts.added += 1;
-                    changed = true;
+                    *changed = true;
                 }
             }
         }
-        if changed {
-            self.save(wrapper)?;
-        }
-        Ok(counts)
+        Ok(())
     }
 
     /// Merges payment cards: a new number is added; the same number with the same
@@ -129,7 +148,14 @@ impl Vault {
                 counts.invalid += 1;
                 continue;
             }
-            match self.cards.iter_mut().find(|c| *c.number == *card.number) {
+            let mut at = None;
+            for (i, c) in self.cards.iter().enumerate() {
+                if c.number.matches(&card.number)? {
+                    at = Some(i);
+                    break;
+                }
+            }
+            match at.map(|i| &mut self.cards[i]) {
                 Some(c) if (card.exp_year, card.exp_month) > (c.exp_year, c.exp_month) => {
                     c.exp_year = card.exp_year;
                     c.exp_month = card.exp_month;
@@ -145,12 +171,12 @@ impl Vault {
                     let created = card.created_ms.filter(|t| *t > 0 && *t <= now).unwrap_or(now);
                     self.cards.push(Card {
                         id: crate::vault::random_id().map_err(|_| VaultError::InvalidEntry("id"))?,
-                        number: card.number,
+                        number: crate::memseal::SecretString::take(card.number)?,
                         exp_month: card.exp_month,
                         exp_year: card.exp_year,
                         name: card.name,
                         nickname: card.nickname,
-                        address: Zeroizing::new(String::new()),
+                        address: crate::memseal::SecretString::default(),
                         created,
                         updated: now,
                     });
@@ -247,7 +273,7 @@ mod tests {
         let c = v.import_logins(batch, 1_700_000_000_000, &NoWrap).unwrap();
         assert_eq!(c, LoginCounts { added: 1, updated: 1, merged: 1, invalid: 2 });
         let alice = v.for_origin("https://a.example/").into_iter().find(|e| e.username == "alice").unwrap();
-        assert_eq!(alice.password.as_str(), "new");
+        assert_eq!(alice.password.reveal().unwrap().as_str(), "new");
         assert_eq!(alice.updated, 1_700_000_000_000);
         let bob = v.for_origin("https://b.example/")[0];
         assert_eq!(bob.created, 1_600_000_000_000, "the source's creation time is kept");
@@ -284,7 +310,7 @@ mod tests {
         ];
         let c = v.import_cards(batch, 1_700_000_000_000, &NoWrap).unwrap();
         assert_eq!(c, CardCounts { added: 1, updated: 1, duplicates: 3, invalid: 2 });
-        let s = v.card_summaries();
+        let s = v.card_summaries().unwrap();
         assert_eq!(s.len(), 2);
         assert_eq!((s[0].exp_month, s[0].exp_year, s[0].name.as_str(), s[0].nickname.as_str()), (4, 2033, "A", "Mine"));
         assert_eq!((s[1].last4.as_str(), s[1].brand.as_str()), ("0004", "Mastercard"));

@@ -34,6 +34,24 @@ pub(super) const DEBUG_TO_BROWSER: &str = "lb.rdebug";
 pub(super) const PERF_CTX_TO_BROWSER: &str = "lb.perfctx";
 pub(super) const PERF_SWITCH: &str = "krunk-perf-trace";
 
+/// The browser's public key for sealed bridge messages (0.39.0, `ipc.rs`), read once from the
+/// command line; `None` (an older or a foreign browser process) sends them plain.
+fn browser_key() -> Option<&'static [u8; 32]> {
+    static KEY: std::sync::OnceLock<Option<[u8; 32]>> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let cl = command_line_get_global()?;
+        let v = CefString::from(&cl.switch_value(Some(&CefString::from(super::ipc::KEY_SWITCH)))).to_string();
+        lb_core::ipcseal::key_from_hex(&v)
+    })
+    .as_ref()
+}
+
+/// This renderer's key pair: the browser seals secret answers to its public key.
+fn own_key() -> Option<&'static (zeroize::Zeroizing<[u8; 32]>, [u8; 32])> {
+    static KEY: std::sync::OnceLock<Option<(zeroize::Zeroizing<[u8; 32]>, [u8; 32])>> = std::sync::OnceLock::new();
+    KEY.get_or_init(lb_core::ipcseal::keypair).as_ref()
+}
+
 /// Whether this renderer was started with [`PERF_SWITCH`] (read once).
 fn perf_trace() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -311,6 +329,21 @@ wrap_render_process_handler! {
                     if let Some(mut context) = frame.v8_context() {
                         eval(&mut context, NO_USER_AGENT_DATA);
                     }
+                }
+                return 1;
+            }
+            if name == super::ipc::SEALED_TO_PAGE {
+                // 0.39.0: a secret answer sealed to this renderer; opened here, just before the
+                // page's listener gets it.
+                let Some(bin) = message.argument_list().and_then(|a| a.binary(0)) else { return 1 };
+                let mut data = vec![0u8; bin.size()];
+                if !data.is_empty() {
+                    bin.data(Some(&mut data), 0);
+                }
+                let opened = own_key().and_then(|(sk, _)| lb_core::ipcseal::open(sk, &data));
+                match opened.and_then(|(_, pt)| std::str::from_utf8(&pt).ok().map(CefString::from)) {
+                    Some(json) => deliver(frame, &json),
+                    None => rdebug(frame, "a sealed message did not open"),
                 }
                 return 1;
             }
@@ -594,7 +627,24 @@ wrap_v8_handler! {
             let Some(frame) = v8_context_get_current_context().and_then(|c| c.frame()) else { return 1 };
             let Some(mut message) = process_message_create(Some(&CefString::from(TO_BROWSER))) else { return 1 };
             if let Some(args) = message.argument_list() {
-                args.set_string(0, Some(&text));
+                // 0.39.0: sealed to the browser (with this renderer's key for answers), so what
+                // a page sends (a typed login, the master password) is never plain in the
+                // engine's copies of the message.
+                let sealed = match (browser_key(), own_key()) {
+                    (Some(to), Some((_, me))) => {
+                        let plain = zeroize::Zeroizing::new(text.to_string());
+                        lb_core::ipcseal::seal(to, Some(me), plain.as_bytes())
+                    }
+                    _ => None,
+                };
+                match sealed.and_then(|s| binary_value_create(Some(&s))) {
+                    Some(mut bin) => {
+                        args.set_binary(0, Some(&mut bin));
+                    }
+                    None => {
+                        args.set_string(0, Some(&text));
+                    }
+                }
             }
             frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
             1
