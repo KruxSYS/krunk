@@ -627,3 +627,63 @@ fn a_signed_in_phone_signs_the_website_in() {
     assert_eq!(k.status().stage, SyncStage::SignedOut);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 0.39.0 (Android 0.19.0 ships the 0.37 address core without address UI, director decision
+/// 2026-12-21): an address made on another device (Windows) arrives in the Android vault, survives
+/// a vault write there (a login saved, the vault locked and opened again) and goes back to the
+/// other device byte for byte.
+#[test]
+fn an_address_round_trips_through_an_android_vault() {
+    use lb_core::vault::AddressFields;
+    use zeroize::Zeroizing;
+    let srv = Srv::new();
+    let mut win = Phone::new("addr-win");
+    win.vault.create("vault password w".into(), 1).unwrap();
+    win.sign_in(&srv, "dev-w");
+    let (_, rk) = win.set_up(&srv);
+    win.engine.run(&srv, now()).unwrap();
+    win.engine.run(&srv, now()).unwrap();
+    let z = |s: &str| Zeroizing::new(s.to_string());
+    let fields = AddressFields {
+        given_name: z("Ada"),
+        family_name: z("Lovelace"),
+        street: z("12 Analytical Way\nFlat 3"),
+        city: z("London"),
+        postal_code: z("NW1 6XE"),
+        country: z("GB"),
+        phone: z("+44 20 7946 0000"),
+        email: z("ada@example.org"),
+        nickname: z("Home"),
+        ..Default::default()
+    };
+    let id = win.vault.sync_change(|v, w| v.save_address(None, fields, 2, w)).unwrap().unwrap();
+    let before = win.vault.sync_view(|v| serde_json::to_string(&v.address(&id).unwrap().fields).unwrap()).unwrap();
+    win.engine.run(&srv, now()).unwrap();
+
+    let mut phone = Phone::new("addr-android");
+    phone.vault.create("vault password p".into(), 1).unwrap();
+    phone.sign_in(&srv, "dev-p");
+    phone.engine.turn_on(&srv, now()).unwrap();
+    phone.engine.restore_try(&srv, rk, true, now()).unwrap();
+    phone.engine.restore_confirm(&srv, now()).unwrap();
+    phone.engine.run(&srv, now()).unwrap();
+    let on_phone =
+        phone.vault.sync_view(|v| v.address(&id).map(|a| serde_json::to_string(&a.fields).unwrap())).unwrap();
+    assert_eq!(on_phone.as_deref(), Some(before.as_str()), "arrived on Android unchanged");
+
+    // A vault write on Android (a login saved), then lock and open again: the address is in the file.
+    phone.vault.save_login("https://shop.example/".into(), "ada".into(), "s3cret".into(), 5).unwrap();
+    phone.vault.lock();
+    phone.vault.unlock("vault password p".into(), 6).unwrap();
+    phone.engine.vault_unlocked(now());
+    let kept = phone.vault.sync_view(|v| serde_json::to_string(&v.address(&id).unwrap().fields).unwrap()).unwrap();
+    assert_eq!(kept, before, "kept in the Android vault file");
+    phone.engine.run(&srv, now()).unwrap();
+
+    // Back on the other device: the phone's login came, the address is byte-identical.
+    let r = win.engine.run(&srv, now()).unwrap();
+    assert!(r.changed.passwords, "{r:?}");
+    let after = win.vault.sync_view(|v| serde_json::to_string(&v.address(&id).unwrap().fields).unwrap()).unwrap();
+    assert_eq!(after, before);
+    assert_eq!(win.vault.summaries().unwrap().len(), 1);
+}

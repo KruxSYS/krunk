@@ -3,6 +3,22 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.19.0 — 2026-12-21
+
+- **Your passwords stay encrypted in Krunk's memory while the vault is open.** An unlocked vault
+  used to keep every saved password and note readable in the app's memory. Now they stay
+  encrypted there and are decrypted only at the moment they are used (filling a form, Show, Copy,
+  saving, sync), in buffers that are wiped right after; the key that opened the vault is not kept
+  readable either. The key for that encryption lives on its own memory page that is left out of
+  memory dumps and never swapped to storage, and Krunk replaces it with a new one each time the
+  vault locks. Unlike on Windows, where the system itself protects that key, on Android it is in
+  the app's own memory: reading it needs root or a debuggable build. Site addresses and user names
+  stay readable, since Krunk needs them to find the right login for a page.
+- **Addresses you save on Windows now sync to Android and are kept in your vault there.** Krunk for
+  Android doesn't show or fill them yet; they stay safe in the vault and go back to your other
+  devices unchanged.
+- The newest shared core (from Krunk for Windows 0.38.1), including the faster sync merge.
+
 ## 0.18.0 — 2026-12-13
 
 - **Cloudflare checks stop looping.** On some sites, "Verify you are human" ticked itself (or
