@@ -687,3 +687,113 @@ fn an_address_round_trips_through_an_android_vault() {
     assert_eq!(after, before);
     assert_eq!(win.vault.summaries().unwrap().len(), 1);
 }
+
+/// The upgrade from 0.18.0 (why 0.37.0 said "not before Android is ready"): a phone with logins in
+/// a format 1 vault that already syncs. Its old core skipped the address record and moved the
+/// shared cursor past it. After the upgrade it must catch up without touching the logins, keep
+/// both in the file (format 5), give the address back unchanged, and follow a deletion.
+#[test]
+fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
+    use lb_core::vault::{AddressFields, VaultSync};
+    use zeroize::Zeroizing;
+    let z = |s: &str| Zeroizing::new(s.to_string());
+    let format = |p: &Phone| -> u64 {
+        let f: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(p.root.join("krunk-vault/vault.json")).unwrap()).unwrap();
+        f["format"].as_u64().unwrap()
+    };
+    let logins = |v: &KrunkVault| -> Vec<(String, String, String)> {
+        let mut out: Vec<_> =
+            v.summaries().unwrap().into_iter().map(|s| (s.origin, s.username, v.reveal(s.id).unwrap())).collect();
+        out.sort();
+        out
+    };
+    let address = |v: &KrunkVault, id: &str| {
+        v.sync_view(|v| v.address(id).map(|a| serde_json::to_string(&a.fields).unwrap())).unwrap()
+    };
+
+    let srv = Srv::new();
+    let mut win = Phone::new("addr-up-win");
+    win.vault.create("vault password w".into(), 1).unwrap();
+    win.sign_in(&srv, "dev-w");
+    let (_, rk) = win.set_up(&srv);
+    win.engine.run(&srv, now()).unwrap();
+    win.engine.run(&srv, now()).unwrap();
+
+    let mut phone = Phone::new("addr-up-android");
+    phone.vault.create("vault password p".into(), 1).unwrap();
+    phone.vault.save_login("https://mail.example/".into(), "bob".into(), "bob \"secret\" \\ é".into(), 2).unwrap();
+    phone.vault.save_login("https://bank.example/".into(), "bob".into(), "pin-1234".into(), 3).unwrap();
+    assert_eq!(format(&phone), 1, "logins only, before sync");
+    phone.sign_in(&srv, "dev-p");
+    phone.engine.turn_on(&srv, now()).unwrap();
+    phone.engine.restore_try(&srv, rk, true, now()).unwrap();
+    phone.engine.restore_confirm(&srv, now()).unwrap();
+    phone.engine.run(&srv, now()).unwrap();
+    phone.engine.run(&srv, now()).unwrap();
+    win.engine.run(&srv, now()).unwrap();
+    let before = logins(&phone.vault);
+    assert_eq!(before.len(), 2);
+
+    let fields = AddressFields {
+        given_name: z("Zoë"),
+        family_name: z("O'Neil \"Z\""),
+        street: z("1 Main St\nc/o Ann"),
+        city: z("Dublin"),
+        country: z("IE"),
+        phone: z("+353 1 555 0100"),
+        ..Default::default()
+    };
+    let id = win.vault.sync_change(|v, w| v.save_address(None, fields, now(), w)).unwrap().unwrap();
+    let want = address(&win.vault, &id);
+    assert!(want.is_some());
+    win.engine.run(&srv, now()).unwrap();
+
+    // What 0.18.0's core leaves behind: no address, no trace of it in the book, the cursor past
+    // it and no `addresses_primed`.
+    phone.engine.run(&srv, now()).unwrap();
+    let mut pak = phone.engine.pak().unwrap();
+    pak.book.addresses_primed = false;
+    pak.book.items.retain(|k, _| !k.starts_with("addresses/"));
+    let part = VaultSync::new(&pak.to_bytes(), vec![]).unwrap();
+    phone.vault.sync_change(|v, w| v.sync_apply(vec![], &[], vec![], &[id.clone()], part, w)).unwrap().unwrap();
+    assert_eq!(address(&phone.vault, &id), None);
+    assert_eq!(format(&phone), 4, "0.18.0's file: logins and sync, no addresses");
+
+    // Upgraded: opened from disk, two runs.
+    phone.vault.lock();
+    phone.vault.unlock("vault password p".into(), 4).unwrap();
+    phone.engine.vault_unlocked(now());
+    phone.engine.run(&srv, now()).unwrap();
+    phone.engine.run(&srv, now()).unwrap();
+    assert_eq!(address(&phone.vault, &id), want, "the skipped address arrived");
+    assert_eq!(logins(&phone.vault), before, "the logins are untouched");
+    assert_eq!(format(&phone), 5);
+
+    // A save on the phone, then the file opened by a new process.
+    phone.vault.save_login("https://shop.example/".into(), "bob".into(), "new".into(), 5).unwrap();
+    let after = logins(&phone.vault);
+    phone.vault.lock();
+    let fresh =
+        KrunkVault::with_wrapper(phone.root.join("krunk-vault"), Box::new(NoWrap), KdfParams::insecure_for_tests());
+    fresh.unlock("vault password p".into(), 6).unwrap();
+    assert_eq!(address(&fresh, &id), want);
+    assert_eq!(logins(&fresh), after);
+    fresh.lock();
+    phone.vault.unlock("vault password p".into(), 7).unwrap();
+    phone.engine.vault_unlocked(now());
+    phone.engine.run(&srv, now()).unwrap();
+
+    // Back on the other device: unchanged, with every login.
+    win.engine.run(&srv, now()).unwrap();
+    assert_eq!(address(&win.vault, &id), want, "byte for byte");
+    assert_eq!(logins(&win.vault), after);
+
+    // Deleted there: gone on the phone, the logins stay.
+    win.vault.sync_change(|v, w| v.delete_address(&id, w)).unwrap().unwrap();
+    win.engine.run(&srv, now()).unwrap();
+    phone.engine.run(&srv, now()).unwrap();
+    assert_eq!(address(&phone.vault, &id), None, "the deletion arrived");
+    assert_eq!(logins(&phone.vault), after);
+    assert_eq!(format(&phone), 4);
+}

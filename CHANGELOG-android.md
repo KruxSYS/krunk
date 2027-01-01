@@ -18,7 +18,7 @@ What changed in each Krunk for Android release, newest first. The Windows browse
   debuggable build. Site addresses and user names stay readable, since Krunk needs them to find
   the right login for a page.
 - **Addresses you save on Windows now sync to Android and are kept in your vault there.** Krunk for
-  Android doesn't show or fill them yet; they stay safe in the vault and go back to your other
+  Android can't show, edit or fill them yet; they stay in the vault and go back to your other
   devices unchanged.
 - The newest shared core (from Krunk for Windows 0.38.1), including the faster sync merge.
 
