@@ -167,14 +167,21 @@ impl Phone {
         assert_eq!(self.engine.link_poll(srv, 3).unwrap(), LinkPoll::SignedIn { email: "fx@example.com".into() });
         assert_eq!(self.engine.status().stage, SyncStage::Off);
     }
-    /// First device: returns the passphrase and the recovery key.
+    /// A first device set up without a vault password, as Windows can: returns the passphrase and the
+    /// recovery key. This app only does it with the vault password (`setup_vault`).
     fn set_up(&mut self, srv: &Srv) -> (String, String) {
-        let TurnOn::Setup { secrets } = self.engine.turn_on(srv, now()).unwrap() else { panic!("expected setup") };
-        assert!(matches!(self.engine.setup_confirm(srv, "WRONG".into(), now()), Err(SyncFfiError::WrongCode { .. })));
-        let group = keys::recovery_key_check_group(&secrets.recovery_key);
-        self.engine.setup_confirm(srv, group, now()).unwrap();
+        assert_eq!(self.engine.turn_on(srv, now()).unwrap(), TurnOn::Setup);
+        assert_eq!(self.engine.status().stage, SyncStage::Setup);
+        let (account, acc, device_id) = self.engine.ids().unwrap();
+        let token = self.engine.access(srv, now()).unwrap();
+        let api = Engine::api(srv, &token, now());
+        let me = Me { short: client::my_short(&api, &device_id).unwrap(), device_id };
+        let plan = keys::plan_setup(acc, me.clone(), self.engine.vault_open()).unwrap();
+        let (joined, gen) = client::setup(&api, &plan).unwrap();
+        let st = client::new_state(&account, &me, &joined, gen);
+        self.engine.started(st, joined.pak.as_ref(), now()).unwrap();
         assert_eq!(self.engine.status().stage, SyncStage::On);
-        (secrets.passphrase, secrets.recovery_key)
+        (plan.passphrase.to_string(), plan.recovery_key.to_string())
     }
     fn titles(&self) -> Vec<String> {
         let s = self.store();
@@ -226,7 +233,6 @@ fn set_up_restore_and_sync_both_ways() {
     b.store().add_bookmark(BOOKMARKS_BAR, "From B", "https://b.example/").unwrap();
     b.sign_in(&srv, "dev-b");
     assert_eq!(b.engine.turn_on(&srv, now()).unwrap(), TurnOn::Join);
-    b.engine.restore_begin(&srv, now()).unwrap();
     let wrong = b.engine.restore_try(&srv, z("abandon ability able about above absent absorb"), false, now());
     assert!(matches!(wrong, Err(SyncFfiError::WrongSecret { .. })), "{wrong:?}");
     assert_eq!(b.engine.status().stage, SyncStage::Join { passwords: false }, "no partial state");

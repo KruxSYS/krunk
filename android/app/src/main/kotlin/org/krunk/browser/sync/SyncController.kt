@@ -92,20 +92,9 @@ class SyncController(
 
     suspend fun turnOn(): Result<TurnOn> = runCatchingSync { call { it.turnOn() } }
 
-    suspend fun setupConfirm(group: String): Result<Unit> = runCatchingSync {
-        call { it.setupConfirm(group) }
-        syncNowLater()
-    }
-
-    suspend fun restoreBegin(): Result<Unit> = runCatchingSync { call { it.restoreBegin() } }
-
     suspend fun restoreConfirm(): Result<Unit> = runCatchingSync {
         call { it.restoreConfirm() }
         syncNowLater()
-    }
-
-    suspend fun joinStart(sharePasswords: Boolean): Result<Unit> = runCatchingSync {
-        call { it.joinStart(sharePasswords) }
     }
 
     suspend fun joinPoll(): Result<SyncStage> = runCatchingSync {

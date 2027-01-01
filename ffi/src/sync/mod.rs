@@ -26,7 +26,7 @@ use lb_core::sync::api::{self as sapi, ApiError, Backoff, HttpClient, HttpRespon
 use lb_core::sync::client::{self, Api, NApproval, NStep, SyncFail};
 use lb_core::sync::engine::{self, RunOpts};
 use lb_core::sync::hlc::Hlc;
-use lb_core::sync::keys::{self, EscrowWire, KeyError, Me, PakState, RestorePlan, Secret as SyncSecret, SetupPlan};
+use lb_core::sync::keys::{self, EscrowWire, KeyError, Me, PakState, RestorePlan, Secret as SyncSecret};
 use lb_core::sync::state::{self, parse_account_id, SyncState};
 use lb_core::sync::{coll, local, pak, rotate};
 use lb_core::vault::VaultSync;
@@ -150,7 +150,7 @@ pub enum SyncFfiError {
     WrongSecret {
         text: String,
     },
-    /// The 6 digits didn't match, or the recovery key group typed back is wrong.
+    /// The 6 digits didn't match.
     WrongCode {
         text: String,
     },
@@ -309,7 +309,7 @@ pub enum SyncStage {
     Join {
         passwords: bool,
     },
-    /// First device: the passphrase and recovery key were shown; the user types the group back.
+    /// First device: the vault password turns sync on ([`KrunkSync::setup_vault`]).
     Setup,
     /// Restore found the keys: the devices that keep access, for the user to confirm.
     RestoreConfirm {
@@ -413,21 +413,8 @@ pub enum LinkPoll {
 pub enum TurnOn {
     /// The account already syncs: ask a device or restore.
     Join,
-    /// This is the first device.
-    Setup { secrets: SetupSecretsText },
-}
-
-/// [`SetupSecrets`] inside [`TurnOn`] (records in an enum must be plain data).
-#[derive(Clone, PartialEq, Eq, uniffi::Record)]
-pub struct SetupSecretsText {
-    pub passphrase: String,
-    pub recovery_key: String,
-}
-
-impl std::fmt::Debug for SetupSecretsText {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SetupSecretsText(…)")
-    }
+    /// This is the first device. Nothing secret exists yet: [`KrunkSync::setup_vault`] makes the keys.
+    Setup,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
@@ -496,7 +483,6 @@ pub(crate) struct Engine {
     linking: Option<Linking>,
     sync: Option<SyncState>,
     stage: Stage,
-    plan: Option<SetupPlan>,
     escrow: Option<EscrowWire>,
     restore: Option<RestorePlan>,
     joining: Option<NApproval>,
@@ -587,7 +573,6 @@ impl Engine {
             linking: None,
             sync: None,
             stage: Stage::Off,
-            plan: None,
             escrow: None,
             restore: None,
             joining: None,
@@ -873,7 +858,6 @@ impl Engine {
             let _ = store.sync_forget(delete_data);
         }
         self.stage = Stage::Off;
-        self.plan = None;
         self.escrow = None;
         self.restore = None;
         self.joining = None;
@@ -919,61 +903,20 @@ impl Engine {
         if self.sync.is_some() {
             return Err(not_now("Sync is already on."));
         }
-        let (_, acc, device) = self.ids()?;
+        let (_, _, device) = self.ids()?;
         let token = self.access(http, now)?;
         let api = Self::api(http, &token, now);
         let st = client::state(&api).map_err(|e| sync_err(&e))?;
-        let short = client::my_short(&api, &device).map_err(|e| sync_err(&e))?;
-        let passwords = self.vault_open();
+        // A device the server doesn't list fails here, before anyone types a password.
+        client::my_short(&api, &device).map_err(|e| sync_err(&e))?;
         if st.keyset_gen.is_some() {
-            self.stage = Stage::Join { passwords };
+            self.stage = Stage::Join { passwords: self.vault_open() };
             self.message = None;
             return Ok(TurnOn::Join);
         }
-        let plan =
-            keys::plan_setup(acc, Me { device_id: device, short }, passwords).map_err(|e| sync_err(&e.into()))?;
-        let secrets =
-            SetupSecretsText { passphrase: plan.passphrase.to_string(), recovery_key: plan.recovery_key.to_string() };
-        self.plan = Some(plan);
         self.stage = Stage::Setup;
         self.message = None;
-        Ok(TurnOn::Setup { secrets })
-    }
-
-    /// First device: the user typed the asked group of the recovery key back.
-    pub(crate) fn setup_confirm(&mut self, http: &dyn HttpClient, group: String, now: i64) -> R<()> {
-        if !matches!(self.stage, Stage::Setup) {
-            return Err(not_now("Start again with Turn on sync."));
-        }
-        let ok = self.plan.as_ref().is_some_and(|p| keys::recovery_key_confirmed(&p.recovery_key, &group));
-        if !ok {
-            return Err(SyncFfiError::WrongCode {
-                text: "Type the last group of 4 characters of your recovery key (before the last dash) to show you saved it."
-                    .into(),
-            });
-        }
-        let (account, _, device) = self.ids()?;
-        let token = self.access(http, now)?;
-        let plan = self.plan.take().ok_or_else(|| not_now("Start again with Turn on sync."))?;
-        let api = Self::api(http, &token, now);
-        match client::setup(&api, &plan) {
-            Ok((joined, gen)) => {
-                let me = Me { device_id: device, short: plan.me.short };
-                self.started(client::new_state(&account, &me, &joined, gen), joined.pak.as_ref(), now)?;
-                self.message = Some("Sync is set up. Keep your passphrase and recovery key safe.".into());
-                Ok(())
-            }
-            Err(SyncFail::Api(ApiError::Conflict(_))) => {
-                self.stage = Stage::Join { passwords: self.vault_open() };
-                let text = "Another device has set up sync meanwhile. Restore or ask it to approve this one.";
-                self.message = Some(text.into());
-                Err(SyncFfiError::NotNow { text: text.into() })
-            }
-            Err(e) => {
-                self.plan = Some(plan);
-                Err(sync_err(&e))
-            }
-        }
+        Ok(TurnOn::Setup)
     }
 
     fn started(&mut self, st: SyncState, pak: Option<&PakState>, now: i64) -> R<()> {
@@ -1009,7 +952,6 @@ impl Engine {
         match client::setup(&api, &plan) {
             Ok((joined, gen)) => {
                 let me = Me { device_id: device, short };
-                self.plan = None;
                 self.started(client::new_state(&account, &me, &joined, gen), joined.pak.as_ref(), now)?;
                 self.message = Some("Sync is on. On your other devices, sign in and type this vault password.".into());
                 Ok(())
@@ -1101,7 +1043,7 @@ impl Engine {
     }
 
     /// Restore, step 1 of 3: fetches the escrow (once per attempt: it is limited to 5 a day).
-    pub(crate) fn restore_begin(&mut self, http: &dyn HttpClient, now: i64) -> R<()> {
+    fn restore_begin(&mut self, http: &dyn HttpClient, now: i64) -> R<()> {
         if !matches!(self.stage, Stage::Join { .. } | Stage::RestoreConfirm { .. }) {
             return Err(not_now("Start again with Turn on sync."));
         }
@@ -1202,21 +1144,6 @@ impl Engine {
         }
     }
 
-    /// Asks a device that syncs for the keys.
-    pub(crate) fn join_start(&mut self, http: &dyn HttpClient, share_passwords: bool, now: i64) -> R<()> {
-        if !matches!(self.stage, Stage::Join { .. }) {
-            return Err(not_now("Start again with Turn on sync."));
-        }
-        let token = self.access(http, now)?;
-        let api = Self::api(http, &token, now);
-        let with_vault = share_passwords && self.vault_open();
-        self.joining = Some(NApproval::start(&api, with_vault).map_err(|e| sync_err(&e))?);
-        self.stage = Stage::Joining { enter_code: false };
-        // The screen says what to do on the other device.
-        self.message = None;
-        Ok(())
-    }
-
     /// Polls the approval (every 3 s while the screen shows it).
     pub(crate) fn join_poll(&mut self, http: &dyn HttpClient, now: i64) -> R<SyncStage> {
         let Some(mut n) = self.joining.take() else { return Err(not_now("No request is waiting.")) };
@@ -1296,7 +1223,6 @@ impl Engine {
 
     /// Leaves the current step (setup, restore, a request to join).
     pub(crate) fn cancel(&mut self, http: &dyn HttpClient, now: i64) {
-        self.plan = None;
         self.restore = None;
         self.escrow = None;
         if let Some(n) = self.joining.take() {
@@ -1875,14 +1801,6 @@ impl KrunkSync {
         self.engine().turn_on(&Foreign(self.transport.as_ref()), crate::now_ms())
     }
 
-    pub fn setup_confirm(&self, group: String) -> Result<(), SyncFfiError> {
-        self.engine().setup_confirm(&Foreign(self.transport.as_ref()), group, crate::now_ms())
-    }
-
-    pub fn restore_begin(&self) -> Result<(), SyncFfiError> {
-        self.engine().restore_begin(&Foreign(self.transport.as_ref()), crate::now_ms())
-    }
-
     /// `secret`: UTF-8 bytes, as every secret here; the caller wipes its array.
     pub fn restore_try(&self, secret: Vec<u8>, is_recovery_key: bool) -> Result<SyncStage, SyncFfiError> {
         let secret = typed(secret)?;
@@ -1891,10 +1809,6 @@ impl KrunkSync {
 
     pub fn restore_confirm(&self) -> Result<(), SyncFfiError> {
         self.engine().restore_confirm(&Foreign(self.transport.as_ref()), crate::now_ms())
-    }
-
-    pub fn join_start(&self, share_passwords: bool) -> Result<(), SyncFfiError> {
-        self.engine().join_start(&Foreign(self.transport.as_ref()), share_passwords, crate::now_ms())
     }
 
     pub fn join_poll(&self) -> Result<SyncStage, SyncFfiError> {

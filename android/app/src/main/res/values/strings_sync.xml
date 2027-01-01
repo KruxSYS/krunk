@@ -18,13 +18,6 @@
     <string name="sync_sign_out_text">This device\'s sync keys and sign-in are deleted. Your bookmarks, history and passwords stay on this device unless you also remove what came from sync.</string>
     <string name="sync_sign_out_keep">Sign out, keep data</string>
     <string name="sync_sign_out_remove">Sign out and remove synced data</string>
-    <string name="sync_setup_title">Your sync passphrase and recovery key</string>
-    <string name="sync_setup_text">This is the first device of your account to sync. Write these down and keep them safe and private: with either one you can restore your synced data on a new device. The Krunk website never asks for them.</string>
-    <string name="sync_passphrase">Passphrase</string>
-    <string name="sync_recovery_key">Recovery key</string>
-    <string name="sync_copy">Copy</string>
-    <string name="sync_setup_group">Last group of the recovery key (4 characters before the last dash)</string>
-    <string name="sync_setup_confirm">I saved them: turn on sync</string>
     <string name="sync_restore_confirm_title">These devices keep access to your sync data</string>
     <plurals name="sync_restore_confirm_revoked">
         <item quantity="one">%1$d removed device doesn\'t.</item>

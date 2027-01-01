@@ -63,7 +63,6 @@ import org.krunk.browser.ui.vault.BiometricOfferDialog
 import org.krunk.browser.ui.vault.PasswordField
 import org.krunk.browser.ui.vault.SecretField
 import org.krunk.browser.ui.vault.SecureVaultSurface
-import org.krunk.browser.ui.vault.VaultClipboard
 import org.krunk.browser.ui.vault.VaultPort
 import org.krunk.browser.ui.vault.offersBiometric
 import org.krunk.browser.ui.vault.rememberSecretField
@@ -75,11 +74,9 @@ import org.krunk.browser.vault.VaultState
 import org.krunk.ffi.DeviceTabs
 import org.krunk.ffi.LinkPoll
 import org.krunk.ffi.PasswordsSync
-import org.krunk.ffi.SetupSecretsText
 import org.krunk.ffi.SyncFfiException
 import org.krunk.ffi.SyncStage
 import org.krunk.ffi.SyncStatus
-import org.krunk.ffi.TurnOn
 
 /**
  * Settings › Account & sync (0.6.0): sign-in by code, turning sync on (first device, ask a
@@ -95,7 +92,6 @@ fun SyncScreen(vm: BrowserViewModel) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var secrets by remember { mutableStateOf<SetupSecretsText?>(null) }
     // Set when the sync setup just made this phone's vault: "Unlock with your fingerprint?"
     var offerBio by remember { mutableStateOf(false) }
     val vaultPort = remember(app) { vaultPort(app) }
@@ -157,9 +153,9 @@ fun SyncScreen(vm: BrowserViewModel) {
                 SyncStage.Off -> {
                     Account(st)
                     Text(stringResource(R.string.sync_turn_on_help), style = MaterialTheme.typography.bodySmall)
-                    Button(enabled = !busy, onClick = {
-                        act { sync.turnOn().onSuccess { if (it is TurnOn.Setup) secrets = it.secrets } }
-                    }) { Text(stringResource(R.string.sync_turn_on)) }
+                    Button(enabled = !busy, onClick = { act { sync.turnOn() } }) {
+                        Text(stringResource(R.string.sync_turn_on))
+                    }
                     SignOutButton(sync, busy) { act(it) }
                 }
 
@@ -179,7 +175,7 @@ fun SyncScreen(vm: BrowserViewModel) {
                             openVaultWith(app, secret).fold(
                                 onSuccess = { made ->
                                     if (made && offersBiometric(vaultPort.biometric)) offerBio = true
-                                    sync.setupVault(secret).onSuccess { secrets = null }
+                                    sync.setupVault(secret)
                                 },
                                 onFailure = { Result.failure<Unit>(it) },
                             )
@@ -296,43 +292,6 @@ private fun SignOutButton(sync: SyncController, busy: Boolean, act: (suspend () 
                 }) { Text(stringResource(R.string.sync_sign_out_remove)) }
             },
         )
-    }
-}
-
-@Composable
-private fun Setup(s: SetupSecretsText, busy: Boolean, onConfirm: (String) -> Unit) {
-    // The passphrase and the recovery key are on screen: no screenshots, no recents thumbnail.
-    SecureVaultSurface()
-    val context = LocalContext.current
-    var group by remember { mutableStateOf("") }
-    Text(stringResource(R.string.sync_setup_title), style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.sync_setup_text))
-    Secret(stringResource(R.string.sync_passphrase), s.passphrase) {
-        VaultClipboard.copyPassword(context, s.passphrase)
-    }
-    Secret(stringResource(R.string.sync_recovery_key), s.recoveryKey) {
-        VaultClipboard.copyPassword(context, s.recoveryKey)
-    }
-    OutlinedTextField(
-        value = group,
-        onValueChange = { group = it.take(8) },
-        label = { Text(stringResource(R.string.sync_setup_group)) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Button(enabled = !busy && group.isNotBlank(), onClick = { onConfirm(group) }) {
-        Text(stringResource(R.string.sync_setup_confirm))
-    }
-}
-
-@Composable
-private fun Secret(label: String, value: String, onCopy: () -> Unit) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(value, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
-            TextButton(onClick = onCopy) { Text(stringResource(R.string.sync_copy)) }
-        }
     }
 }
 
