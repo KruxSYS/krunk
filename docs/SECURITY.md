@@ -404,7 +404,7 @@ The design is in README, "VPN (0.14.0)", and `vpn/README.md`. What matters for s
 ### Assets
 | Asset | Where it lives |
 |-------|----------------|
-| Saved logins (origin, username, password, note) | `vault.json`, encrypted. While the vault is unlocked (0.39.0) passwords, notes, card numbers and billing addresses stay encrypted in memory too (below); origins and usernames are readable in memory. Plaintext exists only at the point of use (a fill, Show, Copy, a save, a sync run) in wiped buffers, in the UI while an entry is shown or edited, and on the clipboard for at most 30 s after "Copy". |
+| Saved logins (origin, username, password, note) | `vault.json`, encrypted. While the vault is unlocked (0.39.0) passwords, notes, card numbers and billing addresses stay encrypted in memory too (below); origins and usernames are readable in memory. Plaintext exists only at the point of use (a fill, Show, Copy, a save, a sync run) in wiped buffers, in the UI while an entry is shown or edited, and on the clipboard for at most 30 s after "Copy". Android has more exceptions, listed under "Memory on Android" below. |
 | Master password | Never stored. It passes once through the passwords page or the unlock prompt to the host, is wiped after the KDF, and is never logged. |
 | Keys (KEK, vault key VK) | KEK is derived on unlock, used to open the vault key and the key-check record, and then kept only encrypted under the memory key (Android's biometric switch reads it; Windows never does). A master-password check opens the key-check record with a freshly derived key. VK is kept encrypted under the memory key while unlocked, and is stored only wrapped (KEK, then DPAPI). Keys are passed by reference, never moved, so no stale copy stays behind. |
 | Unlock state | The host only. The UI never decides whether the vault is unlocked. |
@@ -504,16 +504,50 @@ VK  --XChaCha20-Poly1305--> manifest (ordered entry ids + generation)
   (`core::ipcseal`): renderers seal everything they send to the browser's key (passed on their
   command line) and name their own key; fills and reveals are sealed back to it, so the engine's
   IPC copies are ciphertext. Verified with canary dumps on Windows (0.39.0: no password, note or
-  KEK in the browser process while unlocked or after a lock). On Android (0.19.0) the memory key is
-  on its own `mmap` page with `MADV_DONTDUMP` and `mlock` (`krunk_ffi::memguard`), not guarded by
-  the system: root or a debuggable build can read it. A memory scan of the release app found no
-  password and no KEK while unlocked or locked (0.18.0 had both), but a password that was shown
-  (and the typed vault password) stays in the Java heap, and a shown one in UniFFI's freed
-  buffers, until that memory is reused, also after a lock. Still outside our control: code
+  KEK in the browser process while unlocked or after a lock). Still outside our control: code
   running inside Krunk (it can use the key like Krunk does), the DOM and script memory of the page
   being filled and of the passwords page while it shows a secret, the master password typed into
   the unlock form (in the page's renderer), serde_json's scratch buffer for escaped strings while
   the vault file is read, and clipboard memory (owned by Windows). Origins and usernames are kept
   readable on purpose.
+- **Memory on Android (0.19.1).** The same sealing, with these differences:
+  - The memory key is on its own `mmap` page with `MADV_DONTDUMP` and `mlock`
+    (`krunk_ffi::memguard`). The system does not guard it: root or a debuggable build can read it.
+  - Passwords cross from Rust to Kotlin as byte arrays that are wiped after use. What the Rust
+    library frees (blocks up to 64 KiB) is zeroed by its allocator (`ffi/src/wipe.rs`).
+  - The vault password is typed into an array that is edited in place (`SecretField`). It is wiped
+    when the vault opens, when the screen is left and at every lock. A shown password (`Secret`) is
+    drawn one character at a time. It is wiped on Hide, after 30 s, on closing, on leaving Krunk
+    and at every lock. No String is made of either.
+
+  Measured with a memory scanner running as root against the release build, with made-up
+  passwords. The numbers are copies in the app process (UTF-8 and UTF-16 together). In every scan
+  a control, the readable user name, was found:
+
+  | | Vault key (KEK) | Shown password | Typed vault password |
+  |---|---|---|---|
+  | 0.19.0, while shown | 0 | 11 | 4 |
+  | 0.19.0, after the lock | 0 | 10 | 4 |
+  | 0.19.1, while shown | 0 | 1 (the one on screen) | 0 |
+  | 0.19.1, after the lock (3 rounds) | 0 | 0 | 0 |
+  | 0.19.1, 30 s after Show | 0 | 0 | 0 |
+  | 0.19.1, locked while shown | 0 | 0 | 0 |
+
+  **This was measured on an emulator (Android 16, x86_64), not on a real phone or TV.** The zeros
+  hold for these steps only (unlock, Show, Hide, lock). Plaintext can still be in memory, also after
+  a lock and until Android reuses it, in these cases:
+  - **Website logins:** filling, saving, a suggested strong password and a website's own sign-in
+    prompt. GeckoView's login API takes and gives Strings, and the page has the password too.
+    Measured: 27 copies of a password that was saved from a page and filled again, after the lock
+    (the vault password: 0).
+  - **Copy:** the clipboard needs a String. Measured: 1 copy left in the app after the clipboard was
+    emptied (30 s) and the vault locked.
+  - **A screen reader** (speech or braille) gets a shown password as a String when it asks for it.
+    Measured with TalkBack: 3 copies after the lock. It is never given the characters typed into a
+    password field.
+  - **Notes** are Strings in the app once the login is opened, edited or saved.
+  - **VPN user names and passwords** are in a store of their own, not in the vault, and are Strings.
+  - **The keyboard app** and the system's own copies of what it sends.
+  - **The picture on screen** while a password is shown.
 - **Rolling the whole vault file back to an older copy.** This is not detected; it would
   restore older (still encrypted) logins.

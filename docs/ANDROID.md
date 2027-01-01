@@ -218,9 +218,24 @@ that cannot leave the device (StrongBox when the device has one).
   every guess). Choose a long vault password; a few unrelated words are easy to keep and hard to
   guess.
 - **While the vault is open (since 0.19.0):** passwords, notes and the vault's keys stay encrypted
-  in Krunk's memory and are decrypted when used. What you show, copy or fill, and the vault
-  password you type, passes through Android's text handling and can stay in the app's memory
-  until Android reuses it, also after a lock.
+  in Krunk's memory and are decrypted when used.
+- **What is wiped (since 0.19.1):** a password you show is wiped from memory when you hide it,
+  after 30 seconds, when you close it or leave Krunk, and at every lock. The vault password you
+  type is wiped when the vault opens, when you leave the screen and at every lock.
+- **What can still stay in the app's memory** until Android reuses it, also after a lock: a
+  password filled into, saved from or suggested for a website, or typed into a website's own
+  sign-in prompt; a password you copy; a shown password read out by a screen reader; notes of a
+  login you opened; the user name and password of a VPN profile. The keyboard app sees what you
+  type, and a shown password is in the picture on screen. The measurements, made on an emulator
+  and not on a real phone or TV, are in [SECURITY.md](SECURITY.md) ("Memory on Android").
+- **Password fields in Krunk's own screens (since 0.19.1)** have no Copy, Cut or selection handles
+  (a long press offers Paste and Select all), and other password managers are not offered the vault
+  password. They refuse text that is too long and say so. An emoji made of several parts is drawn
+  as its separate pieces when shown; the password is not changed.
+- **If the vault refuses your password after you joined sync** with a version from 0.6.2 to 0.19.0:
+  a typing mistake made while joining could become this phone's vault password (fixed in 0.19.1).
+  Open the vault with the password as you mistyped it, then set the right one with Passwords › ⋮ ›
+  Change password.
 - **What an unlocked vault does not protect against:** someone holding your unlocked phone while
   the vault is open; malware with root access or a debugger on the app; accessibility services
   and the keyboard app you allowed, which see what you see and type; and the page itself, since a

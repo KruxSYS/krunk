@@ -3,6 +3,39 @@
 What changed in each Krunk for Android release, newest first. The Windows browser's list is
 `CHANGELOG.md`.
 
+## 0.19.1 — 2027-01-01
+
+- **A password you show and the vault password you type are now wiped from Krunk's memory.** In
+  0.19.0 copies of both could stay there until Android reused the memory, also after the vault
+  locked. Now a password you show is wiped when you hide it, after 30 seconds, when you close it or
+  leave Krunk, and when the vault locks. The vault password you type is wiped as soon as the vault
+  opens, when you leave the screen, and when the vault locks.
+- **What can still be read in Krunk's memory,** some of it also after a lock, until Android reuses
+  the memory:
+  - a password filled into, saved from or suggested for a website, or typed into a website's own
+    sign-in prompt;
+  - a password you copy (the clipboard itself is emptied after 30 seconds);
+  - a shown password that a screen reader such as TalkBack reads out;
+  - the note of a login you opened;
+  - the user name and password of a VPN profile;
+  - what you type, in the keyboard app and in Android's own copies of it (Krunk can't wipe those);
+  - the picture on the screen while a password is shown.
+- **Fixed: a typing mistake while joining sync could become this phone's vault password.** If you
+  mistyped the vault password while joining sync on a phone that had no vault yet, Krunk refused
+  it and then accepted the right one, but the phone's vault kept the mistyped one. After the next
+  lock the right password no longer opened it. This was so in every version since 0.6.2. If it
+  happened to you, your logins are not lost: open the vault with the password as you mistyped it,
+  then choose Passwords › ⋮ › Change password and set the vault password you use for sync.
+- **Fixed on Android TV:** the remote's arrows now reach the eye (show what you type) in a
+  password field.
+- **Password fields in Krunk's own screens work a little differently.**
+  - They have no Copy or Cut and no selection handles. A long press offers Paste and Select all.
+  - Other password managers are no longer offered your vault password, to fill it in or to save it.
+  - An emoji made of several parts (a family, a flag, a skin tone) is drawn as its separate
+    pieces when the password is shown. The password itself is not changed.
+  - Text that is too long is refused with a message instead of being cut off.
+  - When you edit a login, its password field is empty. Leave it empty to keep the password.
+
 ## 0.19.0 — 2027-01-01
 
 - **Your passwords stay encrypted in Krunk's memory while the vault is open.** An unlocked vault
