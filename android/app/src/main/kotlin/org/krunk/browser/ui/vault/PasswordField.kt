@@ -115,13 +115,15 @@ import org.krunk.browser.R
  * text is shown is not kept across a recreation, and neither is the text. An accessibility service
  * gets a password field with dots, also while the eye is open.
  *
- * [onIme] is for the keyboard's Done; without one Done puts the keyboard away.
+ * [help] stands below the field while there is no [error]. [onIme] is for the keyboard's Done;
+ * without one Done puts the keyboard away.
  */
 @Composable
 internal fun PasswordField(
     field: SecretField,
     label: String,
     modifier: Modifier = Modifier,
+    help: String? = null,
     error: String? = null,
     enabled: Boolean = true,
     imeAction: ImeAction = ImeAction.Next,
@@ -259,7 +261,7 @@ internal fun PasswordField(
             } else {
                 null
             },
-            supportingText = problem?.let { { Text(it) } },
+            supportingText = (problem ?: help)?.let { { Text(it) } },
             colors = colors,
         )
     }

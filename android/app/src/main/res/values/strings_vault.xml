@@ -57,7 +57,7 @@
     <string name="vault_field_site_hint">https://example.com</string>
     <string name="vault_field_username">User name</string>
     <string name="vault_field_password">Password</string>
-    <string name="vault_field_password_keep">New password (empty: keep the current one)</string>
+    <string name="vault_field_password_keep">Leave empty to keep the current one</string>
     <string name="vault_field_note">Note</string>
     <string name="vault_password_hidden">Password, hidden</string>
     <string name="vault_password_shown">Password, shown</string>

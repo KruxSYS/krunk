@@ -250,8 +250,9 @@ private fun EditorDialog(holder: VaultUiState, editor: VaultDialog.Editor) {
                 PasswordField(
                     field = holder.loginPassword,
                     label = stringResource(
-                        if (editor.id == null) R.string.vault_field_password else R.string.vault_field_password_keep,
+                        if (editor.id == null) R.string.vault_field_password else R.string.vault_new_vault_password,
                     ),
+                    help = if (editor.id == null) null else stringResource(R.string.vault_field_password_keep),
                     error = errorFor(EntryField.PASSWORD),
                 )
                 OutlinedTextField(
