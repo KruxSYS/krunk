@@ -1346,4 +1346,14 @@ fn a_waiting_password_does_not_hold_the_memory_key_at_a_lock() {
     v.unlock(b(PW), T0).unwrap();
     let id = v.summaries().unwrap()[0].id.clone();
     assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
+
+    // A change sync never heard of: past the lock there is no password for it, sealed or not, only
+    // the fact that there was a change. The next unlock brings the password again.
+    v.change_password(b(PW), b("another password")).unwrap();
+    assert!(v.waiting_for_sync().unwrap().1);
+    v.lock();
+    assert_eq!(lb_core::memseal::live_count(), 0, "no password is kept for the change");
+    assert_eq!(v.waiting_for_sync(), None);
+    v.unlock(b("another password"), T0).unwrap();
+    assert!(v.waiting_for_sync().unwrap().1, "still a change");
 }
