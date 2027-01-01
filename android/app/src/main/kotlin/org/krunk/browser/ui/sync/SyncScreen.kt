@@ -18,7 +18,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -48,7 +47,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -76,7 +74,6 @@ import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultState
 import org.krunk.ffi.DeviceTabs
 import org.krunk.ffi.LinkPoll
-import org.krunk.ffi.PasswordsAsk
 import org.krunk.ffi.PasswordsSync
 import org.krunk.ffi.SetupSecretsText
 import org.krunk.ffi.SyncFfiException
@@ -340,47 +337,6 @@ private fun Secret(label: String, value: String, onCopy: () -> Unit) {
 }
 
 @Composable
-private fun Join(
-    app: KrunkApp,
-    busy: Boolean,
-    onOpenVault: () -> Unit,
-    onAsk: (Boolean) -> Unit,
-    onRestore: (String, Boolean) -> Unit,
-) {
-    SecureVaultSurface()
-    var share by remember { mutableStateOf(true) }
-    var secret by remember { mutableStateOf("") }
-    val vaultOpen = app.vault.state.collectAsState().value == org.krunk.browser.vault.VaultState.UNLOCKED
-    Text(stringResource(R.string.sync_join_text))
-    // 0.6.1: the passwords key is kept in the vault, so it comes along only into an open vault.
-    if (!vaultOpen) {
-        Text(stringResource(R.string.sync_join_vault_first), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onOpenVault) { Text(stringResource(R.string.sync_open_passwords)) }
-    }
-    Button(enabled = !busy, onClick = { onAsk(share && vaultOpen) }) { Text(stringResource(R.string.sync_join_ask)) }
-    if (vaultOpen) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.sync_join_share_passwords), Modifier.weight(1f))
-            Switch(checked = share, onCheckedChange = { share = it })
-        }
-    }
-    HorizontalDivider()
-    OutlinedTextField(
-        value = secret,
-        onValueChange = { secret = it.take(256) },
-        label = { Text(stringResource(R.string.sync_restore_label)) },
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Button(enabled = !busy && secret.isNotBlank(), onClick = {
-        onRestore(secret, secret.trim().uppercase().startsWith("KRNK-"))
-    }) { Text(stringResource(R.string.sync_restore)) }
-    if (busy) Text(stringResource(R.string.sync_restore_working), style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
 private fun RestoreConfirm(
     stage: SyncStage.RestoreConfirm,
     busy: Boolean,
@@ -521,9 +477,9 @@ private fun typeLabel(name: String): Int = when (name) {
 }
 
 /**
- * Whether passwords sync here and, when the phone has no passwords key yet, how to get it
- * (0.6.2): "Ask my PC" (the PC approves and shows 6 digits) or the sync passphrase / recovery
- * key. Its own errors show right under its buttons, not at the end of the screen.
+ * Whether passwords sync here and, when the phone has no passwords key yet, how to get it: with
+ * the vault password (0.6.2). Its own errors show right under its button, not at the end of the
+ * screen.
  */
 @Composable
 private fun Passwords(

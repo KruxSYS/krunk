@@ -99,9 +99,6 @@ class SyncController(
 
     suspend fun restoreBegin(): Result<Unit> = runCatchingSync { call { it.restoreBegin() } }
 
-    suspend fun restoreTry(secret: ByteArray, recoveryKey: Boolean): Result<SyncStage> =
-        runCatchingSync { call { it.restoreTry(secret, recoveryKey) } }
-
     suspend fun restoreConfirm(): Result<Unit> = runCatchingSync {
         call { it.restoreConfirm() }
         syncNowLater()
@@ -120,12 +117,6 @@ class SyncController(
     suspend fun joinCode(code: String): Result<Unit> = runCatchingSync { call { it.joinCode(code) } }
 
     suspend fun cancel() = call { it.cancel() }
-
-    /** "Add passwords" (0.6.1): the passphrase or recovery key gives this phone the passwords key. */
-    suspend fun addPasswords(secret: ByteArray, recoveryKey: Boolean): Result<Unit> = runCatchingSync {
-        call { it.addPasswords(secret, recoveryKey) }
-        syncNowLater()
-    }
 
     /** Join with the vault password (0.6.2): the one secret; goes on to the devices to confirm. */
     suspend fun restoreVault(password: ByteArray): Result<SyncStage> =

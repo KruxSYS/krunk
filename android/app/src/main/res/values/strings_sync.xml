@@ -25,12 +25,6 @@
     <string name="sync_copy">Copy</string>
     <string name="sync_setup_group">Last group of the recovery key (4 characters before the last dash)</string>
     <string name="sync_setup_confirm">I saved them: turn on sync</string>
-    <string name="sync_join_text">Your account already syncs on another device. Get the keys from it, or restore with your sync passphrase or recovery key.</string>
-    <string name="sync_join_ask">Ask a device that syncs</string>
-    <string name="sync_join_share_passwords">Ask for passwords too</string>
-    <string name="sync_restore_label">Passphrase or recovery key (KRNK-…)</string>
-    <string name="sync_restore">Restore</string>
-    <string name="sync_restore_working">Checking… (this takes a few seconds)</string>
     <string name="sync_restore_confirm_title">These devices keep access to your sync data</string>
     <plurals name="sync_restore_confirm_revoked">
         <item quantity="one">%1$d removed device doesn\'t.</item>
@@ -61,7 +55,6 @@
     <string name="sync_alarm_title">Sync stopped</string>
     <string name="sync_open_tab">Open</string>
     <string name="sync_open_passwords">Open Passwords</string>
-    <string name="sync_join_vault_first">To bring your passwords along, create or unlock your password vault first (Passwords), then come back. Without it, everything else syncs and you can add passwords later.</string>
     <string name="sync_pw_on">Passwords sync while your password vault is unlocked.</string>
     <string name="sync_pw_locked">Passwords: unlock your password vault to sync them.</string>
     <string name="sync_pw_no_vault">Passwords don\'t sync on this phone yet: it has no password vault. Create one in Passwords, then come back here to add your passwords.</string>
