@@ -8,6 +8,11 @@ use lb_core::vault::{KdfParams, NoWrap};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
+/// A secret as the object hands it to the engine.
+fn z(s: impl Into<String>) -> Zeroizing<String> {
+    Zeroizing::new(s.into())
+}
+
 const ACC: &str = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
 
 /// The website + API for the tests. The in-memory server takes the device id as bearer token.
@@ -222,12 +227,12 @@ fn set_up_restore_and_sync_both_ways() {
     b.sign_in(&srv, "dev-b");
     assert_eq!(b.engine.turn_on(&srv, now()).unwrap(), TurnOn::Join);
     b.engine.restore_begin(&srv, now()).unwrap();
-    let wrong = b.engine.restore_try(&srv, "abandon ability able about above absent absorb".into(), false, now());
+    let wrong = b.engine.restore_try(&srv, z("abandon ability able about above absent absorb"), false, now());
     assert!(matches!(wrong, Err(SyncFfiError::WrongSecret { .. })), "{wrong:?}");
     assert_eq!(b.engine.status().stage, SyncStage::Join { passwords: false }, "no partial state");
     assert!(!b.files().contains(&"sync.json".to_string()));
     assert_eq!(b.titles(), vec!["From B".to_string()], "local data untouched");
-    let stage = b.engine.restore_try(&srv, passphrase, false, now()).unwrap();
+    let stage = b.engine.restore_try(&srv, z(passphrase), false, now()).unwrap();
     assert!(matches!(stage, SyncStage::RestoreConfirm { ref devices, .. } if devices.len() == 1), "{stage:?}");
     assert_eq!(srv.count("keys/escrow"), 1, "one escrow fetch for both attempts");
     b.engine.restore_confirm(&srv, now()).unwrap();
@@ -295,7 +300,7 @@ fn a_removed_device_drops_its_keys_and_keeps_its_data() {
     let mut b = Phone::new("rev-b");
     b.sign_in(&srv, "dev-b");
     b.engine.turn_on(&srv, now()).unwrap();
-    b.engine.restore_try(&srv, rk, true, now()).unwrap();
+    b.engine.restore_try(&srv, z(rk), true, now()).unwrap();
     b.engine.restore_confirm(&srv, now()).unwrap();
     b.store().add_bookmark(BOOKMARKS_BAR, "Mine", "https://mine.example/").unwrap();
     b.engine.run(&srv, now()).unwrap();
@@ -329,7 +334,7 @@ fn sign_out_keeps_or_removes_what_came_from_sync() {
         b.store().add_bookmark(BOOKMARKS_BAR, "Own", "https://own.example/").unwrap();
         b.sign_in(&srv, "dev-b");
         b.engine.turn_on(&srv, now()).unwrap();
-        b.engine.restore_try(&srv, rk, true, now()).unwrap();
+        b.engine.restore_try(&srv, z(rk), true, now()).unwrap();
         b.engine.restore_confirm(&srv, now()).unwrap();
         b.engine.run(&srv, now()).unwrap();
         assert_eq!(b.titles(), vec!["From A".to_string(), "Own".to_string()]);
@@ -367,7 +372,10 @@ fn bad_input_is_refused_before_any_request() {
     p.sign_in(&srv, "dev-p");
     let n = srv.seen.borrow().len();
     assert!(matches!(p.engine.join_code(&srv, "12ab56".into(), now()), Err(SyncFfiError::NotNow { .. })));
-    assert!(matches!(p.engine.restore_try(&srv, "x".repeat(300), false, now()), Err(SyncFfiError::WrongSecret { .. })));
+    assert!(matches!(
+        p.engine.restore_try(&srv, z("x".repeat(300)), false, now()),
+        Err(SyncFfiError::WrongSecret { .. })
+    ));
     assert!(matches!(p.engine.set_collection("cookies".into(), false, now()), Err(SyncFfiError::NotNow { .. })));
     assert_eq!(srv.seen.borrow().len(), n);
     // A label from Kotlin is cleaned.
@@ -408,7 +416,7 @@ fn errors_map_to_plain_language() {
 fn passwords_sync_through_unlocked_vaults_only() {
     let srv = Srv::new();
     let mut a = Phone::new("pw-a");
-    a.vault.create("vault password a".into(), 1).unwrap();
+    a.vault.create(b"vault password a".to_vec(), 1).unwrap();
     a.vault.save_login("https://site.example/login".into(), "alice".into(), "s3cret-a".into(), 2).unwrap();
     a.sign_in(&srv, "dev-a");
     let (_, rk) = a.set_up(&srv);
@@ -416,10 +424,10 @@ fn passwords_sync_through_unlocked_vaults_only() {
     a.engine.run(&srv, now()).unwrap(); // the first passwords run only pulls
 
     let mut b = Phone::new("pw-b");
-    b.vault.create("vault password b".into(), 1).unwrap();
+    b.vault.create(b"vault password b".to_vec(), 1).unwrap();
     b.sign_in(&srv, "dev-b");
     b.engine.turn_on(&srv, now()).unwrap();
-    b.engine.restore_try(&srv, rk, true, now()).unwrap();
+    b.engine.restore_try(&srv, z(rk), true, now()).unwrap();
     b.engine.restore_confirm(&srv, now()).unwrap();
     let r = b.engine.run(&srv, now()).unwrap();
     assert!(r.changed.passwords, "{r:?}");
@@ -432,7 +440,7 @@ fn passwords_sync_through_unlocked_vaults_only() {
     a.vault.lock();
     let r = a.engine.run(&srv, now()).unwrap();
     assert!(!r.changed.passwords, "locked: nothing decrypted");
-    a.vault.unlock("vault password a".into(), 4).unwrap();
+    a.vault.unlock(b"vault password a".to_vec(), 4).unwrap();
     a.engine.vault_unlocked(now());
     let r = a.engine.run(&srv, now()).unwrap();
     assert!(r.changed.passwords, "{r:?}");
@@ -449,7 +457,7 @@ fn passwords_sync_through_unlocked_vaults_only() {
 fn a_phone_that_joined_without_its_vault_adds_passwords_later() {
     let srv = Srv::new();
     let mut a = Phone::new("addpw-a");
-    a.vault.create("vault password a".into(), 1).unwrap();
+    a.vault.create(b"vault password a".to_vec(), 1).unwrap();
     a.vault.save_login("https://site.example/".into(), "alice".into(), "s3cret".into(), 2).unwrap();
     a.sign_in(&srv, "dev-a");
     let (passphrase, rk) = a.set_up(&srv);
@@ -460,13 +468,13 @@ fn a_phone_that_joined_without_its_vault_adds_passwords_later() {
     let mut b = Phone::new("addpw-b");
     b.sign_in(&srv, "dev-b");
     b.engine.turn_on(&srv, now()).unwrap();
-    b.engine.restore_try(&srv, rk, true, now()).unwrap();
+    b.engine.restore_try(&srv, z(rk), true, now()).unwrap();
     b.engine.restore_confirm(&srv, now()).unwrap();
     b.engine.run(&srv, now()).unwrap();
     assert_eq!(b.engine.status().passwords, PasswordsSync::NoVault);
 
     // A vault now, but no passwords key yet: the status says so.
-    b.vault.create("vault password b".into(), 3).unwrap();
+    b.vault.create(b"vault password b".to_vec(), 3).unwrap();
     assert_eq!(b.engine.status().passwords, PasswordsSync::NotOnThisDevice);
     assert!(b.vault.summaries().unwrap().is_empty());
 
@@ -474,18 +482,18 @@ fn a_phone_that_joined_without_its_vault_adds_passwords_later() {
     // at once, with no escrow fetch (no "recovery data downloaded" mail).
     let escrow_before = srv.count("keys/escrow");
     for typed in ["vault password b", "KRNK-NOPE-NOPE"] {
-        match b.engine.add_passwords(&srv, typed.into(), false, now()) {
+        match b.engine.add_passwords(&srv, z(typed), false, now()) {
             Err(SyncFfiError::WrongSecret { text }) => assert!(text.contains("vault password"), "{text}"),
             other => panic!("{other:?}"),
         }
     }
     assert_eq!(srv.count("keys/escrow"), escrow_before);
     // A wrong passphrase changes nothing.
-    let wrong = b.engine.add_passwords(&srv, "abandon ability able about above absent absorb".into(), false, now());
+    let wrong = b.engine.add_passwords(&srv, z("abandon ability able about above absent absorb"), false, now());
     assert!(matches!(wrong, Err(SyncFfiError::WrongSecret { .. })), "{wrong:?}");
     assert_eq!(b.engine.status().passwords, PasswordsSync::NotOnThisDevice);
     // The right one: the key is in the vault, and the next run brings the logins.
-    b.engine.add_passwords(&srv, passphrase, false, now()).unwrap();
+    b.engine.add_passwords(&srv, z(passphrase), false, now()).unwrap();
     assert_eq!(srv.count("keys/escrow"), escrow_before + 1, "one escrow fetch for both tries");
     assert_eq!(b.engine.status().passwords, PasswordsSync::On);
     let r = b.engine.run(&srv, now()).unwrap();
@@ -635,15 +643,13 @@ fn a_signed_in_phone_signs_the_website_in() {
 #[test]
 fn an_address_round_trips_through_an_android_vault() {
     use lb_core::vault::AddressFields;
-    use zeroize::Zeroizing;
     let srv = Srv::new();
     let mut win = Phone::new("addr-win");
-    win.vault.create("vault password w".into(), 1).unwrap();
+    win.vault.create(b"vault password w".to_vec(), 1).unwrap();
     win.sign_in(&srv, "dev-w");
     let (_, rk) = win.set_up(&srv);
     win.engine.run(&srv, now()).unwrap();
     win.engine.run(&srv, now()).unwrap();
-    let z = |s: &str| Zeroizing::new(s.to_string());
     let fields = AddressFields {
         given_name: z("Ada"),
         family_name: z("Lovelace"),
@@ -661,10 +667,10 @@ fn an_address_round_trips_through_an_android_vault() {
     win.engine.run(&srv, now()).unwrap();
 
     let mut phone = Phone::new("addr-android");
-    phone.vault.create("vault password p".into(), 1).unwrap();
+    phone.vault.create(b"vault password p".to_vec(), 1).unwrap();
     phone.sign_in(&srv, "dev-p");
     phone.engine.turn_on(&srv, now()).unwrap();
-    phone.engine.restore_try(&srv, rk, true, now()).unwrap();
+    phone.engine.restore_try(&srv, z(rk), true, now()).unwrap();
     phone.engine.restore_confirm(&srv, now()).unwrap();
     phone.engine.run(&srv, now()).unwrap();
     let on_phone =
@@ -674,7 +680,7 @@ fn an_address_round_trips_through_an_android_vault() {
     // A vault write on Android (a login saved), then lock and open again: the address is in the file.
     phone.vault.save_login("https://shop.example/".into(), "ada".into(), "s3cret".into(), 5).unwrap();
     phone.vault.lock();
-    phone.vault.unlock("vault password p".into(), 6).unwrap();
+    phone.vault.unlock(b"vault password p".to_vec(), 6).unwrap();
     phone.engine.vault_unlocked(now());
     let kept = phone.vault.sync_view(|v| serde_json::to_string(&v.address(&id).unwrap().fields).unwrap()).unwrap();
     assert_eq!(kept, before, "kept in the Android vault file");
@@ -695,16 +701,18 @@ fn an_address_round_trips_through_an_android_vault() {
 #[test]
 fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
     use lb_core::vault::{AddressFields, VaultSync};
-    use zeroize::Zeroizing;
-    let z = |s: &str| Zeroizing::new(s.to_string());
     let format = |p: &Phone| -> u64 {
         let f: serde_json::Value =
             serde_json::from_slice(&std::fs::read(p.root.join("krunk-vault/vault.json")).unwrap()).unwrap();
         f["format"].as_u64().unwrap()
     };
     let logins = |v: &KrunkVault| -> Vec<(String, String, String)> {
-        let mut out: Vec<_> =
-            v.summaries().unwrap().into_iter().map(|s| (s.origin, s.username, v.reveal(s.id).unwrap())).collect();
+        let mut out: Vec<_> = v
+            .summaries()
+            .unwrap()
+            .into_iter()
+            .map(|s| (s.origin, s.username, String::from_utf8(v.reveal(s.id).unwrap()).unwrap()))
+            .collect();
         out.sort();
         out
     };
@@ -714,20 +722,20 @@ fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
 
     let srv = Srv::new();
     let mut win = Phone::new("addr-up-win");
-    win.vault.create("vault password w".into(), 1).unwrap();
+    win.vault.create(b"vault password w".to_vec(), 1).unwrap();
     win.sign_in(&srv, "dev-w");
     let (_, rk) = win.set_up(&srv);
     win.engine.run(&srv, now()).unwrap();
     win.engine.run(&srv, now()).unwrap();
 
     let mut phone = Phone::new("addr-up-android");
-    phone.vault.create("vault password p".into(), 1).unwrap();
+    phone.vault.create(b"vault password p".to_vec(), 1).unwrap();
     phone.vault.save_login("https://mail.example/".into(), "bob".into(), "bob \"secret\" \\ é".into(), 2).unwrap();
     phone.vault.save_login("https://bank.example/".into(), "bob".into(), "pin-1234".into(), 3).unwrap();
     assert_eq!(format(&phone), 1, "logins only, before sync");
     phone.sign_in(&srv, "dev-p");
     phone.engine.turn_on(&srv, now()).unwrap();
-    phone.engine.restore_try(&srv, rk, true, now()).unwrap();
+    phone.engine.restore_try(&srv, z(rk), true, now()).unwrap();
     phone.engine.restore_confirm(&srv, now()).unwrap();
     phone.engine.run(&srv, now()).unwrap();
     phone.engine.run(&srv, now()).unwrap();
@@ -766,7 +774,7 @@ fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
 
     // Upgraded: opened from disk, two runs.
     phone.vault.lock();
-    phone.vault.unlock("vault password p".into(), 4).unwrap();
+    phone.vault.unlock(b"vault password p".to_vec(), 4).unwrap();
     phone.engine.vault_unlocked(now());
     phone.engine.run(&srv, now()).unwrap();
     phone.engine.run(&srv, now()).unwrap();
@@ -780,11 +788,11 @@ fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
     phone.vault.lock();
     let fresh =
         KrunkVault::with_wrapper(phone.root.join("krunk-vault"), Box::new(NoWrap), KdfParams::insecure_for_tests());
-    fresh.unlock("vault password p".into(), 6).unwrap();
+    fresh.unlock(b"vault password p".to_vec(), 6).unwrap();
     assert_eq!(address(&fresh, &id), want);
     assert_eq!(logins(&fresh), after);
     fresh.lock();
-    phone.vault.unlock("vault password p".into(), 7).unwrap();
+    phone.vault.unlock(b"vault password p".to_vec(), 7).unwrap();
     phone.engine.vault_unlocked(now());
     phone.engine.run(&srv, now()).unwrap();
 
@@ -800,4 +808,14 @@ fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
     assert_eq!(address(&phone.vault, &id), None, "the deletion arrived");
     assert_eq!(logins(&phone.vault), after);
     assert_eq!(format(&phone), 4);
+}
+
+/// 0.19.1: what is typed on the sync screens arrives as UTF-8 bytes; anything else is refused
+/// before a request goes out, and the sentence shown says nothing of it.
+#[test]
+fn a_sync_secret_that_is_not_utf8_is_refused_without_quoting_it() {
+    let e = typed(b"krnk-s3cret\xff".to_vec()).unwrap_err();
+    assert_eq!(e.text(), NOT_TEXT);
+    assert!(!format!("{e:?}").contains("s3cret"));
+    assert_eq!(typed("grün".as_bytes().to_vec()).unwrap().as_str(), "grün");
 }

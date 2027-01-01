@@ -16,6 +16,7 @@ mod error;
 mod memguard;
 mod memory;
 mod navmenu;
+mod secret;
 mod settings;
 mod sites;
 mod store;

@@ -7,10 +7,12 @@
 //! locked-vault hint index, and the opaque blob of the biometric unlock). `state.json` holds no
 //! secret in the clear.
 //!
-//! What crosses the boundary: the vault password and entry passwords arrive as UniFFI strings
-//! and are moved into `Zeroizing` at once (the transient UniFFI buffer is freed, not wiped);
-//! entry passwords go back to Kotlin only from [`KrunkVault::reveal`] and
-//! [`KrunkVault::secret_for_fill`]. Lists never carry passwords.
+//! What crosses the boundary (0.19.1): the vault password and entry passwords arrive as UTF-8
+//! bytes and move into `Zeroizing` at once; UniFFI's transfer buffers are zeroed when they are
+//! freed (`crate::wipe`). Entry passwords go back to Kotlin only from [`KrunkVault::reveal`]
+//! (bytes, which Kotlin wipes) and [`KrunkVault::secret_for_fill`] (a string: its only user is
+//! GeckoView's login API, which takes nothing else). Lists never carry passwords.
+use crate::secret::{self, NotUtf8};
 use base64ct::{Base64, Encoding};
 use lb_core::urlclean::origin_of;
 use lb_core::vault::{self as core_vault, HintIndex, KdfParams, KeyWrapper, RateLimiter, Vault, VaultError};
@@ -128,6 +130,8 @@ pub enum VaultFfiError {
     InvalidEntry {
         detail: String,
     },
+    /// A password that is not UTF-8 (Kotlin always sends valid text). Carries none of it.
+    NotText,
     Io {
         detail: String,
     },
@@ -152,12 +156,19 @@ impl fmt::Display for VaultFfiError {
             VaultFfiError::NotFound => write!(f, "entry not found"),
             VaultFfiError::NotAllowed => write!(f, "this login does not belong to that page"),
             VaultFfiError::InvalidEntry { detail } => write!(f, "invalid entry: {detail}"),
+            VaultFfiError::NotText => write!(f, "the password is not valid text (UTF-8)"),
             VaultFfiError::Io { detail } => write!(f, "vault I/O error: {detail}"),
         }
     }
 }
 
 impl std::error::Error for VaultFfiError {}
+
+impl From<NotUtf8> for VaultFfiError {
+    fn from(_: NotUtf8) -> Self {
+        VaultFfiError::NotText
+    }
+}
 
 impl From<VaultError> for VaultFfiError {
     fn from(e: VaultError) -> Self {
@@ -566,8 +577,8 @@ impl KrunkVault {
     }
 
     /// Makes a new, empty vault and leaves it unlocked. Never replaces an existing file.
-    pub fn create(&self, password: String, now: i64) -> VaultResult<()> {
-        let password = Zeroizing::new(password);
+    pub fn create(&self, password: Vec<u8>, now: i64) -> VaultResult<()> {
+        let password = secret::text(password)?;
         let _turn = self.turn();
         let path = self.vault_path();
         if path.exists() {
@@ -589,8 +600,8 @@ impl KrunkVault {
 
     /// Unlocks with the vault password. A wrong password counts against the rate limit
     /// (1 s, 2 s, 4 s … 60 s, kept across restarts); while it applies nothing is tried.
-    pub fn unlock(&self, password: String, now: i64) -> VaultResult<()> {
-        let password = Zeroizing::new(password);
+    pub fn unlock(&self, password: Vec<u8>, now: i64) -> VaultResult<()> {
+        let password = secret::text(password)?;
         let _turn = self.turn();
         let path = self.vault_path();
         let locks = {
@@ -680,8 +691,10 @@ impl KrunkVault {
 
     /// Changes the vault password (new salt, new keys, every entry sealed again). The biometric
     /// blob is dropped: it held the old key.
-    pub fn change_password(&self, old: String, new: String) -> VaultResult<()> {
-        let (old, new) = (Zeroizing::new(old), Zeroizing::new(new));
+    pub fn change_password(&self, old: Vec<u8>, new: Vec<u8>) -> VaultResult<()> {
+        // Both taken over before either can fail, so neither is left in a plain buffer.
+        let (old, new) = (secret::text(old), secret::text(new));
+        let (old, new) = (old?, new?);
         let mut inner = self.inner();
         let Some(vault) = inner.vault.as_mut() else { return Err(self.missing()) };
         vault.change_password(&old, &new, self.wrapper())?;
@@ -717,19 +730,19 @@ impl KrunkVault {
         })
     }
 
-    /// The password of one entry (the view screen's "Show" and "Copy").
-    pub fn reveal(&self, id: String) -> VaultResult<String> {
+    /// The password of one entry (the view screen's "Show" and "Copy") as UTF-8. The caller wipes it.
+    pub fn reveal(&self, id: String) -> VaultResult<Vec<u8>> {
         self.read(|v| {
             let e = v.entry(&id).ok_or(VaultFfiError::NotFound)?;
             // Opened for Kotlin only now (sealed in memory, 0.39.0).
-            Ok(e.password.reveal().map_err(VaultError::from)?.to_string())
+            Ok(secret::bytes(e.password.reveal().map_err(VaultError::from)?))
         })
     }
 
     /// Saves a submitted login: new, or the new password of the entry with the same origin and
     /// user name. Returns the entry id.
-    pub fn save_login(&self, url: String, username: String, password: String, now: i64) -> VaultResult<String> {
-        let password = Zeroizing::new(password);
+    pub fn save_login(&self, url: String, username: String, password: Vec<u8>, now: i64) -> VaultResult<String> {
+        let password = secret::text(password)?;
         self.write(Some(now), |v, w| v.save_login(&url, &username, password, now, w))
     }
 
@@ -740,11 +753,12 @@ impl KrunkVault {
         id: Option<String>,
         url: String,
         username: String,
-        password: Option<String>,
+        password: Option<Vec<u8>>,
         note: Option<String>,
         now: i64,
     ) -> VaultResult<String> {
-        let (password, note) = (password.map(Zeroizing::new), note.map(Zeroizing::new));
+        let note = note.map(Zeroizing::new);
+        let password = password.map(secret::text).transpose()?;
         self.write(Some(now), |v, w| v.upsert(id.as_deref(), &url, &username, password, note, now, w))
     }
 
@@ -804,8 +818,8 @@ impl KrunkVault {
 
     /// What saving this submitted login would do (as the Windows browser decides it): compared
     /// with the entry of the same origin and user name.
-    pub fn save_decision(&self, url: String, username: String, password: String) -> VaultResult<SaveDecision> {
-        let password = Zeroizing::new(password);
+    pub fn save_decision(&self, url: String, username: String, password: Vec<u8>) -> VaultResult<SaveDecision> {
+        let password = secret::text(password)?;
         self.peek(|v| {
             Ok(match v.for_origin(&url).into_iter().find(|e| e.username == username) {
                 Some(e) if e.password.matches(&password).map_err(VaultError::from)? => SaveDecision::Unchanged,

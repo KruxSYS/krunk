@@ -17,6 +17,7 @@
 //! and sync's bookkeeping in `browser.db`; bookmarks, history, settings and logins stay unless the
 //! user asked to remove what came from sync (as Windows' Turn off).
 
+use crate::secret::{self, NotUtf8};
 use crate::vault::{BoxedWrapper, ForeignWrapper, KrunkVault, VaultKeyWrapper};
 use lb_core::account::{self as acct, AccountFile, Failure, Linking};
 use lb_core::secret::Secret;
@@ -510,11 +511,18 @@ pub(crate) struct Engine {
     rotation_pending: bool,
 }
 
-fn secret_of(text: String, recovery: bool) -> R<SyncSecret> {
-    if text.len() > MAX_SECRET || text.trim().is_empty() {
+/// The vault password as sync's one secret (0.21.1).
+fn vault_secret(password: Zeroizing<String>) -> R<SyncSecret> {
+    if password.is_empty() || password.len() > MAX_SECRET {
+        return Err(SyncFfiError::WrongSecret { text: WRONG_VAULT_PW.into() });
+    }
+    Ok(SyncSecret::Vault(password))
+}
+
+fn secret_of(z: Zeroizing<String>, recovery: bool) -> R<SyncSecret> {
+    if z.len() > MAX_SECRET || z.trim().is_empty() {
         return Err(SyncFfiError::WrongSecret { text: sync_text(&SyncFail::Keys(KeyError::WrongSecret)) });
     }
-    let z = Zeroizing::new(text);
     // A typed `KRNK-…` is a recovery key whatever the switch says (as on Windows).
     let recovery = recovery || z.trim().to_ascii_uppercase().starts_with("KRNK-");
     // Checked here, before the escrow is fetched (rate-limited, and mailed to the user): a
@@ -529,6 +537,14 @@ fn secret_of(text: String, recovery: bool) -> R<SyncSecret> {
     }
     Ok(if recovery { SyncSecret::RecoveryKey(z) } else { SyncSecret::Passphrase(z) })
 }
+
+/// A secret typed on a sync screen, from Kotlin's bytes (0.19.1). The error names no byte of it.
+fn typed(bytes: Vec<u8>) -> R<Zeroizing<String>> {
+    secret::text(bytes).map_err(|NotUtf8| SyncFfiError::WrongSecret { text: NOT_TEXT.into() })
+}
+
+/// What [`typed`] says to bytes that are not UTF-8 (Kotlin always sends valid text).
+const NOT_TEXT: &str = "What was typed is not valid text (UTF-8).";
 
 /// What `secret_of` says to text that is no sync passphrase or recovery key at all.
 const NOT_A_SECRET: &str = "That isn't your sync passphrase. It is 7 words that Krunk showed once when sync was \
@@ -965,7 +981,7 @@ impl Engine {
     /// First device, the one-password way (0.21.1): the vault password protects the keys; no
     /// passphrase or recovery key is shown. The vault must be open (Kotlin creates or unlocks it
     /// with the same password first).
-    pub(crate) fn setup_vault(&mut self, http: &dyn HttpClient, password: String, now: i64) -> R<()> {
+    pub(crate) fn setup_vault(&mut self, http: &dyn HttpClient, pw: Zeroizing<String>, now: i64) -> R<()> {
         self.load();
         if self.sync.is_some() {
             return Ok(());
@@ -977,7 +993,6 @@ impl Engine {
         let token = self.access(http, now)?;
         let api = Self::api(http, &token, now);
         let short = client::my_short(&api, &device).map_err(|e| sync_err(&e))?;
-        let pw = Zeroizing::new(password);
         let plan = keys::plan_setup_vault(acc, Me { device_id: device.clone(), short }, &pw)
             .map_err(|e| sync_err(&e.into()))?;
         match client::setup(&api, &plan) {
@@ -1059,7 +1074,7 @@ impl Engine {
     pub(crate) fn restore_try(
         &mut self,
         http: &dyn HttpClient,
-        secret: String,
+        secret: Zeroizing<String>,
         recovery: bool,
         now: i64,
     ) -> R<SyncStage> {
@@ -1068,11 +1083,13 @@ impl Engine {
     }
 
     /// Restore with the vault password (0.21.1): the one secret users type.
-    pub(crate) fn restore_vault(&mut self, http: &dyn HttpClient, password: String, now: i64) -> R<SyncStage> {
-        if password.is_empty() || password.len() > MAX_SECRET {
-            return Err(SyncFfiError::WrongSecret { text: WRONG_VAULT_PW.into() });
-        }
-        self.restore_try_with(http, SyncSecret::Vault(Zeroizing::new(password)), now)
+    pub(crate) fn restore_vault(
+        &mut self,
+        http: &dyn HttpClient,
+        password: Zeroizing<String>,
+        now: i64,
+    ) -> R<SyncStage> {
+        self.restore_try_with(http, vault_secret(password)?, now)
     }
 
     fn restore_try_with(&mut self, http: &dyn HttpClient, secret: SyncSecret, now: i64) -> R<SyncStage> {
@@ -1278,13 +1295,25 @@ impl Engine {
     /// "Add passwords": the passphrase or recovery key gives this device the passwords key, kept
     /// in the unlocked vault; the next run brings the logins. One escrow fetch serves every try
     /// (a wrong secret is retried locally, as in a restore).
-    pub(crate) fn add_passwords(&mut self, http: &dyn HttpClient, secret: String, recovery: bool, now: i64) -> R<()> {
+    pub(crate) fn add_passwords(
+        &mut self,
+        http: &dyn HttpClient,
+        secret: Zeroizing<String>,
+        recovery: bool,
+        now: i64,
+    ) -> R<()> {
         let secret = secret_of(secret, recovery)?;
         self.add_passwords_with(http, secret, now)
     }
 
-    pub(crate) fn add_passwords_with_pub(&mut self, http: &dyn HttpClient, secret: SyncSecret, now: i64) -> R<()> {
-        self.add_passwords_with(http, secret, now)
+    /// The same with the vault password (0.21.1).
+    pub(crate) fn add_passwords_vault(
+        &mut self,
+        http: &dyn HttpClient,
+        password: Zeroizing<String>,
+        now: i64,
+    ) -> R<()> {
+        self.add_passwords_with(http, vault_secret(password)?, now)
     }
 
     fn add_passwords_with(&mut self, http: &dyn HttpClient, secret: SyncSecret, now: i64) -> R<()> {
@@ -1796,7 +1825,9 @@ impl KrunkSync {
         self.engine().restore_begin(&Foreign(self.transport.as_ref()), crate::now_ms())
     }
 
-    pub fn restore_try(&self, secret: String, is_recovery_key: bool) -> Result<SyncStage, SyncFfiError> {
+    /// `secret`: UTF-8 bytes, as every secret here; the caller wipes its array.
+    pub fn restore_try(&self, secret: Vec<u8>, is_recovery_key: bool) -> Result<SyncStage, SyncFfiError> {
+        let secret = typed(secret)?;
         self.engine().restore_try(&Foreign(self.transport.as_ref()), secret, is_recovery_key, crate::now_ms())
     }
 
@@ -1837,25 +1868,21 @@ impl KrunkSync {
     }
 
     /// Join with the vault password (0.21.1): goes on to the devices to confirm, as a restore.
-    pub fn restore_vault(&self, password: String) -> Result<SyncStage, SyncFfiError> {
+    pub fn restore_vault(&self, password: Vec<u8>) -> Result<SyncStage, SyncFfiError> {
+        let password = typed(password)?;
         self.engine().restore_vault(&Foreign(self.transport.as_ref()), password, crate::now_ms())
     }
 
     /// First device: sync on, protected by the vault password (0.21.1).
-    pub fn setup_vault(&self, password: String) -> Result<(), SyncFfiError> {
+    pub fn setup_vault(&self, password: Vec<u8>) -> Result<(), SyncFfiError> {
+        let password = typed(password)?;
         self.engine().setup_vault(&Foreign(self.transport.as_ref()), password, crate::now_ms())
     }
 
     /// Passwords on a phone that syncs without them, with the vault password (0.21.1).
-    pub fn add_passwords_vault(&self, password: String) -> Result<(), SyncFfiError> {
-        if password.is_empty() || password.len() > MAX_SECRET {
-            return Err(SyncFfiError::WrongSecret { text: WRONG_VAULT_PW.into() });
-        }
-        self.engine().add_passwords_with_pub(
-            &Foreign(self.transport.as_ref()),
-            SyncSecret::Vault(Zeroizing::new(password)),
-            crate::now_ms(),
-        )
+    pub fn add_passwords_vault(&self, password: Vec<u8>) -> Result<(), SyncFfiError> {
+        let password = typed(password)?;
+        self.engine().add_passwords_vault(&Foreign(self.transport.as_ref()), password, crate::now_ms())
     }
 
     /// Call after the vault was created, unlocked with its password, or the password changed.
@@ -1864,7 +1891,8 @@ impl KrunkSync {
     }
 
     /// "Add passwords" (0.6.1): `secret` is the passphrase or the recovery key.
-    pub fn add_passwords(&self, secret: String, is_recovery_key: bool) -> Result<(), SyncFfiError> {
+    pub fn add_passwords(&self, secret: Vec<u8>, is_recovery_key: bool) -> Result<(), SyncFfiError> {
+        let secret = typed(secret)?;
         self.engine().add_passwords(&Foreign(self.transport.as_ref()), secret, is_recovery_key, crate::now_ms())
     }
 

@@ -101,8 +101,13 @@ fn s(text: &str) -> String {
     text.to_string()
 }
 
+/// A secret as Kotlin sends it.
+fn b(text: &str) -> Vec<u8> {
+    text.as_bytes().to_vec()
+}
+
 fn add(v: &KrunkVault, url: &str, user: &str, password: &str, now: i64) -> String {
-    v.save_login(s(url), s(user), s(password), now).unwrap()
+    v.save_login(s(url), s(user), b(password), now).unwrap()
 }
 
 fn users(matches: &[VaultMatch]) -> Vec<(&str, bool)> {
@@ -118,27 +123,27 @@ fn create_makes_an_unlocked_vault_and_never_replaces_one() {
     assert_eq!(vault_min_password_len(), 8);
     assert_eq!(v.state(), VaultState::None);
     assert_eq!(v.summaries(), Err(VaultFfiError::NoVault));
-    assert_eq!(v.unlock(s(PW), T0), Err(VaultFfiError::NoVault));
+    assert_eq!(v.unlock(b(PW), T0), Err(VaultFfiError::NoVault));
     assert_eq!(v.unlock_with_key(vec![0; 32]), Err(VaultFfiError::NoVault));
     assert!(!v.has_hint(s("https://bank.example/")));
 
-    assert_eq!(v.create(s("7 chars"), T0), Err(VaultFfiError::WeakPassword));
+    assert_eq!(v.create(b("7 chars"), T0), Err(VaultFfiError::WeakPassword));
     assert_eq!(v.state(), VaultState::None);
     assert!(!dir.file().exists());
 
-    v.create(s("8 chars!"), T0).unwrap();
+    v.create(b("8 chars!"), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
     assert!(dir.file().is_file());
     assert_eq!(v.summaries().unwrap(), []);
     assert_eq!(json(&dir.file())["wrap"], "none");
 
     let before = std::fs::read(dir.file()).unwrap();
-    assert_eq!(v.create(s("another password"), T0), Err(VaultFfiError::AlreadyExists));
-    assert_eq!(v.create(s("short"), T0), Err(VaultFfiError::AlreadyExists));
+    assert_eq!(v.create(b("another password"), T0), Err(VaultFfiError::AlreadyExists));
+    assert_eq!(v.create(b("short"), T0), Err(VaultFfiError::AlreadyExists));
     // Locked, or seen by a second object: the file is still never replaced.
     v.lock();
-    assert_eq!(v.create(s("another password"), T0), Err(VaultFfiError::AlreadyExists));
-    assert_eq!(dir.open().create(s("another password"), T0), Err(VaultFfiError::AlreadyExists));
+    assert_eq!(v.create(b("another password"), T0), Err(VaultFfiError::AlreadyExists));
+    assert_eq!(dir.open().create(b("another password"), T0), Err(VaultFfiError::AlreadyExists));
     assert_eq!(std::fs::read(dir.file()).unwrap(), before);
 }
 
@@ -146,7 +151,7 @@ fn create_makes_an_unlocked_vault_and_never_replaces_one() {
 fn lock_drops_the_vault_and_every_entry_call_says_locked() {
     let dir = TestDir::new("lock");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/login", "alice", "s3cret-one", T0);
     v.lock();
     assert_eq!(v.state(), VaultState::Locked);
@@ -155,23 +160,23 @@ fn lock_drops_the_vault_and_every_entry_call_says_locked() {
     assert_eq!(v.search(s("bank")), Err(VaultFfiError::Locked));
     assert_eq!(v.entry(id.clone()), Err(VaultFfiError::Locked));
     assert_eq!(v.reveal(id.clone()), Err(VaultFfiError::Locked));
-    assert_eq!(v.save_login(s("https://x.example/"), s("u"), s("p"), T0), Err(VaultFfiError::Locked));
+    assert_eq!(v.save_login(s("https://x.example/"), s("u"), b("p"), T0), Err(VaultFfiError::Locked));
     assert_eq!(v.upsert(Some(id.clone()), s("https://x.example/"), s("u"), None, None, T0), Err(VaultFfiError::Locked));
     assert_eq!(v.delete(id.clone()), Err(VaultFfiError::Locked));
     assert_eq!(v.matches_for(s("https://bank.example/")), Err(VaultFfiError::Locked));
     assert_eq!(v.for_http_auth(s("https://bank.example/")), Err(VaultFfiError::Locked));
     assert_eq!(v.secret_for_fill(id.clone(), s("https://bank.example/")), Err(VaultFfiError::Locked));
-    assert_eq!(v.save_decision(s("https://bank.example/"), s("alice"), s("x")), Err(VaultFfiError::Locked));
+    assert_eq!(v.save_decision(s("https://bank.example/"), s("alice"), b("x")), Err(VaultFfiError::Locked));
     assert_eq!(v.unlock_key(), Err(VaultFfiError::Locked));
-    assert_eq!(v.change_password(s(PW), s("new password 123")), Err(VaultFfiError::Locked));
+    assert_eq!(v.change_password(b(PW), b("new password 123")), Err(VaultFfiError::Locked));
 
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
-    assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
     // A second object over the same folder starts locked and opens the same vault.
     let again = dir.open();
     assert_eq!(again.state(), VaultState::Locked);
-    again.unlock(s(PW), T0).unwrap();
+    again.unlock(b(PW), T0).unwrap();
     assert_eq!(again.summaries().unwrap().len(), 1);
 }
 
@@ -179,32 +184,32 @@ fn lock_drops_the_vault_and_every_entry_call_says_locked() {
 fn a_wrong_password_is_refused_and_slows_the_next_attempt() {
     let dir = TestDir::new("rate");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     v.lock();
     assert_eq!(v.retry_wait_ms(T0), 0);
 
     let delays = [1_000u64, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000];
     let mut now = T0;
     for (n, delay) in delays.into_iter().enumerate() {
-        assert_eq!(v.unlock(s("wrong password"), now), Err(VaultFfiError::WrongPassword), "attempt {n}");
+        assert_eq!(v.unlock(b("wrong password"), now), Err(VaultFfiError::WrongPassword), "attempt {n}");
         assert_eq!(v.state(), VaultState::Locked);
         assert_eq!(v.retry_wait_ms(now), delay);
         // While the delay runs nothing is tried: not even the right password gets in, and the
         // refusal does not count as another failure.
         let early = now + i64::try_from(delay).unwrap() - 1;
-        assert_eq!(v.unlock(s(PW), early), Err(VaultFfiError::RateLimited { wait_ms: 1 }));
+        assert_eq!(v.unlock(b(PW), early), Err(VaultFfiError::RateLimited { wait_ms: 1 }));
         assert_eq!(v.retry_wait_ms(early), 1);
         if n == 2 {
             // Kept across a restart of the app.
             let restarted = dir.open();
             assert_eq!(restarted.retry_wait_ms(now), delay);
-            assert_eq!(restarted.unlock(s(PW), early), Err(VaultFfiError::RateLimited { wait_ms: 1 }));
+            assert_eq!(restarted.unlock(b(PW), early), Err(VaultFfiError::RateLimited { wait_ms: 1 }));
         }
         now += i64::try_from(delay).unwrap();
         assert_eq!(v.retry_wait_ms(now), 0);
     }
     // A clock set back does not shorten the wait.
-    assert_eq!(v.unlock(s("wrong password"), now), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.unlock(b("wrong password"), now), Err(VaultFfiError::WrongPassword));
     assert_eq!(v.retry_wait_ms(now - 5 * MINUTE), 60_000);
 
     // The side file holds the count and nothing of the passwords tried.
@@ -214,11 +219,11 @@ fn a_wrong_password_is_refused_and_slows_the_next_attempt() {
 
     // Success resets it, also on disk.
     now += 60_000;
-    v.unlock(s(PW), now).unwrap();
+    v.unlock(b(PW), now).unwrap();
     assert_eq!(v.retry_wait_ms(now), 0);
     assert_eq!(json(&dir.state_file())["rate"]["failures"], 0);
     v.lock();
-    assert_eq!(v.unlock(s("wrong password"), now), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.unlock(b("wrong password"), now), Err(VaultFfiError::WrongPassword));
     assert_eq!(dir.open().retry_wait_ms(now), 1_000);
 }
 
@@ -226,7 +231,7 @@ fn a_wrong_password_is_refused_and_slows_the_next_attempt() {
 fn change_password_swaps_the_password_and_drops_the_biometric_blob() {
     let dir = TestDir::new("change");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
     assert_eq!(v.bio_blob(), None);
     v.set_bio_blob(Some(vec![0, 1, 2, 255])).unwrap();
@@ -234,20 +239,20 @@ fn change_password_swaps_the_password_and_drops_the_biometric_blob() {
     assert_eq!(dir.open().bio_blob(), Some(vec![0, 1, 2, 255]), "kept in state.json");
 
     let before = std::fs::read(dir.file()).unwrap();
-    assert_eq!(v.change_password(s("not the password"), s("new password 123")), Err(VaultFfiError::WrongPassword));
-    assert_eq!(v.change_password(s(PW), s("short")), Err(VaultFfiError::WeakPassword));
+    assert_eq!(v.change_password(b("not the password"), b("new password 123")), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.change_password(b(PW), b("short")), Err(VaultFfiError::WeakPassword));
     assert_eq!(std::fs::read(dir.file()).unwrap(), before, "a refused change leaves the file alone");
     assert_eq!(v.bio_blob(), Some(vec![0, 1, 2, 255]), "and the blob");
 
-    v.change_password(s(PW), s("new password 123")).unwrap();
+    v.change_password(b(PW), b("new password 123")).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
     assert_eq!(v.bio_blob(), None);
     assert_eq!(dir.open().bio_blob(), None);
     assert!(json(&dir.state_file()).get("bio").is_none());
     v.lock();
-    assert_eq!(v.unlock(s(PW), T0), Err(VaultFfiError::WrongPassword));
-    v.unlock(s("new password 123"), T0 + 1_000).unwrap();
-    assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
+    assert_eq!(v.unlock(b(PW), T0), Err(VaultFfiError::WrongPassword));
+    v.unlock(b("new password 123"), T0 + 1_000).unwrap();
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
 
     v.set_bio_blob(Some(vec![9])).unwrap();
     v.set_bio_blob(None).unwrap();
@@ -258,7 +263,7 @@ fn change_password_swaps_the_password_and_drops_the_biometric_blob() {
 fn the_unlock_key_opens_the_vault_until_the_password_changes() {
     let dir = TestDir::new("key");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
     let key = v.unlock_key().unwrap();
     assert_eq!(key.len(), 32);
@@ -274,16 +279,16 @@ fn the_unlock_key_opens_the_vault_until_the_password_changes() {
 
     v.unlock_with_key(key.clone()).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
-    assert_eq!(v.reveal(id.clone()).unwrap(), "s3cret-one");
+    assert_eq!(v.reveal(id.clone()).unwrap(), b"s3cret-one");
     // A vault opened by key saves like any other.
     add(&v, "https://mail.example/", "bob", "s3cret-two", T0);
     assert_eq!(v.unlock_key().unwrap(), key);
 
-    v.change_password(s(PW), s("new password 123")).unwrap();
+    v.change_password(b(PW), b("new password 123")).unwrap();
     assert_ne!(v.unlock_key().unwrap(), key);
     v.lock();
     assert_eq!(v.unlock_with_key(key), Err(VaultFfiError::WrongPassword));
-    v.unlock(s("new password 123"), T0).unwrap();
+    v.unlock(b("new password 123"), T0).unwrap();
     assert_eq!(v.summaries().unwrap().len(), 2);
 }
 
@@ -293,11 +298,11 @@ fn the_unlock_key_opens_the_vault_until_the_password_changes() {
 fn entries_are_listed_searched_edited_and_deleted() {
     let dir = TestDir::new("entries");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let alice = add(&v, "https://Bank.example/login?next=1", "Alice", "s3cret-one", T0 + 1);
     let bob = add(&v, "https://mail.example:8443/", "bob", "s3cret-two", T0 + 2);
     let carol = v
-        .upsert(None, s("https://shop.example/"), s("carol@bank"), Some(s("pw-3")), Some(s("a note")), T0 + 3)
+        .upsert(None, s("https://shop.example/"), s("carol@bank"), Some(b("pw-3")), Some(s("a note")), T0 + 3)
         .unwrap();
 
     let list = v.summaries().unwrap();
@@ -345,13 +350,13 @@ fn entries_are_listed_searched_edited_and_deleted() {
         (detail.origin.as_str(), detail.username.as_str(), detail.note.as_str()),
         ("https://shop.example", "carol@bank", "a note")
     );
-    assert_eq!(v.reveal(carol.clone()).unwrap(), "pw-3");
+    assert_eq!(v.reveal(carol.clone()).unwrap(), b"pw-3");
     assert_eq!(v.entry(s("no-such-id")), Err(VaultFfiError::NotFound));
     assert_eq!(v.reveal(s("no-such-id")), Err(VaultFfiError::NotFound));
 
     // The same origin and user name again: the same entry with a new password.
     assert_eq!(add(&v, "https://bank.example/other", "Alice", "changed-one", T0 + 10), alice);
-    assert_eq!(v.reveal(alice.clone()).unwrap(), "changed-one");
+    assert_eq!(v.reveal(alice.clone()).unwrap(), b"changed-one");
     assert_eq!(v.summaries().unwrap()[0].updated, T0 + 10);
     assert_eq!(v.summaries().unwrap()[0].created, T0 + 1);
 
@@ -360,18 +365,18 @@ fn entries_are_listed_searched_edited_and_deleted() {
         v.upsert(Some(carol.clone()), s("https://shop.example/"), s("carol"), None, None, T0 + 11).unwrap(),
         carol
     );
-    assert_eq!(v.reveal(carol.clone()).unwrap(), "pw-3");
+    assert_eq!(v.reveal(carol.clone()).unwrap(), b"pw-3");
     assert_eq!(v.entry(carol.clone()).unwrap().note, "a note");
     v.upsert(
         Some(carol.clone()),
         s("https://shop.example/"),
         s("carol"),
-        Some(s("pw-4")),
+        Some(b("pw-4")),
         Some(String::new()),
         T0 + 12,
     )
     .unwrap();
-    assert_eq!(v.reveal(carol.clone()).unwrap(), "pw-4");
+    assert_eq!(v.reveal(carol.clone()).unwrap(), b"pw-4");
     assert!(!v.summaries().unwrap()[2].has_note);
 
     // Refused input.
@@ -379,9 +384,9 @@ fn entries_are_listed_searched_edited_and_deleted() {
         v.upsert(None, s("https://new.example/"), s("u"), None, None, T0),
         Err(VaultFfiError::InvalidEntry { .. })
     ));
-    assert!(matches!(v.save_login(s("about:blank"), s("u"), s("p"), T0), Err(VaultFfiError::InvalidEntry { .. })));
+    assert!(matches!(v.save_login(s("about:blank"), s("u"), b("p"), T0), Err(VaultFfiError::InvalidEntry { .. })));
     assert!(matches!(
-        v.save_login(s("https://new.example/"), s("u"), String::new(), T0),
+        v.save_login(s("https://new.example/"), s("u"), Vec::new(), T0),
         Err(VaultFfiError::InvalidEntry { .. })
     ));
     assert_eq!(
@@ -399,16 +404,16 @@ fn entries_are_listed_searched_edited_and_deleted() {
         assert!(!text.contains(plain), "{plain} in the vault file");
     }
     v.lock();
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     assert_eq!(found(""), ["Alice", "carol"]);
-    assert_eq!(v.reveal(alice).unwrap(), "changed-one");
+    assert_eq!(v.reveal(alice).unwrap(), b"changed-one");
 }
 
 #[test]
 fn logins_are_offered_and_filled_only_where_they_belong() {
     let dir = TestDir::new("match");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let alice = add(&v, "https://example.com/", "alice", "pw-alice", T0);
     let bob = add(&v, "https://accounts.example.com/", "bob", "pw-bob", T0);
     let carl = add(&v, "http://plain.example/", "carl", "pw-carl", T0);
@@ -470,9 +475,9 @@ fn logins_are_offered_and_filled_only_where_they_belong() {
 fn save_decision_is_new_update_or_unchanged() {
     let dir = TestDir::new("decision");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let alice = add(&v, "https://example.com/", "alice", "pw-alice", T0);
-    let decide = |url: &str, user: &str, pw: &str| v.save_decision(s(url), s(user), s(pw)).unwrap();
+    let decide = |url: &str, user: &str, pw: &str| v.save_decision(s(url), s(user), b(pw)).unwrap();
     assert_eq!(decide("https://example.com/login", "alice", "pw-alice"), SaveDecision::Unchanged);
     assert_eq!(decide("https://example.com/login", "alice", "pw-new"), SaveDecision::Update { id: alice });
     assert_eq!(decide("https://example.com/login", "bob", "pw-alice"), SaveDecision::New);
@@ -491,7 +496,7 @@ fn hints_say_which_sites_have_logins_while_locked() {
     let dir = TestDir::new("hints");
     let (wrapper, switches) = Flaky::boxed("xor-test");
     let v = dir.open_with(wrapper);
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let alice = add(&v, "https://bank.example/login", "alice", "pw-alice", T0);
     add(&v, "http://plain.example/", "carl", "pw-carl", T0);
 
@@ -524,12 +529,12 @@ fn hints_say_which_sites_have_logins_while_locked() {
     assert!(parsed["hintKey"].is_string());
 
     // Every change rewrites the tags.
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     v.delete(alice).unwrap();
     v.lock();
     check(&v, false);
-    v.unlock(s(PW), T0).unwrap();
-    v.upsert(None, s("https://bank.example/"), s("alice"), Some(s("pw")), None, T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
+    v.upsert(None, s("https://bank.example/"), s("alice"), Some(b("pw")), None, T0).unwrap();
     v.lock();
     check(&v, true);
 
@@ -544,7 +549,7 @@ fn hints_say_which_sites_have_logins_while_locked() {
     std::fs::write(dir.state_file(), b"{ not json").unwrap();
     let fresh = dir.open_with(Flaky::sharing("xor-test", &switches));
     assert!(!fresh.has_hint(s("https://bank.example/account")));
-    fresh.unlock(s(PW), T0).unwrap();
+    fresh.unlock(b(PW), T0).unwrap();
     fresh.lock();
     check(&fresh, true);
 }
@@ -554,7 +559,7 @@ fn the_inactivity_lock_counts_from_the_last_use() {
     let dir = TestDir::new("autolock");
     let v = dir.open();
     assert!(!v.autolock_due(T0 + 99 * MINUTE, 15), "no vault: nothing to lock");
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     assert!(!v.autolock_due(T0 + 15 * MINUTE - 1, 15));
     assert!(v.autolock_due(T0 + 15 * MINUTE, 15));
     assert!(v.autolock_due(T0 + MINUTE, 0), "0 counts as one minute");
@@ -570,7 +575,7 @@ fn the_inactivity_lock_counts_from_the_last_use() {
     // What the engine asks by itself (logins for a page, "is this login new?") is not a use.
     v.matches_for(s("https://bank.example/")).unwrap();
     v.for_http_auth(s("https://bank.example/")).unwrap();
-    v.save_decision(s("https://bank.example/"), s("alice"), s("pw")).unwrap();
+    v.save_decision(s("https://bank.example/"), s("alice"), b("pw")).unwrap();
     assert!(v.autolock_due(T0 + 35 * MINUTE, 15), "still due: nobody used the vault");
     v.touch(T0 + 20 * MINUTE);
     // One without a time (a listing) is a use by the time of the next check.
@@ -581,7 +586,7 @@ fn the_inactivity_lock_counts_from_the_last_use() {
 
     v.lock();
     assert!(!v.autolock_due(T0 + 99 * MINUTE, 15), "locked already");
-    v.unlock(s(PW), T0 + 100 * MINUTE).unwrap();
+    v.unlock(b(PW), T0 + 100 * MINUTE).unwrap();
     assert!(!v.autolock_due(T0 + 114 * MINUTE, 15));
     assert!(v.autolock_due(T0 + 115 * MINUTE, 15));
 }
@@ -593,7 +598,7 @@ fn a_lost_device_key_is_key_lost_and_the_file_stays_as_it_is() {
     let dir = TestDir::new("keylost");
     let (wrapper, switches) = Flaky::boxed("xor-test");
     let v = dir.open_with(wrapper);
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
     let key = v.unlock_key().unwrap();
     v.lock();
@@ -601,33 +606,33 @@ fn a_lost_device_key_is_key_lost_and_the_file_stays_as_it_is() {
 
     switches.fail_unprotect.store(true, Ordering::SeqCst);
     let lost = VaultFfiError::KeyLost { detail: s("test key store: key gone") };
-    assert_eq!(v.unlock(s(PW), T0), Err(lost.clone()));
+    assert_eq!(v.unlock(b(PW), T0), Err(lost.clone()));
     assert_eq!(v.unlock_with_key(key), Err(lost));
     assert_eq!(v.state(), VaultState::Locked);
     assert_eq!(std::fs::read(dir.file()).unwrap(), before, "byte for byte");
     assert_eq!(v.retry_wait_ms(T0), 0, "not a wrong password");
     // The password is still checked first, so a typo is told apart from a lost key.
-    assert_eq!(v.unlock(s("wrong password"), T0), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.unlock(b("wrong password"), T0), Err(VaultFfiError::WrongPassword));
     assert_eq!(std::fs::read(dir.file()).unwrap(), before);
 
     // A vault file written under another wrapper (a file from Windows, say) is the same case.
     let other = dir.open();
-    assert!(matches!(other.unlock(s(PW), T0 + 5_000), Err(VaultFfiError::KeyLost { .. })));
+    assert!(matches!(other.unlock(b(PW), T0 + 5_000), Err(VaultFfiError::KeyLost { .. })));
     assert_eq!(std::fs::read(dir.file()).unwrap(), before);
 
     // The key store works again: so does the vault.
     switches.fail_unprotect.store(false, Ordering::SeqCst);
-    v.unlock(s(PW), T0 + 5_000).unwrap();
-    assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
+    v.unlock(b(PW), T0 + 5_000).unwrap();
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
 
     // 0.39.0: a save writes the wrapped vault key as it was read (it is remade only when the keys
     // change), so a key store that can't protect right now doesn't stop a save.
     switches.fail_protect.store(true, Ordering::SeqCst);
-    let new = v.save_login(s("https://new.example/"), s("u"), s("p"), T0).unwrap();
+    let new = v.save_login(s("https://new.example/"), s("u"), b("p"), T0).unwrap();
     switches.fail_protect.store(false, Ordering::SeqCst);
     v.lock();
-    v.unlock(s(PW), T0 + 10_000).unwrap();
-    assert_eq!(v.reveal(new).unwrap(), "p");
+    v.unlock(b(PW), T0 + 10_000).unwrap();
+    assert_eq!(v.reveal(new).unwrap(), b"p");
 }
 
 #[test]
@@ -636,7 +641,7 @@ fn a_key_store_that_cannot_protect_leaves_no_vault_behind() {
     let (wrapper, switches) = Flaky::boxed("xor-test");
     switches.fail_protect.store(true, Ordering::SeqCst);
     let v = dir.open_with(wrapper);
-    assert_eq!(v.create(s(PW), T0), Err(VaultFfiError::KeyLost { detail: s("test key store: cannot protect") }));
+    assert_eq!(v.create(b(PW), T0), Err(VaultFfiError::KeyLost { detail: s("test key store: cannot protect") }));
     assert_eq!(v.state(), VaultState::None);
     assert!(!dir.file().exists());
     let left: Vec<_> =
@@ -645,7 +650,7 @@ fn a_key_store_that_cannot_protect_leaves_no_vault_behind() {
     assert_eq!(v.summaries(), Err(VaultFfiError::NoVault));
 
     switches.fail_protect.store(false, Ordering::SeqCst);
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
     assert_eq!(json(&dir.file())["wrap"], "xor-test");
 }
@@ -657,11 +662,11 @@ fn erase_removes_the_vault_and_its_side_file() {
     v.erase().unwrap();
     assert_eq!(v.state(), VaultState::None);
 
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
     v.set_bio_blob(Some(vec![1, 2, 3])).unwrap();
     v.lock();
-    assert_eq!(v.unlock(s("wrong password"), T0), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.unlock(b("wrong password"), T0), Err(VaultFfiError::WrongPassword));
     assert!(dir.file().exists() && dir.state_file().exists());
 
     // Locked (the key-lost screen never has the vault open) or unlocked: gone either way.
@@ -674,7 +679,7 @@ fn erase_removes_the_vault_and_its_side_file() {
     assert_eq!(v.summaries(), Err(VaultFfiError::NoVault));
 
     // A new vault starts empty.
-    v.create(s("another password"), T0).unwrap();
+    v.create(b("another password"), T0).unwrap();
     assert_eq!(v.summaries().unwrap(), []);
     v.erase().unwrap();
     assert_eq!(v.state(), VaultState::None);
@@ -705,7 +710,7 @@ impl KeyWrapper for LocksMeanwhile {
 fn a_lock_during_an_unlock_wins() {
     let dir = TestDir::new("lock-race");
     let first = dir.open();
-    first.create(s(PW), T0).unwrap();
+    first.create(b(PW), T0).unwrap();
     let key = first.unlock_key().unwrap();
     drop(first);
 
@@ -723,19 +728,19 @@ fn a_lock_during_an_unlock_wins() {
         }
     }
     let v = dir.open_with(Box::new(Shared(wrapper.clone())));
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
     v.lock();
 
     *wrapper.0.lock().unwrap() = Some(v.clone());
-    assert_eq!(v.unlock(s(PW), T0), Err(VaultFfiError::Locked));
+    assert_eq!(v.unlock(b(PW), T0), Err(VaultFfiError::Locked));
     assert_eq!(v.state(), VaultState::Locked);
     assert_eq!(v.unlock_with_key(key), Err(VaultFfiError::Locked));
     assert_eq!(v.state(), VaultState::Locked);
     assert_eq!(v.retry_wait_ms(T0), 0, "the password was right");
     // (The wrapper and the vault hold each other: undone so both are freed.)
     *wrapper.0.lock().unwrap() = None;
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
 }
 
@@ -770,7 +775,7 @@ fn the_exported_constructor_wraps_with_the_foreign_key_wrapper() {
     let wrapper = Arc::new(ForeignXor::default());
     let v = KrunkVault::new(dir.dir().to_string_lossy().into_owned(), wrapper.clone());
     assert_eq!(v.state(), VaultState::None);
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
 
     // The real cost and the Android wrapper name are in the file.
@@ -792,27 +797,27 @@ fn the_exported_constructor_wraps_with_the_foreign_key_wrapper() {
     assert!(v.has_hint(s("https://bank.example/")));
     wrapper.missing.store(true, Ordering::SeqCst);
     assert_eq!(
-        v.unlock(s(PW), T0),
+        v.unlock(b(PW), T0),
         Err(VaultFfiError::KeyLost { detail: s("device key missing: alias krunk.vault.wrap.v1") })
     );
     wrapper.throws.store(true, Ordering::SeqCst);
     assert_eq!(
-        v.unlock(s(PW), T0),
+        v.unlock(b(PW), T0),
         Err(VaultFfiError::KeyUnavailable { detail: s("device key failed: java.lang.IllegalStateException") })
     );
     wrapper.throws.store(false, Ordering::SeqCst);
     wrapper.missing.store(false, Ordering::SeqCst);
-    v.unlock(s(PW), T0).unwrap();
-    assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
+    v.unlock(b(PW), T0).unwrap();
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
 }
 
 #[test]
 fn nothing_secret_is_printed_or_kept_in_the_side_file() {
     let dir = TestDir::new("secrets");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id =
-        v.upsert(None, s("https://bank.example/"), s("alice"), Some(s("s3cret-one")), Some(s("pin 4711")), T0).unwrap();
+        v.upsert(None, s("https://bank.example/"), s("alice"), Some(b("s3cret-one")), Some(s("pin 4711")), T0).unwrap();
     v.set_bio_blob(Some(b"opaque".to_vec())).unwrap();
     let secret = v.secret_for_fill(id.clone(), s("https://bank.example/")).unwrap();
     let printed = format!("{secret:?} {:?} {v:?}", v.entry(id).unwrap());
@@ -888,15 +893,15 @@ fn vaults_of_formats_2_3_and_4_keep_everything_this_app_does_not_show() {
         // Through the Android object: add a login, edit one, lock.
         let v = dir.open();
         assert_eq!(v.state(), VaultState::Locked);
-        v.unlock(s(FIXTURE_PW), T0).unwrap();
-        assert_eq!(v.reveal(alice.clone()).unwrap(), "s3cret-one");
+        v.unlock(b(FIXTURE_PW), T0).unwrap();
+        assert_eq!(v.reveal(alice.clone()).unwrap(), b"s3cret-one");
         let carol = add(&v, "https://new.example/", "carol", "s3cret-three", T0 + 1);
         let edited = v
             .upsert(
                 Some(alice.clone()),
                 s("https://bank.example/"),
                 s("alice"),
-                Some(s("changed-one")),
+                Some(b("changed-one")),
                 Some(s("edited on Android")),
                 T0 + 2,
             )
@@ -979,8 +984,8 @@ fn vaults_of_formats_2_3_and_4_keep_everything_this_app_does_not_show() {
             drop(recovered);
             assert_eq!(json(&copy.file())["format"], format);
             let reopened = copy.open();
-            reopened.unlock(s("recovered password"), T0).unwrap();
-            assert_eq!(reopened.reveal(alice.clone()).unwrap(), "changed-one");
+            reopened.unlock(b("recovered password"), T0).unwrap();
+            assert_eq!(reopened.reveal(alice.clone()).unwrap(), b"changed-one");
         }
     }
 }
@@ -1024,13 +1029,13 @@ fn platform_logins(name: &str) -> BTreeSet<(String, String, String)> {
     let dir = TestDir::new(&format!("platform-{name}"));
     dir.install(&platform(name));
     let v = dir.open();
-    v.unlock(s(FIXTURE_PW), T0).unwrap();
+    v.unlock(b(FIXTURE_PW), T0).unwrap();
     let logins = v
         .summaries()
         .unwrap()
         .into_iter()
         .map(|e| {
-            let password = v.reveal(e.id).unwrap();
+            let password = String::from_utf8(v.reveal(e.id).unwrap()).unwrap();
             (e.origin, e.username, password)
         })
         .collect();
@@ -1076,10 +1081,10 @@ fn platform_vaults_as_written_do_not_open_off_their_machine() {
         switches.fail_unprotect.store(true, Ordering::SeqCst);
         let v = dir.open_with(wrapper);
         assert_eq!(v.state(), VaultState::Locked);
-        assert!(matches!(v.unlock(s(FIXTURE_PW), T0), Err(VaultFfiError::KeyLost { .. })), "{written}");
+        assert!(matches!(v.unlock(b(FIXTURE_PW), T0), Err(VaultFfiError::KeyLost { .. })), "{written}");
         assert_eq!(v.state(), VaultState::Locked);
         // Nor does a build with another wrapper (or none).
-        assert!(matches!(dir.open().unlock(s(FIXTURE_PW), T0), Err(VaultFfiError::KeyLost { .. })), "{written}");
+        assert!(matches!(dir.open().unlock(b(FIXTURE_PW), T0), Err(VaultFfiError::KeyLost { .. })), "{written}");
         assert_eq!(
             std::fs::read(dir.file()).unwrap(),
             std::fs::read(platform(written)).unwrap(),
@@ -1108,46 +1113,96 @@ fn a_key_store_that_only_failed_is_not_a_lost_key() {
     let dir = TestDir::new("key-unavailable");
     let wrapper = Arc::new(ForeignFailing(Mutex::new(None)));
     let v = KrunkVault::new(dir.dir().to_string_lossy().into_owned(), wrapper.clone());
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     v.lock();
     let before = std::fs::read(dir.file()).unwrap();
 
     // The key store did not answer: nothing is known about the key. Not "key lost".
     *wrapper.0.lock().unwrap() = Some(WrapError::Failed { detail: s("KeyStoreException") });
-    assert!(matches!(v.unlock(s(PW), T0), Err(VaultFfiError::KeyUnavailable { .. })));
+    assert!(matches!(v.unlock(b(PW), T0), Err(VaultFfiError::KeyUnavailable { .. })));
     // The key store says the key is gone or dead: key lost.
     *wrapper.0.lock().unwrap() = Some(WrapError::KeyMissing { detail: s("no key") });
-    assert!(matches!(v.unlock(s(PW), T0), Err(VaultFfiError::KeyLost { .. })));
+    assert!(matches!(v.unlock(b(PW), T0), Err(VaultFfiError::KeyLost { .. })));
     *wrapper.0.lock().unwrap() = Some(WrapError::KeyInvalidated { detail: s("invalidated") });
-    assert!(matches!(v.unlock(s(PW), T0), Err(VaultFfiError::KeyLost { .. })));
+    assert!(matches!(v.unlock(b(PW), T0), Err(VaultFfiError::KeyLost { .. })));
     assert_eq!(std::fs::read(dir.file()).unwrap(), before, "the file is never touched");
     assert_eq!(v.retry_wait_ms(T0), 0, "none of them counts as a wrong password");
     // It works again: so does the vault.
     *wrapper.0.lock().unwrap() = None;
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
 }
 
 #[test]
 fn a_clock_that_was_ahead_does_not_hold_the_vault_shut() {
     let dir = TestDir::new("clock-back");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     v.lock();
     // One wrong password while the clock is a day ahead.
     let ahead = T0 + 86_400_000;
-    assert_eq!(v.unlock(s("wrong password"), ahead), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.unlock(b("wrong password"), ahead), Err(VaultFfiError::WrongPassword));
     // The clock is put right: the one-second delay is served from now, not for a day.
-    assert!(matches!(v.unlock(s(PW), T0), Err(VaultFfiError::RateLimited { wait_ms }) if wait_ms <= 1_000));
-    v.unlock(s(PW), T0 + 1_000).unwrap();
+    assert!(matches!(v.unlock(b(PW), T0), Err(VaultFfiError::RateLimited { wait_ms }) if wait_ms <= 1_000));
+    v.unlock(b(PW), T0 + 1_000).unwrap();
 }
 
 #[test]
 fn an_unlock_of_an_open_vault_keeps_the_open_one() {
     let dir = TestDir::new("unlock-open");
     let v = dir.open();
-    v.create(s(PW), T0).unwrap();
+    v.create(b(PW), T0).unwrap();
     let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
-    v.unlock(s(PW), T0).unwrap();
+    v.unlock(b(PW), T0).unwrap();
     assert_eq!(v.state(), VaultState::Unlocked);
-    assert_eq!(v.reveal(id).unwrap(), "s3cret-one");
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
+}
+
+/// 0.19.1: passwords are UTF-8 bytes. Bytes that are not text are refused by every call that takes
+/// one; nothing is changed, counted as an attempt or said about them.
+#[test]
+fn a_password_that_is_not_utf8_is_refused_everywhere() {
+    let bad = || b"s3cret-\xff\xfe".to_vec();
+    let refused = |e: VaultFfiError| {
+        assert_eq!(e, VaultFfiError::NotText);
+        for text in [e.to_string(), format!("{e:?}")] {
+            assert!(!text.contains("s3cret") && !text.contains("255"), "{text}");
+        }
+    };
+    let dir = TestDir::new("not-utf8");
+    let v = dir.open();
+    refused(v.create(bad(), T0).unwrap_err());
+    assert_eq!(v.state(), VaultState::None, "no vault was made");
+    v.create(b(PW), T0).unwrap();
+    let id = add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
+    let before = std::fs::read(dir.file()).unwrap();
+
+    refused(v.save_login(s("https://bank.example/"), s("alice"), bad(), T0).unwrap_err());
+    refused(v.upsert(Some(id.clone()), s("https://bank.example/"), s("x"), Some(bad()), None, T0).unwrap_err());
+    refused(v.save_decision(s("https://bank.example/"), s("alice"), bad()).unwrap_err());
+    refused(v.change_password(bad(), b("another password")).unwrap_err());
+    refused(v.change_password(b(PW), bad()).unwrap_err());
+    assert_eq!(std::fs::read(dir.file()).unwrap(), before, "the file is untouched");
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
+
+    v.lock();
+    refused(v.unlock(bad(), T0).unwrap_err());
+    assert_eq!(v.state(), VaultState::Locked);
+    assert_eq!(v.retry_wait_ms(T0), 0, "not a wrong password");
+    v.unlock(b(PW), T0).unwrap();
+}
+
+/// Characters outside ASCII cross the boundary as they are, both ways.
+#[test]
+fn passwords_of_any_script_survive_the_boundary() {
+    let dir = TestDir::new("utf8");
+    let v = dir.open();
+    let master = "Zugfahrt-über-Köln 🚆";
+    v.create(b(master), T0).unwrap();
+    let pw = "пароль\"\\\n\u{0} 密码 🔑";
+    let id = add(&v, "https://bank.example/", "alice", pw, T0);
+    v.lock();
+    v.unlock(b(master), T0).unwrap();
+    assert_eq!(v.reveal(id.clone()).unwrap(), pw.as_bytes());
+    assert_eq!(v.save_decision(s("https://bank.example/"), s("alice"), b(pw)).unwrap(), SaveDecision::Unchanged);
+    assert_eq!(v.secret_for_fill(id, s("https://bank.example/login")).unwrap().password, pw);
 }
