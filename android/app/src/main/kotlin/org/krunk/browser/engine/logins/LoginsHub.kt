@@ -12,6 +12,7 @@ import org.krunk.browser.KrunkApp
 import org.krunk.browser.engine.originOf
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultSecret
+import org.krunk.browser.vault.withSecret
 import org.mozilla.geckoview.Autocomplete
 import org.mozilla.geckoview.GeckoResult
 
@@ -83,7 +84,8 @@ class LoginsHub {
         val v = vault ?: return
         scope.launch {
             try {
-                v.use { it.saveLogin(p.origin, p.secret.username, p.secret.password, now) }
+                // GeckoView gave it as a String.
+                v.use { withSecret(p.secret.password) { pw -> it.saveLogin(p.origin, p.secret.username, pw, now) } }
                 notify(LoginNotice.SAVED)
             } catch (e: VaultFailure) {
                 Log.w(KrunkApp.TAG, "logins: saving after vault creation failed: ${e.javaClass.simpleName}")

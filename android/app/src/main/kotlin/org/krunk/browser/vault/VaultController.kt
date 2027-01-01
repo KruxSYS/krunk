@@ -186,9 +186,11 @@ class VaultController(
 
     /**
      * Makes the device key, then the vault; the vault is unlocked afterwards. If the vault
-     * cannot be made the new key is removed again.
+     * cannot be made the new key is removed again. [password] stays the caller's to wipe (it is
+     * read until this returns, also when it is cancelled), here and in [unlock] and
+     * [changePassword].
      */
-    suspend fun create(password: String) = ops.withLock {
+    suspend fun create(password: ByteArray) = ops.withLock {
         drainWorker()
         val started = synchronized(gate) { epoch }
         val next = withContext(dispatcher) {
@@ -222,7 +224,7 @@ class VaultController(
      * [retryWaitMs]), [VaultFailure.KeyLost] (the state is [VaultState.KEY_LOST] then),
      * [VaultFailure.Locked] (a lock came in while the password was being checked), ...
      */
-    suspend fun unlock(password: String) = open { backend.unlock(password, clock()) }
+    suspend fun unlock(password: ByteArray) = open { backend.unlock(password, clock()) }
 
     /** The biometric path. [key] is wiped when this returns, whatever happened. */
     suspend fun unlockWithKey(key: ByteArray) = try {
@@ -309,7 +311,7 @@ class VaultController(
      * The vault stays unlocked, as on Windows. The stored biometric blob held the old unlock
      * key: it is removed, and biometric unlock is off until switched on again.
      */
-    suspend fun changePassword(old: String, new: String) = ops.withLock {
+    suspend fun changePassword(old: ByteArray, new: ByteArray) = ops.withLock {
         if (_state.value != VaultState.UNLOCKED) throw VaultFailure.Locked()
         val stillOpen = withContext(dispatcher) {
             backend.changePassword(old, new)

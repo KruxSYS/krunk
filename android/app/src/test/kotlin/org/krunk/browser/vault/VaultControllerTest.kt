@@ -282,7 +282,7 @@ class VaultControllerTest {
         advanceTimeBy(120_000)
         assertEquals(VaultState.UNLOCKED, vault.state.value)
         assertTrue(events.isEmpty())
-        assertEquals("pw", vault.use { it.reveal(it.saveLogin("https://example.com/", "alice", "pw", now)) })
+        assertEquals("pw", vault.use { it.revealText(it.saveLogin("https://example.com/", "alice", "pw", now)) })
     }
 
     @Test
@@ -423,7 +423,7 @@ class VaultControllerTest {
             vault.lock()
             assertEquals(VaultState.LOCKED, vault.state.value)
             vault.unlock(PASSWORD)
-            assertEquals("pw-1", vault.use { it.reveal(id) })
+            assertEquals("pw-1", vault.use { it.revealText(id) })
         }
         assertEquals(List(3) { LockReason.MANUAL }, events)
         // Locking a locked vault is not another lock.

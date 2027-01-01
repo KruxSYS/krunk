@@ -67,6 +67,7 @@ import org.krunk.browser.ui.vault.offersBiometric
 import org.krunk.browser.ui.vault.vaultPort
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultState
+import org.krunk.browser.vault.withSecret
 import org.krunk.ffi.DeviceTabs
 import org.krunk.ffi.LinkPoll
 import org.krunk.ffi.PasswordsAsk
@@ -170,13 +171,15 @@ fun SyncScreen(vm: BrowserViewModel) {
                     onCancel = { scope.launch { sync.cancel() } },
                 ) { pw ->
                     act {
-                        openVaultWith(app, pw).fold(
-                            onSuccess = { made ->
-                                if (made && offersBiometric(vaultPort.biometric)) offerBio = true
-                                sync.setupVault(pw).onSuccess { secrets = null }
-                            },
-                            onFailure = { Result.failure<Unit>(it) },
-                        )
+                        withSecret(pw) { secret ->
+                            openVaultWith(app, secret).fold(
+                                onSuccess = { made ->
+                                    if (made && offersBiometric(vaultPort.biometric)) offerBio = true
+                                    sync.setupVault(secret).onSuccess { secrets = null }
+                                },
+                                onFailure = { Result.failure<Unit>(it) },
+                            )
+                        }
                     }
                 }
 
@@ -190,9 +193,11 @@ fun SyncScreen(vm: BrowserViewModel) {
                     act {
                         // A phone vault with another password stays locked; sync still joins and
                         // the passwords come once the vault is opened with the PC's password.
-                        val made = openVaultWith(app, pw).getOrDefault(false)
-                        if (made && offersBiometric(vaultPort.biometric)) offerBio = true
-                        sync.restoreVault(pw)
+                        withSecret(pw) { secret ->
+                            val made = openVaultWith(app, secret).getOrDefault(false)
+                            if (made && offersBiometric(vaultPort.biometric)) offerBio = true
+                            sync.restoreVault(secret)
+                        }
                     }
                 }
 
@@ -553,7 +558,7 @@ private fun Passwords(st: SyncStatus, sync: SyncController, screenBusy: Boolean,
             )
             Button(enabled = !busy && !screenBusy && secret.isNotEmpty(), onClick = {
                 val pw = secret
-                run { sync.addPasswordsVault(pw) }
+                run { withSecret(pw) { sync.addPasswordsVault(it) } }
             }) { Text(stringResource(R.string.sync_pw_add)) }
             if (busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -570,7 +575,8 @@ private fun Passwords(st: SyncStatus, sync: SyncController, screenBusy: Boolean,
 
 /**
  * One vault-password field (0.6.2): the first device turning sync on, or a phone joining. The
- * password is the phone's vault password too ([openVaultWith]).
+ * password is the phone's vault password too ([openVaultWith]). Still a String here and in
+ * [Passwords]: next milestone (0.19.1), they get a field that can be wiped.
  */
 @Composable
 private fun VaultPasswordStep(
@@ -606,9 +612,9 @@ private fun VaultPasswordStep(
 /**
  * Opens this phone's vault with [pw], making it first when there is none, so the vault password
  * is the same here as on the other devices. True when the vault was made just now. A failure
- * says why in plain words.
+ * says why in plain words. [pw] stays the caller's to wipe.
  */
-private suspend fun openVaultWith(app: KrunkApp, pw: String): Result<Boolean> = runCatching {
+private suspend fun openVaultWith(app: KrunkApp, pw: ByteArray): Result<Boolean> = runCatching {
     when (app.vault.state.value) {
         VaultState.NONE -> {
             app.vault.create(pw)

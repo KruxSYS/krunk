@@ -45,7 +45,7 @@ class VaultControllerThreadingTest {
             return inner.autolockDue(now, minutes)
         }
 
-        override fun unlock(password: String, now: Long) {
+        override fun unlock(password: ByteArray, now: Long) {
             calls++
             inner.unlock(password, now)
             onUnlock?.let {
@@ -173,7 +173,7 @@ class VaultControllerThreadingTest {
         vault.onForeground()
         runCurrent()
         assertEquals(VaultState.UNLOCKED, vault.state.value)
-        assertEquals("pw", vault.use { it.reveal(it.saveLogin("https://example.com/", "a", "pw", now)) })
+        assertEquals("pw", vault.use { it.revealText(it.saveLogin("https://example.com/", "a", "pw", now)) })
     }
 
     @Test

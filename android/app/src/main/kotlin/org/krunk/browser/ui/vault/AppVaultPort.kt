@@ -35,24 +35,25 @@ class AppVaultPort(private val app: KrunkApp) : VaultPort {
     override val state: StateFlow<VaultState> = controller.state
     override val lockEvents: SharedFlow<LockReason> = controller.lockEvents
 
-    // 0.6.2: the vault password is also sync's one secret; the sync core gets it after each use.
-    override suspend fun create(password: String) {
+    // 0.6.2: the vault password is also sync's one secret. The vault keeps it sealed for sync
+    // after each of these calls (0.19.1); this only tells sync to fetch it there.
+    override suspend fun create(password: ByteArray) {
         controller.create(password)
-        app.sync.vaultPasswordLater(password, changed = false)
+        app.sync.vaultPasswordLater()
     }
 
-    override suspend fun unlock(password: String) {
+    override suspend fun unlock(password: ByteArray) {
         controller.unlock(password)
-        app.sync.vaultPasswordLater(password, changed = false)
+        app.sync.vaultPasswordLater()
     }
 
     override fun retryWaitMs(): Long = controller.retryWaitMs()
 
     override fun lock(reason: LockReason) = controller.lock(reason)
 
-    override suspend fun changePassword(old: String, new: String) {
+    override suspend fun changePassword(old: ByteArray, new: ByteArray) {
         controller.changePassword(old, new)
-        app.sync.vaultPasswordLater(new, changed = true)
+        app.sync.vaultPasswordLater()
     }
 
     override suspend fun <T> use(block: (VaultBackend) -> T): T = controller.use(block)

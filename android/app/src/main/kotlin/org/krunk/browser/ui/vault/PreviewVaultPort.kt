@@ -63,12 +63,12 @@ class PreviewVaultPort(
 
     override val minPasswordLength: Int get() = backend.minPasswordLength()
 
-    override suspend fun create(password: String) {
+    override suspend fun create(password: ByteArray) {
         work { backend.create(password, clock()) }
         sync()
     }
 
-    override suspend fun unlock(password: String) {
+    override suspend fun unlock(password: ByteArray) {
         if (keyLost) throw VaultFailure.KeyLost("preview")
         try {
             work { backend.unlock(password, clock()) }
@@ -86,7 +86,7 @@ class PreviewVaultPort(
         _lockEvents.tryEmit(reason)
     }
 
-    override suspend fun changePassword(old: String, new: String) {
+    override suspend fun changePassword(old: ByteArray, new: ByteArray) {
         work { backend.changePassword(old, new) }
         biometric.switchedOff(BioOffReason.PASSWORD_CHANGED)
     }
@@ -198,13 +198,13 @@ class InMemoryVaultBackend : VaultBackend {
         val id: String,
         var origin: String,
         var username: String,
-        var password: String,
+        var password: ByteArray,
         var note: String,
         val created: Long,
         var updated: Long,
     )
 
-    private var master: String? = null
+    private var master: ByteArray? = null
     private var open = false
     private var failures = 0
     private var lastFailure = 0L
@@ -215,6 +215,11 @@ class InMemoryVaultBackend : VaultBackend {
 
     /** Tests: the next call that needs the open vault fails with this. */
     var failNext: VaultFailure? = null
+
+    /** Tests: every array with a secret that came in or went out; each is its owner's to wipe. */
+    val secrets = mutableListOf<ByteArray>()
+
+    private fun seen(secret: ByteArray): ByteArray = secret.also { secrets += it }
 
     /** Tests: how often [reveal] was called. */
     var reveals = 0
@@ -228,20 +233,22 @@ class InMemoryVaultBackend : VaultBackend {
     }
 
     @Synchronized
-    override fun create(password: String, now: Long) {
+    override fun create(password: ByteArray, now: Long) {
+        seen(password)
         if (master != null) throw VaultFailure.AlreadyExists()
-        if (password.length < minPasswordLength()) throw VaultFailure.WeakPassword()
-        master = password
+        if (password.size < minPasswordLength()) throw VaultFailure.WeakPassword()
+        master = password.copyOf()
         open = true
         lastUse = now
     }
 
     @Synchronized
-    override fun unlock(password: String, now: Long) {
+    override fun unlock(password: ByteArray, now: Long) {
+        seen(password)
         val expected = master ?: throw VaultFailure.NoVault()
         val wait = retryWaitMs(now)
         if (wait > 0) throw VaultFailure.RateLimited(wait)
-        if (password != expected) {
+        if (!password.contentEquals(expected)) {
             failures++
             lastFailure = now
             throw VaultFailure.WrongPassword()
@@ -273,11 +280,13 @@ class InMemoryVaultBackend : VaultBackend {
     }
 
     @Synchronized
-    override fun changePassword(old: String, new: String) {
+    override fun changePassword(old: ByteArray, new: ByteArray) {
+        seen(old)
+        seen(new)
         requireOpen()
-        if (old != master) throw VaultFailure.WrongPassword()
-        if (new.length < minPasswordLength()) throw VaultFailure.WeakPassword()
-        master = new
+        if (!old.contentEquals(master)) throw VaultFailure.WrongPassword()
+        if (new.size < minPasswordLength()) throw VaultFailure.WeakPassword()
+        master = new.copyOf()
     }
 
     @Synchronized
@@ -297,14 +306,14 @@ class InMemoryVaultBackend : VaultBackend {
     }
 
     @Synchronized
-    override fun reveal(id: String): String {
+    override fun reveal(id: String): ByteArray {
         val l = find(id)
         reveals++
-        return l.password
+        return seen(l.password.copyOf())
     }
 
     @Synchronized
-    override fun saveLogin(url: String, username: String, password: String, now: Long): String {
+    override fun saveLogin(url: String, username: String, password: ByteArray, now: Long): String {
         requireOpen()
         val origin = originOf(url) ?: throw VaultFailure.InvalidEntry("origin")
         val same = logins.firstOrNull { it.origin == origin && it.username == username }
@@ -316,27 +325,28 @@ class InMemoryVaultBackend : VaultBackend {
         id: String?,
         url: String,
         username: String,
-        password: String?,
+        password: ByteArray?,
         note: String?,
         now: Long,
     ): String {
+        password?.let(::seen)
         requireOpen()
         val origin = originOf(url) ?: throw VaultFailure.InvalidEntry("origin")
         if (username.length > MAX_FIELD) throw VaultFailure.InvalidEntry("username too long")
-        if (password != null && (password.isEmpty() || password.length > MAX_FIELD)) {
+        if (password != null && (password.isEmpty() || password.size > MAX_FIELD)) {
             throw VaultFailure.InvalidEntry("password length")
         }
         if ((note?.length ?: 0) > MAX_NOTE) throw VaultFailure.InvalidEntry("note too long")
         if (id == null) {
             val secret = password ?: throw VaultFailure.InvalidEntry("password")
-            val made = Login((nextId++).toString(), origin, username, secret, note.orEmpty(), now, now)
+            val made = Login((nextId++).toString(), origin, username, secret.copyOf(), note.orEmpty(), now, now)
             logins += made
             return made.id
         }
         val l = find(id)
         l.origin = origin
         l.username = username
-        if (password != null) l.password = password
+        if (password != null) l.password = password.copyOf()
         if (note != null) l.note = note
         l.updated = now
         return l.id
@@ -361,17 +371,17 @@ class InMemoryVaultBackend : VaultBackend {
     override fun secretForFill(id: String, pageUrl: String): VaultSecret {
         val l = find(id)
         if (originOf(pageUrl) != l.origin) throw VaultFailure.NotAllowed()
-        return VaultSecret(l.username, l.password)
+        return VaultSecret(l.username, l.password.decodeToString())
     }
 
     @Synchronized
-    override fun saveDecision(url: String, username: String, password: String): SaveDecision {
+    override fun saveDecision(url: String, username: String, password: ByteArray): SaveDecision {
         requireOpen()
         val origin = originOf(url) ?: throw VaultFailure.InvalidEntry("origin")
         val same = logins.firstOrNull { it.origin == origin && it.username == username }
         return when {
             same == null -> SaveDecision.New
-            same.password == password -> SaveDecision.Unchanged
+            same.password.contentEquals(password) -> SaveDecision.Unchanged
             else -> SaveDecision.Update(same.id)
         }
     }

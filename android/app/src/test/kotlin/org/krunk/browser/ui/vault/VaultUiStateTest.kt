@@ -1,7 +1,11 @@
 package org.krunk.browser.ui.vault
 
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -16,8 +20,11 @@ import org.krunk.browser.R
 import org.krunk.browser.vault.BioAvailability
 import org.krunk.browser.vault.BioOffReason
 import org.krunk.browser.vault.LockReason
+import org.krunk.browser.vault.VaultBackend
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultState
+import org.krunk.browser.vault.allWiped
+import org.krunk.browser.vault.saveLogin
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VaultUiStateTest {
@@ -357,6 +364,93 @@ class VaultUiStateTest {
         runCurrent()
         assertEquals("s3cret-grace", copied)
         assertNull(f.entry?.revealed)
+    }
+
+    // ----- arrays -----
+
+    /** Every way a password goes through the holder, ending well and badly: no array is left. */
+    @Test
+    fun everyPasswordArrayIsWipedAfterSuccessAndFailure() = runTest {
+        val f = opened()
+        val secrets = f.port.backend.secrets
+        assertEquals("create and two saves", 3, secrets.size)
+        fun wiped(what: String, count: Int) {
+            runCurrent()
+            assertEquals(what, count, secrets.size)
+            assertTrue(what, secrets.allWiped())
+            secrets.clear()
+        }
+        wiped("create, save", 3)
+
+        f.holder.open(f.model.items.first().id)
+        runCurrent()
+        f.holder.reveal()
+        wiped("reveal", 1)
+        assertEquals("the text on screen is its own", "s3cret-ada", f.entry?.revealed?.value)
+        f.holder.withPassword { }
+        wiped("copy", 1)
+
+        f.holder.edit()
+        f.holder.save("not an address", "ada", "typed", "")
+        wiped("refused save", 1)
+        assertNotNull(f.editor?.error)
+        f.holder.dismissDialog()
+
+        f.holder.askChangePassword()
+        f.holder.changePassword("not the old one", "long enough 1", "long enough 1")
+        wiped("refused change", 2)
+        f.holder.changePassword(PASSWORD, "long enough 1", "long enough 1")
+        wiped("change", 2)
+
+        f.port.lock(LockReason.MANUAL)
+        runCurrent()
+        f.holder.unlock.submit("not it at all")
+        wiped("wrong password", 1)
+        advanceTimeBy(60_000)
+        f.holder.unlock.submit("long enough 1")
+        wiped("unlock", 1)
+        assertEquals(VaultState.UNLOCKED, f.model.vault)
+    }
+
+    /** The screen goes while the vault is at work: its coroutines are cancelled. */
+    @Test
+    fun aPasswordArrayIsWipedWhenTheScreenGoesMeanwhile() = runTest {
+        val port = PreviewVaultPort(
+            clock = { testScheduler.currentTime },
+            workContext = EmptyCoroutineContext,
+            deriveMs = 700,
+        )
+        val screen = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val holder = VaultUiState(port, screen, clock = { testScheduler.currentTime })
+        runCurrent()
+        // Cancelled before its coroutine ran: no array was made at all.
+        val gone = CoroutineScope(backgroundScope.coroutineContext + Job())
+        VaultUiState(port, gone).create(PASSWORD, PASSWORD)
+        gone.cancel()
+        runCurrent()
+        assertTrue(port.backend.secrets.isEmpty())
+
+        holder.create(PASSWORD, PASSWORD)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, port.state.value)
+        val id = port.backend.saveLogin("https://example.com", "ada", "s3cret-ada", 0)
+        port.backend.secrets.clear()
+
+        // Taken over inside the vault call, so the cancelled way back doesn't lose it.
+        val reading = CoroutineScope(backgroundScope.coroutineContext + Job())
+        val cancelledInside = object : VaultPort by port {
+            override suspend fun <T> use(block: (VaultBackend) -> T): T =
+                port.use { backend -> block(backend).also { reading.cancel() } }
+        }
+        var given = false
+        val job = reading.launch { cancelledInside.withRevealed(id) { given = true } }
+        runCurrent()
+        assertTrue(job.isCancelled)
+        assertFalse("a cancelled screen gets nothing", given)
+        assertEquals(1, port.backend.secrets.size)
+        assertTrue(port.backend.secrets.allWiped())
+        screen.cancel()
     }
 
     // ----- add, edit, delete -----

@@ -8,15 +8,19 @@ package org.krunk.browser.vault
  *
  * Passwords cross this interface only where a user action asked for one: [reveal],
  * [secretForFill], and inwards on create, unlock, change and save. Lists never carry them.
+ *
+ * They are UTF-8 byte arrays (0.19.1, see SecretBytes.kt). An array passed in stays the caller's,
+ * who wipes it; it is read during the call and not kept. The one [reveal] returns is the
+ * caller's to wipe too. Only [secretForFill] gives a String: it goes to GeckoView's login API.
  */
 interface VaultBackend {
     fun state(): VaultFileState
 
     @Throws(VaultFailure::class)
-    fun create(password: String, now: Long)
+    fun create(password: ByteArray, now: Long)
 
     @Throws(VaultFailure::class)
-    fun unlock(password: String, now: Long)
+    fun unlock(password: ByteArray, now: Long)
 
     /** Milliseconds until the next password attempt is allowed (0 = now). */
     fun retryWaitMs(now: Long): Long
@@ -32,7 +36,7 @@ interface VaultBackend {
     fun lock()
 
     @Throws(VaultFailure::class)
-    fun changePassword(old: String, new: String)
+    fun changePassword(old: ByteArray, new: ByteArray)
 
     @Throws(VaultFailure::class)
     fun search(query: String): List<VaultItem>
@@ -41,13 +45,13 @@ interface VaultBackend {
     fun entry(id: String): VaultItemDetail
 
     @Throws(VaultFailure::class)
-    fun reveal(id: String): String
+    fun reveal(id: String): ByteArray
 
     @Throws(VaultFailure::class)
-    fun saveLogin(url: String, username: String, password: String, now: Long): String
+    fun saveLogin(url: String, username: String, password: ByteArray, now: Long): String
 
     @Throws(VaultFailure::class)
-    fun upsert(id: String?, url: String, username: String, password: String?, note: String?, now: Long): String
+    fun upsert(id: String?, url: String, username: String, password: ByteArray?, note: String?, now: Long): String
 
     @Throws(VaultFailure::class)
     fun delete(id: String)
@@ -65,7 +69,7 @@ interface VaultBackend {
     fun secretForFill(id: String, pageUrl: String): VaultSecret
 
     @Throws(VaultFailure::class)
-    fun saveDecision(url: String, username: String, password: String): SaveDecision
+    fun saveDecision(url: String, username: String, password: ByteArray): SaveDecision
 
     /** Works while locked: does this site have logins? Never throws. */
     fun hasHint(url: String): Boolean
@@ -106,7 +110,10 @@ data class VaultItemDetail(
 
 data class VaultMatch(val id: String, val origin: String, val username: String, val exact: Boolean)
 
-/** A login on its way into a page or dialog. Not a data class: no `toString` with the password. */
+/**
+ * A login on its way into a page or dialog, or from a page to the vault. Not a data class: no
+ * `toString` with the password. The password is a String because both ends are GeckoView's.
+ */
 class VaultSecret(val username: String, val password: String)
 
 sealed class SaveDecision {

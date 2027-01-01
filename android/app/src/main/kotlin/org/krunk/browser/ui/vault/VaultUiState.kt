@@ -15,8 +15,12 @@ import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultItem
 import org.krunk.browser.vault.VaultItemDetail
 import org.krunk.browser.vault.VaultState
+import org.krunk.browser.vault.withSecret
 
-/** A password on screen. Not a data class: no `toString` with the password, equal only to itself. */
+/**
+ * A password on screen. Not a data class: no `toString` with the password, equal only to itself.
+ * Still a String: next milestone (0.19.1), the screen draws it from an array it can wipe.
+ */
 class Secret(val value: String) {
     override fun toString(): String = "Secret"
 }
@@ -71,7 +75,8 @@ data class VaultUiModel(
  * The vault screen's logic, free of Compose and Android so it runs in JVM tests. Everything
  * here is in memory only and goes at a lock: the list, the search, an open entry with its
  * revealed password, an open editor. Passwords the user types never come to rest here; they
- * pass through as arguments.
+ * pass through as arguments (still Strings from the text fields: next milestone, 0.19.1) and go on
+ * to the vault as arrays that are wiped here.
  */
 class VaultUiState(
     private val port: VaultPort,
@@ -139,7 +144,7 @@ class VaultUiState(
         }
         _model.update { it.copy(busy = true, createError = null) }
         scope.launch {
-            val failure = failureOf { port.create(password) }
+            val failure = failureOf { withSecret(password) { port.create(it) } }
             val offer = failure == null && offersBiometric(port.biometric)
             _model.update {
                 it.copy(
@@ -210,7 +215,7 @@ class VaultUiState(
         if (entry.revealed != null) return
         scope.launch {
             var password: String? = null
-            val failure = failureOf { password = port.use { it.reveal(entry.detail.id) } }
+            val failure = failureOf { password = port.withRevealed(entry.detail.id) { it.decodeToString() } }
             val p = password
             if (p == null) {
                 if (failure != null) failed(failure)
@@ -245,13 +250,13 @@ class VaultUiState(
 
     /**
      * Fetches the open entry's password for a copy and hands it to [onPassword]; nothing of it
-     * stays here.
+     * stays here. A String because the clipboard takes nothing else.
      */
     fun withPassword(onPassword: (String) -> Unit) {
         val entry = _model.value.dialog as? VaultDialog.Entry ?: return
         scope.launch {
             var password: String? = null
-            val failure = failureOf { password = port.use { it.reveal(entry.detail.id) } }
+            val failure = failureOf { password = port.withRevealed(entry.detail.id) { it.decodeToString() } }
             val p = password
             if (p != null) {
                 onPassword(p)
@@ -293,9 +298,12 @@ class VaultUiState(
         scope.launch {
             var saved: VaultItemDetail? = null
             val failure = failureOf {
-                saved = port.use {
-                    val id = it.upsert(editor.id, url.trim(), username, password.ifEmpty { null }, note, clock())
-                    it.entry(id)
+                saved = withSecret(password) { secret ->
+                    port.use {
+                        val typed = secret.takeIf { s -> s.isNotEmpty() }
+                        val id = it.upsert(editor.id, url.trim(), username, typed, note, clock())
+                        it.entry(id)
+                    }
                 }
             }
             val detail = saved
@@ -367,7 +375,9 @@ class VaultUiState(
         }
         _model.update { it.copy(dialog = VaultDialog.ChangePassword(busy = true)) }
         scope.launch {
-            val failure = failureOf { port.changePassword(old, new) }
+            val failure = failureOf {
+                withSecret(old) { o -> withSecret(new) { n -> port.changePassword(o, n) } }
+            }
             _model.update {
                 when {
                     failure == null -> it.copy(

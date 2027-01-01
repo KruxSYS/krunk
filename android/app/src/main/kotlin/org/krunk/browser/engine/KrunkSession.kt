@@ -17,6 +17,7 @@ import org.krunk.browser.engine.logins.LoginPolicy
 import org.krunk.browser.engine.logins.LoginVault
 import org.krunk.browser.engine.permissions.SitePermissions
 import org.krunk.browser.vault.VaultFailure
+import org.krunk.browser.vault.withSecret
 import org.krunk.ffi.effectiveUserAgent
 import org.krunk.ffi.internalPage
 import org.krunk.ffi.webOrigin
@@ -651,7 +652,7 @@ class KrunkSession(
             val known = if (state == LoginVault.State.UNLOCKED) {
                 try {
                     // peek: a form being sent is not the user using the vault.
-                    vault.peek { it.saveDecision(origin, user, password) }
+                    vault.peek { withSecret(password) { pw -> it.saveDecision(origin, user, pw) } }
                 } catch (e: VaultFailure) {
                     null
                 }

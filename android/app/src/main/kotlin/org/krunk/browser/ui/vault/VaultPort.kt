@@ -15,6 +15,9 @@ import org.krunk.browser.vault.VaultState
  * nothing else. The screens and their state holders take this, so they run against a fake in
  * tests and against the in-memory [PreviewVaultPort] until the controller is wired in
  * ([vaultPort]).
+ *
+ * Passwords are UTF-8 arrays that stay the caller's to wipe: they are read until the call returns,
+ * also when it fails or is cancelled (see `SecretBytes.kt`).
  */
 interface VaultPort {
     val state: StateFlow<VaultState>
@@ -23,11 +26,11 @@ interface VaultPort {
     val lockEvents: SharedFlow<LockReason>
 
     @Throws(VaultFailure::class)
-    suspend fun create(password: String)
+    suspend fun create(password: ByteArray)
 
     /** Takes about a second (the password derivation). */
     @Throws(VaultFailure::class)
-    suspend fun unlock(password: String)
+    suspend fun unlock(password: ByteArray)
 
     /** Milliseconds until the next password attempt is allowed (0 = now). */
     fun retryWaitMs(): Long
@@ -35,7 +38,7 @@ interface VaultPort {
     fun lock(reason: LockReason = LockReason.MANUAL)
 
     @Throws(VaultFailure::class)
-    suspend fun changePassword(old: String, new: String)
+    suspend fun changePassword(old: ByteArray, new: ByteArray)
 
     /** Runs [block] off the main thread; throws [VaultFailure.Locked] when not unlocked. */
     @Throws(VaultFailure::class)
@@ -74,6 +77,20 @@ interface VaultPort {
 
     /** `VaultBackend.minPasswordLength()`, readable without an unlocked vault. */
     val minPasswordLength: Int
+}
+
+/**
+ * Fetches the password of login [id], gives its bytes to [block] and wipes them. The array is
+ * taken over inside the vault call: a coroutine cancelled on the way back would lose a returned one.
+ */
+internal suspend fun <T> VaultPort.withRevealed(id: String, block: (ByteArray) -> T): T {
+    var bytes: ByteArray? = null
+    try {
+        use { bytes = it.reveal(id) }
+        return block(checkNotNull(bytes))
+    } finally {
+        bytes?.fill(0)
+    }
 }
 
 /** The members of `BiometricUnlock` the screens call. */

@@ -12,6 +12,7 @@ import org.krunk.browser.R
 import org.krunk.browser.vault.BioAvailability
 import org.krunk.browser.vault.BioOffReason
 import org.krunk.browser.vault.VaultFailure
+import org.krunk.browser.vault.withSecret
 
 /** What the unlock form shows. The typed password is not in here: it stays in the form. */
 data class UnlockUiModel(
@@ -57,11 +58,12 @@ class UnlockUiState(private val port: VaultPort, private val scope: CoroutineSco
         startCountdown()
     }
 
+    /** [password] is still a String: next milestone (0.19.1), the form gets a field it can wipe. */
     fun submit(password: String) {
         if (password.isEmpty() || !_model.value.canSubmit) return
         _model.update { it.copy(busy = true, error = null) }
         scope.launch {
-            val failure = failureOf { port.unlock(password) }
+            val failure = failureOf { withSecret(password) { port.unlock(it) } }
             _model.update {
                 it.copy(
                     busy = false,

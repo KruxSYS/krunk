@@ -41,6 +41,7 @@ import org.krunk.browser.vault.SaveDecision
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultMatch
 import org.krunk.browser.vault.VaultSecret
+import org.krunk.browser.vault.withSecret
 
 /**
  * What the sign-in dialogs need from the app: the vault, the unlock dialog, the way to the vault
@@ -274,8 +275,11 @@ fun LoginSaveDialog(prompt: PagePrompt.LoginSave) {
                 val login = prompt.login()
                 host.vault.use { b ->
                     // Asked again here: the vault may have been locked when the offer was made.
-                    if (b.saveDecision(prompt.origin, login.username, login.password) != SaveDecision.Unchanged) {
-                        b.saveLogin(prompt.origin, login.username, login.password, host.now())
+                    // GeckoView gave the password as a String.
+                    withSecret(login.password) { pw ->
+                        if (b.saveDecision(prompt.origin, login.username, pw) != SaveDecision.Unchanged) {
+                            b.saveLogin(prompt.origin, login.username, pw, host.now())
+                        }
                     }
                 }
                 prompt.close()

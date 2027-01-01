@@ -41,6 +41,9 @@ fun interface SyncChanges {
  * [onBackground]): a run a minute after start, every 5 minutes, 30 s after a local change (seen
  * as queued changes in the local database, no network), and [syncNow]. There is no background
  * work and nothing runs before the user signs in.
+ *
+ * **Secrets** (0.19.1) are UTF-8 arrays that stay the caller's to wipe: they are read until the
+ * call returns, also when it fails or is cancelled (see `vault/SecretBytes.kt`).
  */
 class SyncController(
     private val sync: KrunkSync,
@@ -96,7 +99,7 @@ class SyncController(
 
     suspend fun restoreBegin(): Result<Unit> = runCatchingSync { call { it.restoreBegin() } }
 
-    suspend fun restoreTry(secret: String, recoveryKey: Boolean): Result<SyncStage> =
+    suspend fun restoreTry(secret: ByteArray, recoveryKey: Boolean): Result<SyncStage> =
         runCatchingSync { call { it.restoreTry(secret, recoveryKey) } }
 
     suspend fun restoreConfirm(): Result<Unit> = runCatchingSync {
@@ -119,35 +122,38 @@ class SyncController(
     suspend fun cancel() = call { it.cancel() }
 
     /** "Add passwords" (0.6.1): the passphrase or recovery key gives this phone the passwords key. */
-    suspend fun addPasswords(secret: String, recoveryKey: Boolean): Result<Unit> = runCatchingSync {
+    suspend fun addPasswords(secret: ByteArray, recoveryKey: Boolean): Result<Unit> = runCatchingSync {
         call { it.addPasswords(secret, recoveryKey) }
         syncNowLater()
     }
 
     /** Join with the vault password (0.6.2): the one secret; goes on to the devices to confirm. */
-    suspend fun restoreVault(password: String): Result<SyncStage> =
+    suspend fun restoreVault(password: ByteArray): Result<SyncStage> =
         runCatchingSync { call { it.restoreVault(password) } }
 
     /** First device: sync on, protected by the vault password (0.6.2). */
-    suspend fun setupVault(password: String): Result<Unit> = runCatchingSync {
+    suspend fun setupVault(password: ByteArray): Result<Unit> = runCatchingSync {
         call { it.setupVault(password) }
         syncNowLater()
     }
 
     /** Passwords on a phone that syncs without them, with the vault password (0.6.2). */
-    suspend fun addPasswordsVault(password: String): Result<Unit> = runCatchingSync {
+    suspend fun addPasswordsVault(password: ByteArray): Result<Unit> = runCatchingSync {
         call { it.addPasswordsVault(password) }
         syncNowLater()
     }
 
     /**
-     * The vault was created, unlocked with its password, or the password [changed] (0.6.2): the
+     * The vault was created, unlocked with its password, or the password changed (0.6.2): the
      * core makes it protect sync's keys, or brings the passwords key with it. In the background.
+     * The password itself never comes here (0.19.1): it waits sealed in the vault, which also knows
+     * whether it is a new one, until sync takes it or a lock drops it. Without a connection it
+     * goes with a later run.
      */
-    fun vaultPasswordLater(password: String, changed: Boolean) {
+    fun vaultPasswordLater() {
         scope.launch {
             val before = _status.value?.passwords
-            runCatching { call { it.vaultPassword(password, changed) } }
+            runCatching { call { it.vaultPasswordLater() } }
             if (before != PasswordsSync.ON && _status.value?.passwords == PasswordsSync.ON) syncNow()
         }
     }

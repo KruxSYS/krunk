@@ -29,13 +29,13 @@ class FakeVaultBackend : VaultBackend {
         val id: String,
         var origin: String,
         var username: String,
-        var password: String,
+        var password: ByteArray,
         var note: String,
         val created: Long,
         var updated: Long,
     )
 
-    private var password: String? = null
+    private var password: ByteArray? = null
     private var open = false
     private var kek = ByteArray(0)
     private var kekSeed = 0
@@ -45,6 +45,14 @@ class FakeVaultBackend : VaultBackend {
     private var lastFailure = 0L
     private var lastUse = 0L
     private var blob: ByteArray? = null
+
+    /** Every array with a secret that came in or went out; each is its owner's to wipe. */
+    val secrets = mutableListOf<ByteArray>()
+
+    /** Runs inside [unlock], [create] and [changePassword], where the real one derives the key. */
+    var whileDeriving: () -> Unit = {}
+
+    private fun seen(secret: ByteArray): ByteArray = secret.also { secrets += it }
 
     /** The device key is gone: [unlock] and [unlockWithKey] throw [VaultFailure.KeyLost]. */
     var keyLost = false
@@ -71,23 +79,27 @@ class FakeVaultBackend : VaultBackend {
         else -> VaultFileState.LOCKED
     }
 
-    override fun create(password: String, now: Long) {
+    override fun create(password: ByteArray, now: Long) {
+        seen(password)
         failCreate?.let { throw it }
         if (this.password != null) throw VaultFailure.AlreadyExists()
-        if (password.length < minPasswordLength()) throw VaultFailure.WeakPassword()
-        this.password = password
+        if (password.size < minPasswordLength()) throw VaultFailure.WeakPassword()
+        whileDeriving()
+        this.password = password.copyOf()
         newKek()
         open = true
         lastUse = now
     }
 
-    override fun unlock(password: String, now: Long) {
+    override fun unlock(password: ByteArray, now: Long) {
+        seen(password)
         val expected = this.password ?: throw VaultFailure.NoVault()
         if (keyLost) throw VaultFailure.KeyLost("fake: no device key")
         if (keyUnavailable) throw VaultFailure.KeyUnavailable("fake: key store silent")
         val wait = retryWaitMs(now)
         if (wait > 0) throw VaultFailure.RateLimited(wait)
-        if (password != expected) {
+        whileDeriving()
+        if (!password.contentEquals(expected)) {
             failures++
             lastFailure = now
             throw VaultFailure.WrongPassword()
@@ -122,11 +134,14 @@ class FakeVaultBackend : VaultBackend {
         open = false
     }
 
-    override fun changePassword(old: String, new: String) {
+    override fun changePassword(old: ByteArray, new: ByteArray) {
+        seen(old)
+        seen(new)
         requireOpen()
-        if (old != password) throw VaultFailure.WrongPassword()
-        if (new.length < minPasswordLength()) throw VaultFailure.WeakPassword()
-        password = new
+        whileDeriving()
+        if (!old.contentEquals(password)) throw VaultFailure.WrongPassword()
+        if (new.size < minPasswordLength()) throw VaultFailure.WeakPassword()
+        password = new.copyOf()
         newKek()
     }
 
@@ -143,9 +158,9 @@ class FakeVaultBackend : VaultBackend {
         return VaultItemDetail(e.id, e.origin, e.username, e.note, e.created, e.updated)
     }
 
-    override fun reveal(id: String): String = find(id).password
+    override fun reveal(id: String): ByteArray = seen(find(id).password.copyOf())
 
-    override fun saveLogin(url: String, username: String, password: String, now: Long): String =
+    override fun saveLogin(url: String, username: String, password: ByteArray, now: Long): String =
         when (val decision = saveDecision(url, username, password)) {
             is SaveDecision.Update -> upsert(decision.id, url, username, password, null, now)
             SaveDecision.New -> upsert(null, url, username, password, null, now)
@@ -156,22 +171,23 @@ class FakeVaultBackend : VaultBackend {
         id: String?,
         url: String,
         username: String,
-        password: String?,
+        password: ByteArray?,
         note: String?,
         now: Long,
     ): String {
+        password?.let(::seen)
         requireOpen()
         val origin = originOf(url) ?: throw VaultFailure.InvalidEntry("not a web address")
         if (id == null) {
-            if (password.isNullOrEmpty()) throw VaultFailure.InvalidEntry("no password")
-            val entry = Entry("id-${nextId++}", origin, username, password, note.orEmpty(), now, now)
+            if (password == null || password.isEmpty()) throw VaultFailure.InvalidEntry("no password")
+            val entry = Entry("id-${nextId++}", origin, username, password.copyOf(), note.orEmpty(), now, now)
             entries[entry.id] = entry
             return entry.id
         }
         val entry = find(id)
         entry.origin = origin
         entry.username = username
-        if (password != null) entry.password = password
+        if (password != null) entry.password = password.copyOf()
         if (note != null) entry.note = note
         entry.updated = now
         return id
@@ -195,16 +211,16 @@ class FakeVaultBackend : VaultBackend {
     override fun secretForFill(id: String, pageUrl: String): VaultSecret {
         val entry = find(id)
         if (matching(pageUrl).none { it.id == id }) throw VaultFailure.NotAllowed()
-        return VaultSecret(entry.username, entry.password)
+        return VaultSecret(entry.username, entry.password.decodeToString())
     }
 
-    override fun saveDecision(url: String, username: String, password: String): SaveDecision {
+    override fun saveDecision(url: String, username: String, password: ByteArray): SaveDecision {
         requireOpen()
         val origin = originOf(url) ?: throw VaultFailure.InvalidEntry("not a web address")
         val known = entries.values.firstOrNull { it.origin == origin && it.username == username }
         return when {
             known == null -> SaveDecision.New
-            known.password == password -> SaveDecision.Unchanged
+            known.password.contentEquals(password) -> SaveDecision.Unchanged
             else -> SaveDecision.Update(known.id)
         }
     }

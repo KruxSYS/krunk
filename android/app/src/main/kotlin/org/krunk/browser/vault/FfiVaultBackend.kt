@@ -29,7 +29,13 @@ class FfiKeyWrapper(private val keys: KeystoreKeyWrapper) : VaultKeyWrapper {
     }
 }
 
-/** The vault of the shared core (`core::vault` through `ffi/src/vault.rs`). */
+/**
+ * The vault of the shared core (`core::vault` through `ffi/src/vault.rs`).
+ *
+ * The generated bindings copy a ByteArray straight between the array and UniFFI's native buffer
+ * (a direct ByteBuffer), with no copy on the Java heap; the core zeroes that buffer when it is
+ * freed (`ffi/src/wipe.rs`). So the arrays here are the only ones, and their owner wipes them.
+ */
 class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
     /** The core object itself, for sync (passwords sync through the open vault, 0.6.0). */
     val ffi: KrunkVault = KrunkVault(dir.absolutePath, wrapper)
@@ -47,9 +53,9 @@ class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
         FfiVaultState.UNLOCKED -> VaultFileState.UNLOCKED
     }
 
-    override fun create(password: String, now: Long) = call { vault.create(password, now) }
+    override fun create(password: ByteArray, now: Long) = call { vault.create(password, now) }
 
-    override fun unlock(password: String, now: Long) = call { vault.unlock(password, now) }
+    override fun unlock(password: ByteArray, now: Long) = call { vault.unlock(password, now) }
 
     override fun retryWaitMs(now: Long): Long = vault.retryWaitMs(now).toLong()
 
@@ -59,7 +65,7 @@ class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
 
     override fun lock() = vault.lock()
 
-    override fun changePassword(old: String, new: String) = call { vault.changePassword(old, new) }
+    override fun changePassword(old: ByteArray, new: ByteArray) = call { vault.changePassword(old, new) }
 
     override fun search(query: String): List<VaultItem> = call {
         vault.search(query).map { VaultItem(it.id, it.origin, it.username, it.hasNote, it.created, it.updated) }
@@ -69,16 +75,16 @@ class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
         vault.entry(id).let { VaultItemDetail(it.id, it.origin, it.username, it.note, it.created, it.updated) }
     }
 
-    override fun reveal(id: String): String = call { vault.reveal(id) }
+    override fun reveal(id: String): ByteArray = call { vault.reveal(id) }
 
-    override fun saveLogin(url: String, username: String, password: String, now: Long): String =
+    override fun saveLogin(url: String, username: String, password: ByteArray, now: Long): String =
         call { vault.saveLogin(url, username, password, now) }
 
     override fun upsert(
         id: String?,
         url: String,
         username: String,
-        password: String?,
+        password: ByteArray?,
         note: String?,
         now: Long,
     ): String = call { vault.upsert(id, url, username, password, note, now) }
@@ -94,7 +100,7 @@ class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
     override fun secretForFill(id: String, pageUrl: String): VaultSecret =
         call { vault.secretForFill(id, pageUrl).let { VaultSecret(it.username, it.password) } }
 
-    override fun saveDecision(url: String, username: String, password: String): SaveDecision = call {
+    override fun saveDecision(url: String, username: String, password: ByteArray): SaveDecision = call {
         when (val d = vault.saveDecision(url, username, password)) {
             is FfiSaveDecision.New -> SaveDecision.New
             is FfiSaveDecision.Update -> SaveDecision.Update(d.id)
@@ -143,6 +149,7 @@ class FfiVaultBackend(dir: File, wrapper: VaultKeyWrapper) : VaultBackend {
             is VaultFfiException.NotFound -> VaultFailure.NotFound()
             is VaultFfiException.NotAllowed -> VaultFailure.NotAllowed()
             is VaultFfiException.InvalidEntry -> VaultFailure.InvalidEntry(e.detail)
+            is VaultFfiException.NotText -> VaultFailure.InvalidEntry("the password is not valid text")
             is VaultFfiException.Io -> VaultFailure.Io(e.detail)
         }
     }
