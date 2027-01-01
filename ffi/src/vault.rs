@@ -14,11 +14,13 @@
 //! GeckoView's login API, which takes nothing else). Lists never carry passwords.
 use crate::secret::{self, NotUtf8};
 use base64ct::{Base64, Encoding};
+use lb_core::memseal::SecretString;
 use lb_core::urlclean::origin_of;
 use lb_core::vault::{self as core_vault, HintIndex, KdfParams, KeyWrapper, RateLimiter, Vault, VaultError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::Zeroizing;
 
@@ -312,6 +314,25 @@ struct Inner {
     used_since: bool,
     /// How often `lock` was called (see `opened`).
     locks: u64,
+    /// The vault password for sync (0.19.1), sealed in memory until sync takes it or a lock drops
+    /// it. `None` most of the time.
+    for_sync: Option<SecretString>,
+    /// Which password `for_sync` is or was: a call working with an older one must not end a newer.
+    for_sync_id: u64,
+    /// The password changed and sync's servers have not been told: outlives `for_sync` (a lock, a
+    /// failed call), so the next unlock still passes it on as a change.
+    change_unsent: bool,
+}
+
+/// How sync's use of the kept vault password ended ([`KrunkVault::end_for_sync`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ForSync {
+    /// Passed on, or nothing will come of it (sync is off, the wrong account password): gone.
+    Done,
+    /// It failed in a way the next unlock may mend: gone, but a change is remembered as unsent.
+    NextUnlock,
+    /// No connection or a server error: kept, if sync has not taken it yet, for the next run.
+    NextRun,
 }
 
 /// The password vault. One per app; methods take `&self`, the lock is internal.
@@ -326,6 +347,9 @@ pub struct KrunkVault {
     /// two unlock attempts cannot run at once while `inner` stays free for `state()`.
     /// Lock order: `turn`, then `inner`.
     turn: Mutex<()>,
+    /// A lock could not renew the memory key (sync held sealed copies of the logins at that
+    /// moment): done by [`KrunkVault::renew_memory_key`] when it is through.
+    key_due: AtomicBool,
 }
 
 impl fmt::Debug for KrunkVault {
@@ -354,8 +378,12 @@ impl KrunkVault {
                 last_used: 0,
                 used_since: false,
                 locks: 0,
+                for_sync: None,
+                for_sync_id: 0,
+                change_unsent: false,
             }),
             turn: Mutex::new(()),
+            key_due: AtomicBool::new(false),
         })
     }
 
@@ -458,6 +486,15 @@ impl KrunkVault {
         Ok(())
     }
 
+    /// Seals the vault password for sync ([`KrunkVault::take_for_sync`]); the vault is open with
+    /// it. `changed`: it is a new one.
+    fn keep_for_sync(inner: &mut Inner, password: &str, changed: bool) {
+        inner.for_sync_id = inner.for_sync_id.wrapping_add(1);
+        inner.change_unsent |= changed;
+        // Not sealed (the memory key failed): sync goes without it until the next unlock.
+        inner.for_sync = SecretString::new(password).ok();
+    }
+
     fn missing(&self) -> VaultFfiError {
         if core_vault::exists(&self.vault_path()) {
             VaultFfiError::Locked
@@ -524,6 +561,49 @@ impl KrunkVault {
         let out = f(vault, self.wrapper.as_ref());
         self.entries_changed(&mut inner);
         Some(out)
+    }
+
+    /// Is a vault password waiting for sync? Its id, and whether it is a change sync's servers
+    /// have not been told of.
+    pub(crate) fn waiting_for_sync(&self) -> Option<(u64, bool)> {
+        let inner = self.inner();
+        inner.for_sync.as_ref().map(|_| (inner.for_sync_id, inner.change_unsent))
+    }
+
+    /// The waiting password `id`, once: opened, and no longer kept. `None` when it was taken, a
+    /// lock dropped it or a newer one replaced it. Call it right before the password is used.
+    pub(crate) fn take_for_sync(&self, id: u64) -> Option<Zeroizing<String>> {
+        let mut inner = self.inner();
+        if inner.for_sync_id != id {
+            return None;
+        }
+        inner.for_sync.take()?.reveal().ok()
+    }
+
+    /// Sync is through with password `id`. A newer one stays as it is.
+    pub(crate) fn end_for_sync(&self, id: u64, how: ForSync) {
+        let mut inner = self.inner();
+        if inner.for_sync_id != id || how == ForSync::NextRun {
+            return;
+        }
+        inner.for_sync = None;
+        if how == ForSync::Done {
+            inner.change_unsent = false;
+        }
+    }
+
+    /// The fresh memory key a lock asked for, once nothing sealed is left. Called at the lock and
+    /// after every sync call, which may have held sealed logins while the lock came.
+    pub(crate) fn renew_memory_key(&self) {
+        if self.key_due.load(Ordering::SeqCst) && lb_core::memseal::rotate_if_idle() {
+            self.key_due.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// A lock still waits for its fresh memory key (tests).
+    #[cfg(test)]
+    pub(crate) fn key_due(&self) -> bool {
+        self.key_due.load(Ordering::SeqCst)
     }
 }
 
@@ -593,8 +673,11 @@ impl KrunkVault {
         inner.state = StateFile::default();
         inner.hints = None;
         inner.hints_tried = false;
+        inner.change_unsent = false;
         // Locked meanwhile: the vault was made all the same.
-        let _ = self.opened(&mut inner, vault, Some(now), locks);
+        if self.opened(&mut inner, vault, Some(now), locks).is_ok() {
+            Self::keep_for_sync(&mut inner, &password, false);
+        }
         Ok(())
     }
 
@@ -631,7 +714,9 @@ impl KrunkVault {
         match opened {
             Ok(vault) => {
                 inner.state.rate.record_success();
-                self.opened(&mut inner, vault, Some(now), locks)
+                self.opened(&mut inner, vault, Some(now), locks)?;
+                Self::keep_for_sync(&mut inner, &password, false);
+                Ok(())
             }
             Err(VaultError::WrongPassword) => {
                 inner.state.rate.record_failure(now);
@@ -676,17 +761,20 @@ impl KrunkVault {
         self.read(|v| Ok(v.unlock_key()?.to_vec()))
     }
 
-    /// Locks: drops the open vault, which wipes its keys and entries. An unlock that is still
-    /// deriving its key ends locked too (it reports `Locked`).
+    /// Locks: drops the open vault, which wipes its keys and entries, and the password kept for
+    /// sync. An unlock that is still deriving its key ends locked too (it reports `Locked`).
     pub fn lock(&self) {
         let mut inner = self.inner();
         inner.locks = inner.locks.wrapping_add(1);
         inner.vault = None;
         inner.used_since = false;
+        // Before the key is renewed: a sealed value that is alive would hold the old key.
+        inner.for_sync = None;
         drop(inner);
         // 0.39.0: nothing sealed left: a fresh memory key, so what the vault left in freed
         // memory can't be opened.
-        lb_core::memseal::rotate_if_idle();
+        self.key_due.store(true, Ordering::SeqCst);
+        self.renew_memory_key();
     }
 
     /// Changes the vault password (new salt, new keys, every entry sealed again). The biometric
@@ -698,6 +786,7 @@ impl KrunkVault {
         let mut inner = self.inner();
         let Some(vault) = inner.vault.as_mut() else { return Err(self.missing()) };
         vault.change_password(&old, &new, self.wrapper())?;
+        Self::keep_for_sync(&mut inner, &new, true);
         inner.used_since = true;
         inner.state.bio = None;
         // The password is changed once the vault file is written; the side file is best effort
@@ -880,6 +969,8 @@ impl KrunkVault {
         let _turn = self.turn();
         let mut inner = self.inner();
         inner.vault = None;
+        inner.for_sync = None;
+        inner.change_unsent = false;
         inner.state = StateFile::default();
         inner.hints = None;
         inner.hints_tried = false;
@@ -906,4 +997,4 @@ pub fn vault_origin_of(url: String) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

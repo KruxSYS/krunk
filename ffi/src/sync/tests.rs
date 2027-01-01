@@ -819,3 +819,168 @@ fn a_sync_secret_that_is_not_utf8_is_refused_without_quoting_it() {
     assert!(!format!("{e:?}").contains("s3cret"));
     assert_eq!(typed("grün".as_bytes().to_vec()).unwrap().as_str(), "grün");
 }
+
+// ------------------------------------------- the vault password, sealed until its use (0.19.1)
+
+/// The server with something happening at a request, or no connection at all.
+struct Net<'a> {
+    srv: &'a Srv,
+    down: Cell<bool>,
+    /// The path whose next request first runs the action.
+    at: &'static str,
+    act: RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+}
+
+impl<'a> Net<'a> {
+    fn new(srv: &'a Srv) -> Net<'a> {
+        Net { srv, down: Cell::new(false), at: "", act: RefCell::new(None) }
+    }
+}
+
+impl HttpClient for Net<'_> {
+    fn call(&self, m: &str, path: &str, bearer: Option<&str>, body: Option<&[u8]>) -> Result<HttpResponse, String> {
+        if self.down.get() {
+            return Err("no connection".into());
+        }
+        if path.split('?').next() == Some(self.at) {
+            if let Some(act) = self.act.borrow_mut().take() {
+                act();
+            }
+        }
+        self.srv.call(m, path, bearer, body)
+    }
+}
+
+const PW: &str = "vault password one";
+const PW2: &str = "vault password two";
+
+fn utf8(s: &str) -> Vec<u8> {
+    s.as_bytes().to_vec()
+}
+
+/// A phone that syncs, its vault open with [`PW`], the password not passed on yet.
+fn syncing(srv: &Srv, name: &str) -> Phone {
+    let mut p = Phone::new(name);
+    p.vault.create(utf8(PW), 1).unwrap();
+    p.sign_in(srv, "dev-a");
+    p.set_up(srv);
+    p.engine.run(srv, now()).unwrap();
+    assert!(p.vault.waiting_for_sync().is_some());
+    p
+}
+
+/// Does `password` open the account's sync on a new phone?
+fn joins(srv: &Srv, device: &str, password: &str) -> bool {
+    let mut p = Phone::new(device);
+    p.sign_in(srv, device);
+    p.engine.turn_on(srv, now()).unwrap();
+    match p.engine.restore_vault(srv, z(password), now()) {
+        Ok(_) => true,
+        Err(SyncFfiError::WrongSecret { .. } | SyncFfiError::NotNow { .. }) => false,
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn the_vault_password_becomes_syncs_secret_and_a_change_replaces_it() {
+    let srv = Srv::new();
+    let mut a = syncing(&srv, "pw-later");
+    a.engine.vault_password_later(&srv, now());
+    assert_eq!(a.vault.waiting_for_sync(), None, "passed on, not kept");
+    assert!(joins(&srv, "dev-b", PW));
+
+    // An ordinary unlock has nothing to tell: no new secret is committed.
+    let commits = srv.count("keys/commit");
+    a.vault.lock();
+    a.vault.unlock(utf8(PW), 2).unwrap();
+    a.engine.vault_password_later(&srv, now());
+    assert_eq!(a.vault.waiting_for_sync(), None);
+    assert_eq!(srv.count("keys/commit"), commits);
+
+    a.vault.change_password(utf8(PW), utf8(PW2)).unwrap();
+    a.engine.vault_password_later(&srv, now());
+    assert_eq!(a.vault.waiting_for_sync(), None);
+    assert!(joins(&srv, "dev-c", PW2));
+    assert!(!joins(&srv, "dev-d", PW), "the old one opens nothing any more");
+}
+
+#[test]
+fn without_a_connection_the_password_waits_for_the_next_run() {
+    let srv = Srv::new();
+    let mut a = syncing(&srv, "pw-offline");
+    a.engine.vault_password_later(&srv, now());
+    a.vault.change_password(utf8(PW), utf8(PW2)).unwrap();
+    let net = Net::new(&srv);
+    net.down.set(true);
+    let later = now() + 3_600_000; // the access token has to be fetched again
+    a.engine.vault_password_later(&net, later);
+    assert!(a.vault.waiting_for_sync().is_some_and(|(_, changed)| changed), "kept, still a change");
+    net.down.set(false);
+    a.engine.vault_password_later(&net, later);
+    assert_eq!(a.vault.waiting_for_sync(), None);
+    assert!(joins(&srv, "dev-b", PW2));
+}
+
+#[test]
+fn with_sync_off_the_password_goes() {
+    let srv = Srv::new();
+    let mut a = Phone::new("pw-off");
+    a.vault.create(utf8(PW), 1).unwrap();
+    a.vault.change_password(utf8(PW), utf8(PW2)).unwrap();
+    a.engine.vault_password_later(&srv, now());
+    assert_eq!(a.vault.waiting_for_sync(), None);
+    assert!(srv.seen.borrow().is_empty(), "no request");
+    a.vault.lock();
+    a.vault.unlock(utf8(PW2), 2).unwrap();
+    assert!(!a.vault.waiting_for_sync().unwrap().1, "sync's set-up takes the password anyway");
+
+    // Signed out (removed on the website): nothing to wait for either.
+    let mut b = syncing(&srv, "pw-removed");
+    srv.mem.revoke("dev-a");
+    b.engine.vault_password_later(&srv, now() + 3_600_000);
+    assert_eq!(b.vault.waiting_for_sync(), None);
+}
+
+/// A lock in the middle of sync's requests, before the password is used: it is not used, the
+/// server learns nothing, and the lock renews the memory key although the call is still running.
+#[test]
+fn a_lock_during_syncs_requests_takes_the_password_away() {
+    if !crate::vault::tests::alone("sync::tests::a_lock_during_syncs_requests_takes_the_password_away") {
+        return;
+    }
+    let srv = Srv::new();
+    let mut a = syncing(&srv, "pw-mid-lock");
+    a.engine.vault_password_later(&srv, now());
+    // A change (passed on with a new recovery root) and, on a phone without the passwords key, the
+    // password that opens the escrow: both take it only after their first requests.
+    for (path, without_key) in [("sync/state", false), ("keys/head", false), ("keys/escrow", true)] {
+        a.vault.unlock(utf8(PW), 2).unwrap();
+        a.vault.change_password(utf8(PW), utf8(PW)).unwrap();
+        let pak = a.engine.pak();
+        if without_key {
+            a.engine.set_pak(None);
+        }
+        let commits = srv.count("keys/commit");
+        let vault = a.vault.clone();
+        let mut net = Net::new(&srv);
+        net.at = path;
+        net.act = RefCell::new(Some(Box::new(move || {
+            assert!(vault.waiting_for_sync().is_some(), "still sealed while {path} runs");
+            vault.lock();
+            assert!(!vault.key_due(), "nothing sealed holds the key during {path}");
+        })));
+        a.engine.vault_password_later(&net, now());
+        assert!(net.act.borrow().is_none(), "{path} was asked");
+        assert_eq!(srv.count("keys/commit"), commits, "{path}: nothing committed");
+        assert_eq!(a.vault.waiting_for_sync(), None);
+        assert_eq!(a.engine.message, None, "nothing to say about it");
+        a.vault.unlock(utf8(PW), 3).unwrap();
+        assert!(a.vault.waiting_for_sync().unwrap().1, "{path}: still to be passed on");
+        if without_key {
+            a.engine.set_pak(pak.as_ref());
+        }
+        a.engine.vault_password_later(&srv, now());
+        assert_eq!(a.vault.waiting_for_sync(), None);
+        a.vault.lock();
+    }
+}

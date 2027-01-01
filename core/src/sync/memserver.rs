@@ -142,6 +142,7 @@ impl Server {
             "rotation": {"ak": self.rotation_ak, "pak": self.rotation_pak},
             "rekey": {"remaining_old": remaining}, "head_seq": self.head,
             "pending_approvals": 0,
+            "escrow_vault": self.escrow.as_ref().is_some_and(|e| !e["rr_wrap_vault"].is_null()),
             "quota": {"records": self.records.len(), "bytes": 0, "history": 0, "max_records": 100000,
                 "max_bytes": 50000000, "max_history": 25000},
         })

@@ -449,6 +449,18 @@ pub fn add_passwords(
 /// under it, committed with the current heads re-anchored (see [`keys::new_root_commit`]).
 /// Needs AK and PAK (the vault unlocked). `st` and `pak` get the new pins; the caller saves both.
 pub fn set_vault_root(api: &Api, st: &mut SyncState, pak: &mut keys::PakState, vault_pw: &str) -> SResult<()> {
+    set_vault_root_with(api, st, pak, || Some(vault_pw))
+}
+
+/// [`set_vault_root`] for a caller that keeps the password sealed: `vault_pw` is asked for it
+/// after the requests that come first, and it is dropped before the commit goes out. `None` (the
+/// vault was locked meanwhile) stops it there, with nothing changed on the server.
+pub fn set_vault_root_with<P: AsRef<str>>(
+    api: &Api,
+    st: &mut SyncState,
+    pak: &mut keys::PakState,
+    vault_pw: impl FnOnce() -> Option<P>,
+) -> SResult<()> {
     if refresh(api, st, Some(pak))? == Refresh::SelfRevoked {
         return Err(SyncFail::Api(ApiError::Unauthorized));
     }
@@ -458,8 +470,11 @@ pub fn set_vault_root(api: &Api, st: &mut SyncState, pak: &mut keys::PakState, v
     if dir::hash(&ak_blob.bytes) != ak.hash || dir::hash(&pak_blob.bytes) != pak.pak.hash {
         return Err(SyncFail::BadAnswer("the keys changed: refresh first"));
     }
-    let (c, (ak_seq, ak_hash), (pak_seq, pak_hash), esc_pk, rr_gen) =
-        keys::new_root_commit(acc, &ak, &pak.pak, &ak_blob, &pak_blob, vault_pw, &st.device_id, api.now_ms as u64)?;
+    let (c, (ak_seq, ak_hash), (pak_seq, pak_hash), esc_pk, rr_gen) = {
+        let pw = vault_pw().ok_or_else(|| SyncFail::Local("the vault was locked".into()))?;
+        let (me, now) = (&st.device_id, api.now_ms as u64);
+        keys::new_root_commit(acc, &ak, &pak.pak, &ak_blob, &pak_blob, pw.as_ref(), me, now)?
+    };
     commit(api, &c)?;
     if let Some(a) = st.ak.as_mut() {
         a.seq = ak_seq;

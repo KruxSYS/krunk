@@ -1206,3 +1206,144 @@ fn passwords_of_any_script_survive_the_boundary() {
     assert_eq!(v.save_decision(s("https://bank.example/"), s("alice"), b(pw)).unwrap(), SaveDecision::Unchanged);
     assert_eq!(v.secret_for_fill(id, s("https://bank.example/login")).unwrap().password, pw);
 }
+
+// ------------------------------------------------------- the vault password for sync (0.19.1)
+
+/// The memory key is one per process, and the sealed values of tests running beside this one hold
+/// it: runs the test `name` again in a process of its own. `true` in there.
+pub(crate) fn alone(name: &str) -> bool {
+    if std::env::var_os("KRUNK_TEST_ALONE").is_some() {
+        // The guard the app uses.
+        crate::memguard::install();
+        return true;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--test-threads=1"])
+        .env("KRUNK_TEST_ALONE", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && text.contains("1 passed"), "{name}: {text}");
+    false
+}
+
+#[test]
+fn the_password_waits_for_sync_only_while_the_vault_is_open_with_it() {
+    let dir = TestDir::new("for-sync");
+    let v = dir.open();
+    assert_eq!(v.waiting_for_sync(), None);
+    v.create(b(PW), T0).unwrap();
+    let (first, changed) = v.waiting_for_sync().unwrap();
+    assert!(!changed, "made, not changed");
+
+    // Open already: that password was not checked, so sync must not get it.
+    v.unlock(b("whatever it is"), T0).unwrap();
+    assert_eq!(v.take_for_sync(first).unwrap().as_str(), PW);
+
+    v.lock();
+    assert_eq!(v.unlock(b("wrong password"), T0), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.waiting_for_sync(), None, "a wrong password is not kept");
+    v.unlock(b(PW), T0 + 5_000).unwrap();
+    let key = v.unlock_key().unwrap();
+    assert!(v.waiting_for_sync().is_some_and(|(id, changed)| id != first && !changed));
+
+    v.lock();
+    v.unlock_with_key(key).unwrap();
+    assert_eq!(v.waiting_for_sync(), None, "the fingerprint brings no password");
+
+    assert_eq!(v.change_password(b("wrong password"), b("another password")), Err(VaultFfiError::WrongPassword));
+    assert_eq!(v.waiting_for_sync(), None);
+    v.change_password(b(PW), b("another password")).unwrap();
+    let (id, changed) = v.waiting_for_sync().unwrap();
+    assert!(changed);
+    assert_eq!(v.take_for_sync(id).unwrap().as_str(), "another password");
+    v.erase().unwrap();
+    assert_eq!(v.waiting_for_sync(), None);
+}
+
+#[test]
+fn sync_gets_the_password_once() {
+    let dir = TestDir::new("for-sync-once");
+    let v = dir.open();
+    v.create(b(PW), T0).unwrap();
+    let (old, _) = v.waiting_for_sync().unwrap();
+    assert_eq!(v.take_for_sync(old).unwrap().as_str(), PW);
+    assert!(v.take_for_sync(old).is_none(), "taken");
+    assert_eq!(v.waiting_for_sync(), None);
+
+    // A call that still works with the older one neither gets nor ends the newer one.
+    v.change_password(b(PW), b("another password")).unwrap();
+    assert!(v.take_for_sync(old).is_none());
+    for how in [ForSync::Done, ForSync::NextUnlock, ForSync::NextRun] {
+        v.end_for_sync(old, how);
+    }
+    let (new, changed) = v.waiting_for_sync().unwrap();
+    assert!(changed);
+    v.end_for_sync(new, ForSync::NextRun);
+    assert_eq!(v.waiting_for_sync(), Some((new, true)), "no connection: it waits");
+    v.end_for_sync(new, ForSync::Done);
+    assert_eq!(v.waiting_for_sync(), None);
+    assert!(v.take_for_sync(new).is_none());
+}
+
+#[test]
+fn a_lock_drops_the_waiting_password_and_remembers_a_change() {
+    let dir = TestDir::new("for-sync-lock");
+    let v = dir.open();
+    v.create(b(PW), T0).unwrap();
+    let (id, _) = v.waiting_for_sync().unwrap();
+    v.lock();
+    assert_eq!(v.waiting_for_sync(), None);
+    assert!(v.take_for_sync(id).is_none(), "gone with the lock");
+    v.unlock(b(PW), T0).unwrap();
+    assert!(!v.waiting_for_sync().unwrap().1);
+
+    // Changed, and locked before sync heard of it: the next unlock passes it on as a change,
+    // until sync is through with it.
+    v.change_password(b(PW), b("another password")).unwrap();
+    v.lock();
+    v.unlock(b("another password"), T0).unwrap();
+    let (id, changed) = v.waiting_for_sync().unwrap();
+    assert!(changed);
+    v.end_for_sync(id, ForSync::NextUnlock);
+    assert_eq!(v.waiting_for_sync(), None);
+    v.lock();
+    v.unlock(b("another password"), T0).unwrap();
+    let (id, changed) = v.waiting_for_sync().unwrap();
+    assert!(changed, "a failed call doesn't make it an old password");
+    v.end_for_sync(id, ForSync::Done);
+    v.lock();
+    v.unlock(b("another password"), T0).unwrap();
+    assert!(!v.waiting_for_sync().unwrap().1, "told");
+}
+
+#[test]
+fn a_waiting_password_does_not_hold_the_memory_key_at_a_lock() {
+    if !alone("vault::tests::a_waiting_password_does_not_hold_the_memory_key_at_a_lock") {
+        return;
+    }
+    let dir = TestDir::new("for-sync-key");
+    let v = dir.open();
+    v.create(b(PW), T0).unwrap();
+    add(&v, "https://bank.example/", "alice", "s3cret-one", T0);
+    assert!(v.waiting_for_sync().is_some());
+    assert!(lb_core::memseal::live_count() > 1);
+    v.lock();
+    assert_eq!(lb_core::memseal::live_count(), 0, "nothing sealed outlives the lock");
+    assert!(!v.key_due(), "the key was renewed at the lock");
+
+    // Something else holds a sealed value when the lock comes (sync's copy of the logins): the
+    // key follows as soon as that is gone.
+    v.unlock(b(PW), T0).unwrap();
+    let held = lb_core::memseal::SecretString::new("sync's copy").unwrap();
+    v.lock();
+    assert!(v.key_due());
+    v.renew_memory_key();
+    assert!(v.key_due(), "still held");
+    drop(held);
+    v.renew_memory_key();
+    assert!(!v.key_due());
+    v.unlock(b(PW), T0).unwrap();
+    let id = v.summaries().unwrap()[0].id.clone();
+    assert_eq!(v.reveal(id).unwrap(), b"s3cret-one");
+}

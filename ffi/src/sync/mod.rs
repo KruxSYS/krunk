@@ -18,7 +18,7 @@
 //! user asked to remove what came from sync (as Windows' Turn off).
 
 use crate::secret::{self, NotUtf8};
-use crate::vault::{BoxedWrapper, ForeignWrapper, KrunkVault, VaultKeyWrapper};
+use crate::vault::{BoxedWrapper, ForSync, ForeignWrapper, KrunkVault, VaultKeyWrapper};
 use lb_core::account::{self as acct, AccountFile, Failure, Linking};
 use lb_core::secret::Secret;
 use lb_core::storage::Store;
@@ -543,6 +543,17 @@ fn typed(bytes: Vec<u8>) -> R<Zeroizing<String>> {
     secret::text(bytes).map_err(|NotUtf8| SyncFfiError::WrongSecret { text: NOT_TEXT.into() })
 }
 
+/// What becomes of the kept vault password after a failed call: only a connection or a server
+/// that failed is worth another try by itself. Too many attempts, or nothing could be stored
+/// here: the next unlock. Everything else (signed out, another password) won't change.
+fn after_failure(e: &SyncFfiError) -> ForSync {
+    match e {
+        SyncFfiError::Offline { .. } | SyncFfiError::Server { .. } => ForSync::NextRun,
+        SyncFfiError::RateLimited { .. } | SyncFfiError::Local { .. } => ForSync::NextUnlock,
+        _ => ForSync::Done,
+    }
+}
+
 /// What [`typed`] says to bytes that are not UTF-8 (Kotlin always sends valid text).
 const NOT_TEXT: &str = "What was typed is not valid text (UTF-8).";
 
@@ -1013,45 +1024,79 @@ impl Engine {
         }
     }
 
-    /// The vault was created, unlocked or its password changed with `password` (0.21.1). With
+    /// The vault was created or unlocked with its password, or the password changed (0.21.1). With
     /// sync on: a phone without the passwords key gets it with this password (when the account
     /// has a vault-password copy); a phone with it makes the vault password the account's one
-    /// secret when the server has no copy yet, the password `changed`, or a removal left the
+    /// secret when the server has no copy yet, the password changed, or a removal left the
     /// keys to re-secure. Errors are kept in the status (the vault screen shows nothing of it).
-    pub(crate) fn vault_password(&mut self, http: &dyn HttpClient, password: String, changed: bool, now: i64) {
+    ///
+    /// 0.19.1: the password waits sealed in the vault ([`KrunkVault::waiting_for_sync`]) and is
+    /// taken only right before it is used, after the requests that come first. So a lock can drop
+    /// it at any moment until then, and without a connection it waits for the next run.
+    pub(crate) fn vault_password_later(&mut self, http: &dyn HttpClient, now: i64) {
+        let Some(vault) = self.vault.clone() else { return };
+        let Some((id, changed)) = vault.waiting_for_sync() else { return };
+        let end = self.pass_vault_password(http, &vault, id, changed, now);
+        vault.end_for_sync(id, end);
+    }
+
+    fn pass_vault_password(
+        &mut self,
+        http: &dyn HttpClient,
+        vault: &KrunkVault,
+        id: u64,
+        changed: bool,
+        now: i64,
+    ) -> ForSync {
         self.load();
-        let Some(mut st) = self.sync.clone() else { return };
-        if !matches!(self.stage, Stage::On) || !self.vault_open() || password.is_empty() {
-            return;
+        let Some(mut st) = self.sync.clone() else { return ForSync::Done };
+        if !matches!(self.stage, Stage::On) {
+            return ForSync::Done;
         }
-        let Ok(token) = self.access(http, now) else { return };
+        let token = match self.access(http, now) {
+            Ok(t) => t,
+            Err(e) => return after_failure(&e),
+        };
         let api = Self::api(http, &token, now);
-        let Ok(server) = client::state(&api) else { return };
-        match self.pak() {
+        let server = match client::state(&api) {
+            Ok(s) => s,
+            Err(e) => return after_failure(&sync_err(&e)),
+        };
+        let r = match self.pak() {
             None => {
                 if !server.escrow_vault {
-                    return;
+                    return ForSync::Done;
                 }
-                if let Err(e) = self.add_passwords_with(http, SyncSecret::Vault(Zeroizing::new(password)), now) {
-                    self.message = Some(e.text().to_string());
-                }
-            }
-            Some(mut pak) => {
-                if server.escrow_vault && !changed && !st.secure_needed {
-                    return;
-                }
-                match client::set_vault_root(&api, &mut st, &mut pak, &password) {
-                    Ok(()) => {
-                        self.sync = Some(st);
-                        let _ = self.save_state();
-                        self.set_pak(Some(&pak));
-                        self.rotation_pending = false;
+                let take = || vault.take_for_sync(id).map(SyncSecret::Vault);
+                self.add_passwords_with(http, true, take, now).inspect_err(|e| {
+                    // Locked meanwhile: nobody asked for anything, nothing to say.
+                    if self.vault_open() {
+                        self.message = Some(e.text().to_string());
                     }
-                    Err(e) => {
+                })
+            }
+            Some(_) if server.escrow_vault && !changed && !st.secure_needed => return ForSync::Done,
+            Some(mut pak) => match client::set_vault_root_with(&api, &mut st, &mut pak, || vault.take_for_sync(id)) {
+                Ok(()) => {
+                    self.sync = Some(st);
+                    let _ = self.save_state();
+                    self.set_pak(Some(&pak));
+                    self.rotation_pending = false;
+                    Ok(())
+                }
+                Err(e) => {
+                    if self.vault_open() {
                         self.last_result = Some(sync_text(&e));
                     }
+                    Err(sync_err(&e))
                 }
-            }
+            },
+        };
+        match r {
+            Ok(()) => ForSync::Done,
+            // Locked before the password was used: a change is passed on at the next unlock.
+            Err(_) if !self.vault_open() => ForSync::NextUnlock,
+            Err(e) => after_failure(&e),
         }
     }
 
@@ -1303,7 +1348,7 @@ impl Engine {
         now: i64,
     ) -> R<()> {
         let secret = secret_of(secret, recovery)?;
-        self.add_passwords_with(http, secret, now)
+        self.add_passwords_with(http, false, || Some(secret), now)
     }
 
     /// The same with the vault password (0.21.1).
@@ -1313,10 +1358,19 @@ impl Engine {
         password: Zeroizing<String>,
         now: i64,
     ) -> R<()> {
-        self.add_passwords_with(http, vault_secret(password)?, now)
+        let secret = vault_secret(password)?;
+        self.add_passwords_with(http, true, || Some(secret), now)
     }
 
-    fn add_passwords_with(&mut self, http: &dyn HttpClient, secret: SyncSecret, now: i64) -> R<()> {
+    /// `secret` is asked for after the escrow was fetched; `None` = the vault was locked meanwhile.
+    /// `vault`: it is the vault password (the errors speak of that one).
+    fn add_passwords_with(
+        &mut self,
+        http: &dyn HttpClient,
+        vault: bool,
+        secret: impl FnOnce() -> Option<SyncSecret>,
+        now: i64,
+    ) -> R<()> {
         self.load();
         let Some(mut st) = self.sync.clone() else { return Err(not_now("Sync is off.")) };
         if !self.vault_open() {
@@ -1325,13 +1379,13 @@ impl Engine {
         if self.pak().is_some() {
             return Ok(());
         }
-        let vault = matches!(secret, SyncSecret::Vault(_));
         let token = self.access(http, now)?;
         let api = Self::api(http, &token, now);
         if self.escrow.is_none() {
             self.escrow = Some(client::fetch_escrow(&api).map_err(|e| sync_err(&e))?);
         }
         let escrow = self.escrow.clone().ok_or_else(|| not_now("Try again."))?;
+        let secret = secret().ok_or_else(|| not_now("Unlock your passwords first (Passwords in the menu)."))?;
         let pak = client::add_passwords(&api, &mut st, &escrow, &secret).map_err(|e| {
             if matches!(e, SyncFail::Keys(KeyError::NoVaultWrap)) {
                 // Fetched before the other device added its copy: fetch again next time.
@@ -1739,6 +1793,10 @@ impl Drop for EngineGuard<'_> {
         if self.engine.loaded {
             self.signed_in.store(self.engine.account.is_some(), Ordering::Relaxed);
         }
+        // The vault locked while this call held sealed logins: its fresh memory key comes now.
+        if let Some(vault) = &self.engine.vault {
+            vault.renew_memory_key();
+        }
     }
 }
 
@@ -1852,7 +1910,11 @@ impl KrunkSync {
     }
 
     pub fn run_now(&self) -> Result<RunReport, SyncFfiError> {
-        self.engine().run(&Foreign(self.transport.as_ref()), crate::now_ms())
+        let http = Foreign(self.transport.as_ref());
+        let mut engine = self.engine();
+        // A vault password that waited for a connection goes first: it may bring the passwords key.
+        engine.vault_password_later(&http, crate::now_ms());
+        engine.run(&http, crate::now_ms())
     }
 
     pub fn local_changed(&self) {
@@ -1885,9 +1947,10 @@ impl KrunkSync {
         self.engine().add_passwords_vault(&Foreign(self.transport.as_ref()), password, crate::now_ms())
     }
 
-    /// Call after the vault was created, unlocked with its password, or the password changed.
-    pub fn vault_password(&self, password: String, changed: bool) {
-        self.engine().vault_password(&Foreign(self.transport.as_ref()), password, changed, crate::now_ms())
+    /// Call after the vault was created, unlocked with its password, or the password changed:
+    /// the password itself waits sealed in the [`KrunkVault`] (0.19.1).
+    pub fn vault_password_later(&self) {
+        self.engine().vault_password_later(&Foreign(self.transport.as_ref()), crate::now_ms())
     }
 
     /// "Add passwords" (0.6.1): `secret` is the passphrase or the recovery key.
