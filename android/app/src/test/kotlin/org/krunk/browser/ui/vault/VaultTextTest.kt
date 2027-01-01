@@ -128,7 +128,7 @@ class VaultTextTest {
 
     @Test
     fun aSecretDoesNotPrintItself() {
-        val secret = Secret("hunter2")
+        val secret = Secret("hunter2".toCharArray())
         assertFalse(secret.toString().contains("hunter2"))
         assertFalse(VaultDialog.Entry(detail(), secret).toString().contains("hunter2"))
     }

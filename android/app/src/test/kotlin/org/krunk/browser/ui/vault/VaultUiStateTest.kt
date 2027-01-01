@@ -7,6 +7,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -282,7 +283,7 @@ class VaultUiStateTest {
 
         f.holder.reveal()
         runCurrent()
-        assertEquals("s3cret-ada", f.entry?.revealed?.value)
+        assertEquals("s3cret-ada", f.entry?.revealed?.drawn())
         assertEquals(1, f.port.backend.reveals)
 
         advanceTimeBy(VaultUiState.REVEAL_MS - 1)
@@ -310,6 +311,61 @@ class VaultUiStateTest {
         f.holder.clearSecrets()
         assertNull(f.model.dialog)
         assertTrue(f.model.items.isEmpty())
+    }
+
+    /** Every way a shown password goes: its array is zero in the same call. */
+    @Test
+    fun aShownPasswordIsWipedHoweverItGoes() = runTest {
+        val f = opened()
+        val id = f.model.items.first().id
+        fun show(): Secret {
+            f.holder.open(id)
+            runCurrent()
+            f.holder.reveal()
+            runCurrent()
+            return checkNotNull(f.entry?.revealed).also { assertEquals("s3cret-ada", it.drawn()) }
+        }
+        val ways = mapOf<String, () -> Unit>(
+            "Hide" to f.holder::hide,
+            "close" to f.holder::dismissDialog,
+            "edit" to f.holder::edit,
+            "ask to delete" to { f.holder.askDelete() },
+            "opened again" to {
+                f.holder.open(id)
+                runCurrent()
+            },
+            "leave" to f.holder::clearSecrets,
+            "30 s" to { advanceTimeBy(VaultUiState.REVEAL_MS + 1) },
+            "lock" to {
+                f.port.lock(LockReason.TIMER)
+                runCurrent()
+            },
+        )
+        for ((way, go) in ways) {
+            val secret = show()
+            go()
+            assertTrue(way, secret.isWiped())
+            assertEquals(way, "", secret.drawn())
+        }
+    }
+
+    @Test
+    fun twoTapsOnShowLeaveOnePasswordAndNoneUnwiped() = runTest {
+        val f = opened()
+        f.holder.open(f.model.items.first().id)
+        runCurrent()
+        f.holder.reveal()
+        f.holder.reveal()
+        val seen = mutableListOf<Secret>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            f.holder.model.collect { m -> (m.dialog as? VaultDialog.Entry)?.revealed?.let(seen::add) }
+        }
+        runCurrent()
+        assertEquals(2, seen.distinct().size)
+        assertTrue(seen.first().isWiped())
+        assertEquals("s3cret-ada", f.entry?.revealed?.drawn())
+        f.holder.hide()
+        assertTrue(seen.all { it.isWiped() })
     }
 
     @Test
@@ -391,7 +447,7 @@ class VaultUiStateTest {
         runCurrent()
         f.holder.reveal()
         wiped("reveal", 1)
-        assertEquals("the text on screen is its own", "s3cret-ada", f.entry?.revealed?.value)
+        assertEquals("the text on screen is its own", "s3cret-ada", f.entry?.revealed?.drawn())
         f.holder.withPassword { }
         wiped("copy", 1)
 
@@ -670,7 +726,7 @@ class VaultUiStateTest {
         assertNull(f.entry?.revealed)
         f.holder.reveal()
         runCurrent()
-        assertEquals("s3cret-ada", f.entry?.revealed?.value)
+        assertEquals("s3cret-ada", f.entry?.revealed?.drawn())
     }
 
     /** Typed and emptied again is "nothing typed": the vault gets null, never an empty password. */

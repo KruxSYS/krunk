@@ -42,7 +42,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -162,7 +161,7 @@ private fun EntryDialog(holder: VaultUiState, entry: VaultDialog.Entry) {
                         val hidden = stringResource(R.string.vault_password_hidden)
                         Text(HIDDEN_DOTS, modifier = Modifier.semantics { contentDescription = hidden })
                     } else {
-                        Text(revealed.value, fontFamily = FontFamily.Monospace)
+                        SecretText(revealed)
                     }
                 }
                 if (detail.note.isNotEmpty()) {

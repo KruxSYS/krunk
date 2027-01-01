@@ -14,8 +14,8 @@ package org.krunk.browser.vault
  * error, a cancelled coroutine). Call it inside the coroutine that uses the bytes: one that is
  * cancelled before it starts must not leave an array behind.
  *
- * [text] itself stays until the garbage collector takes it. Each call says why it is a String:
- * "next milestone" (Krunk's own text fields, 0.19.1) or GeckoView, whose login API has no other type.
+ * [text] itself stays until the garbage collector takes it. Only for what GeckoView hands over:
+ * its login API has no other type. Krunk's own fields are a `SecretField`.
  */
 inline fun <T> withSecret(text: String, block: (ByteArray) -> T): T {
     val bytes = text.encodeToByteArray()

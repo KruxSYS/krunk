@@ -12,18 +12,11 @@ import kotlinx.coroutines.launch
 import org.krunk.browser.R
 import org.krunk.browser.vault.BioAvailability
 import org.krunk.browser.vault.LockReason
+import org.krunk.browser.vault.Utf8
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultItem
 import org.krunk.browser.vault.VaultItemDetail
 import org.krunk.browser.vault.VaultState
-
-/**
- * A password on screen. Not a data class: no `toString` with the password, equal only to itself.
- * Still a String: next milestone (0.19.1), the screen draws it from an array it can wipe.
- */
-class Secret(val value: String) {
-    override fun toString(): String = "Secret"
-}
 
 /** What is open on top of the list. One at a time; a lock closes whichever it is. */
 sealed class VaultDialog {
@@ -112,14 +105,18 @@ class VaultUiState(
      * typed password without its form, a shown password that was hidden, closed or replaced.
      */
     private fun change(next: (VaultUiModel) -> VaultUiModel) {
+        val before = shownSecret()
         _model.update(next)
         val now = _model.value
+        if (before !== shownSecret()) before?.wipe()
         if (now.dialog !is VaultDialog.Editor) loginPassword.wipe()
         if (now.dialog !is VaultDialog.ChangePassword) {
             oldPassword.wipe()
             if (now.vault != VaultState.NONE) wipeNewPassword()
         }
     }
+
+    private fun shownSecret(): Secret? = (_model.value.dialog as? VaultDialog.Entry)?.revealed
 
     private fun wipeNewPassword() {
         newPassword.wipe()
@@ -247,19 +244,23 @@ class VaultUiState(
         val entry = _model.value.dialog as? VaultDialog.Entry ?: return
         if (entry.revealed != null) return
         scope.launch {
-            var password: String? = null
-            val failure = failureOf { password = port.withRevealed(entry.detail.id) { it.decodeToString() } }
-            val p = password
-            if (p == null) {
-                if (failure != null) failed(failure)
-                return@launch
-            }
+            var secret: Secret? = null
             var shown = false
-            change {
-                val open = it.dialog as? VaultDialog.Entry
-                // Locked, closed or another entry by now: the password is dropped.
-                shown = it.vault == VaultState.UNLOCKED && open?.detail?.id == entry.detail.id
-                if (shown && open != null) it.copy(dialog = open.copy(revealed = Secret(p))) else it
+            try {
+                val failure = failureOf { port.withRevealed(entry.detail.id) { secret = Secret(Utf8.decode(it)) } }
+                val s = secret
+                if (s == null) {
+                    if (failure != null) failed(failure)
+                    return@launch
+                }
+                change {
+                    val open = it.dialog as? VaultDialog.Entry
+                    // Locked, closed or another entry by now: the password is dropped.
+                    shown = it.vault == VaultState.UNLOCKED && open?.detail?.id == entry.detail.id
+                    if (shown && open != null) it.copy(dialog = open.copy(revealed = s)) else it
+                }
+            } finally {
+                if (!shown) secret?.wipe()
             }
             if (shown) {
                 hideJob?.cancel()
