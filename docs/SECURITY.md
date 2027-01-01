@@ -499,7 +499,12 @@ VK  --XChaCha20-Poly1305--> manifest (ordered entry ids + generation)
   (`core::ipcseal`): renderers seal everything they send to the browser's key (passed on their
   command line) and name their own key; fills and reveals are sealed back to it, so the engine's
   IPC copies are ciphertext. Verified with canary dumps on Windows (0.39.0: no password, note or
-  KEK in the browser process while unlocked or after a lock). Still outside our control: code
+  KEK in the browser process while unlocked or after a lock). On Android (0.19.0) the memory key is
+  on its own `mmap` page with `MADV_DONTDUMP` and `mlock` (`krunk_ffi::memguard`), not guarded by
+  the system: root or a debuggable build can read it. A memory scan of the release app found no
+  password and no KEK while unlocked or locked (0.18.0 had both), but a password that was shown
+  (and the typed vault password) stays in the Java heap, and a shown one in UniFFI's freed
+  buffers, until that memory is reused, also after a lock. Still outside our control: code
   running inside Krunk (it can use the key like Krunk does), the DOM and script memory of the page
   being filled and of the passwords page while it shows a secret, the master password typed into
   the unlock form (in the page's renderer), serde_json's scratch buffer for escaped strings while

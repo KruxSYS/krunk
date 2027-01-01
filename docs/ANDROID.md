@@ -217,6 +217,10 @@ that cannot leave the device (StrongBox when the device has one).
   passwords on their own computer, slowed only by Argon2id (64 MiB of memory and 3 passes for
   every guess). Choose a long vault password; a few unrelated words are easy to keep and hard to
   guess.
+- **While the vault is open (since 0.19.0):** passwords, notes and the vault's keys stay encrypted
+  in Krunk's memory and are decrypted when used. What you show, copy or fill, and the vault
+  password you type, passes through Android's text handling and can stay in the app's memory
+  until Android reuses it, also after a lock.
 - **What an unlocked vault does not protect against:** someone holding your unlocked phone while
   the vault is open; malware with root access or a debugger on the app; accessibility services
   and the keyboard app you allowed, which see what you see and type; and the page itself, since a

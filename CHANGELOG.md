@@ -20,8 +20,10 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
 - **Logins and passwords cross between Krunk's processes encrypted.** What a page sends to Krunk
   (a login you sign in with, the master password you type on the passwords page) and what Krunk
   sends back to it (a fill, a password you reveal) is now encrypted end to end between the page's
-  process and Krunk's main process. The browser engine only ever copies ciphertext, so no
-  leftover plaintext copies remain in its memory.
+  process and Krunk's main process, so the engine's copies of these messages in the main process
+  are ciphertext. The page itself still has to hold what it shows: a password you reveal on the
+  passwords page, or that is filled into a site, can stay in that page's own process until the
+  page is closed, also after the vault locks.
 - Also kept encrypted in memory: a login waiting for "Save password?", a generated password,
   the Undo of an automatic save, a card seen at checkout, the last sign-in typed into a site's
   sign-in dialog and the passwords the AI agent generated.
