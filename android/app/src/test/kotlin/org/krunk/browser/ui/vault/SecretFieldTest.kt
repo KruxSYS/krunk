@@ -70,9 +70,9 @@ class SecretFieldTest {
         field.setSelection(2, 4)
         assertEquals("the whole pair is selected", 1 to 4, at)
         field.moveTo(1, extend = false)
-        assertTrue(field.moveRight(extend = false))
+        field.moveRight(extend = false)
         assertEquals(3 to 3, at)
-        assertTrue(field.moveLeft(extend = false))
+        field.moveLeft(extend = false)
         assertEquals(1 to 1, at)
         field.deleteForward()
         assertEquals("ab", text)
@@ -192,15 +192,16 @@ class SecretFieldTest {
     }
 
     @Test
-    fun theCursorStopsAtTheEndsSoADpadCanLeave() {
+    fun theCursorStopsAtTheEnds() {
         field.insert("ab")
-        assertFalse(field.moveRight(extend = false))
-        assertTrue(field.moveLeft(extend = true))
-        assertTrue(field.moveLeft(extend = true))
-        assertEquals(0 to 2, at)
-        assertFalse(field.moveLeft(extend = true))
-        assertTrue("collapses the selection first", field.moveRight(extend = false))
+        field.moveRight(extend = false)
         assertEquals(2 to 2, at)
+        field.moveLeft(extend = true)
+        field.moveLeft(extend = true)
+        field.moveLeft(extend = true)
+        assertEquals(0 to 2, at)
+        field.moveRight(extend = false)
+        assertEquals("collapses the selection first", 2 to 2, at)
     }
 
     @Test

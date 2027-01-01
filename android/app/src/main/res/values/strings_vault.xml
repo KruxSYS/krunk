@@ -26,6 +26,8 @@
     <string name="vault_forgotten">A forgotten password cannot be recovered.</string>
     <string name="vault_show_password">Show password</string>
     <string name="vault_hide_password">Hide password</string>
+    <!-- Under a password field that refused a paste or a key: nothing was cut off in silence. -->
+    <string name="vault_password_does_not_fit">Not added: this field takes %1$d characters at most</string>
     <string name="vault_locked_timer">The vault was locked after a while without use</string>
     <string name="vault_unlock_no_vault">There is no vault yet. Create one under Passwords in the menu.</string>
 

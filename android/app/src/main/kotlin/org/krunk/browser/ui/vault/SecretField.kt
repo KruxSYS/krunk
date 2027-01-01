@@ -7,7 +7,11 @@ import org.krunk.browser.vault.Utf8
 
 /** Characters that are drawn one at a time and never become a String on the way ([SecretField], [Secret]). */
 internal interface SecretCharacters {
+    /** In UTF-16 units, as every index here. */
     val length: Int
+
+    /** Where the character that starts at [at] ends: one further, two for a surrogate pair. */
+    fun characterEnd(at: Int): Int
 
     /**
      * Copies the character that starts at [at] into [into] (two slots: a surrogate pair stays
@@ -196,27 +200,15 @@ class SecretField(val maxLength: Int = VAULT_PASSWORD_MAX) : SecretCharacters {
         publish(now.copy(cursor = at, anchor = if (extend) now.anchor else at))
     }
 
-    /** False when the cursor is at that end already and nothing was selected (a D-pad then moves the focus). */
-    fun moveLeft(extend: Boolean): Boolean {
+    /** One character to the left; a selection collapses to its start instead. */
+    fun moveLeft(extend: Boolean) {
         val s = now
-        if (s.hasSelection && !extend) {
-            moveTo(s.selectionStart, false)
-            return true
-        }
-        if (s.cursor == 0) return false
-        moveTo(before(s.cursor), extend)
-        return true
+        if (s.hasSelection && !extend) moveTo(s.selectionStart, false) else moveTo(before(s.cursor), extend)
     }
 
-    fun moveRight(extend: Boolean): Boolean {
+    fun moveRight(extend: Boolean) {
         val s = now
-        if (s.hasSelection && !extend) {
-            moveTo(s.selectionEnd, false)
-            return true
-        }
-        if (s.cursor == length) return false
-        moveTo(after(s.cursor), extend)
-        return true
+        if (s.hasSelection && !extend) moveTo(s.selectionEnd, false) else moveTo(after(s.cursor), extend)
     }
 
     // ----- the content -----
@@ -231,6 +223,8 @@ class SecretField(val maxLength: Int = VAULT_PASSWORD_MAX) : SecretCharacters {
         for (i in 0 until length) difference = difference or (chars[i].code xor other.chars[i].code)
         return difference == 0
     }
+
+    override fun characterEnd(at: Int): Int = after(at)
 
     override fun copyCharacter(at: Int, into: CharArray): Int {
         val units = after(at) - at

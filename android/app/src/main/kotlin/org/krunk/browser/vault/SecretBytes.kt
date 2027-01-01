@@ -31,18 +31,7 @@ internal object Utf8 {
     /** The first [length] characters of [chars]. An unpaired surrogate becomes `?`, as in `String.encodeToByteArray`. */
     fun encode(chars: CharArray, length: Int = chars.size): ByteArray {
         var size = 0
-        forEachCodePoint(chars, length) {
-            size +=
-                if (it < 0x80) {
-                    1
-                } else if (it < 0x800) {
-                    2
-                } else if (it < 0x10000) {
-                    3
-                } else {
-                    4
-                }
-        }
+        forEachCodePoint(chars, length) { size += utf8Length(it) }
         val out = ByteArray(size)
         var at = 0
         forEachCodePoint(chars, length) { c ->
@@ -73,22 +62,7 @@ internal object Utf8 {
 
     /** [bytes] must be valid UTF-8 (the core's always are); anything else is refused without quoting it. */
     fun decode(bytes: ByteArray): CharArray {
-        // One UTF-16 unit per sequence, two for a four-byte one.
-        val out = CharArray(
-            bytes.sumOf { b ->
-                (
-                    if (isContinuation(b)) {
-                        0
-                    } else if (b.toInt() and 0xF8 ==
-                        0xF0
-                    ) {
-                        2
-                    } else {
-                        1
-                    }
-                    ).toInt()
-            },
-        )
+        val out = CharArray(bytes.sumOf { unitsFrom(it) })
         var from = 0
         var to = 0
         while (from < bytes.size) {
@@ -107,10 +81,25 @@ internal object Utf8 {
                 if (!isContinuation(b)) notUtf8(out)
                 c = (c shl 6) or (b.toInt() and 0x3F)
             }
+            if (!Character.isValidCodePoint(c)) notUtf8(out)
             from += more + 1
             to += Character.toChars(c, out, to)
         }
         return out
+    }
+
+    private fun utf8Length(c: Int): Int = when {
+        c < 0x80 -> 1
+        c < 0x800 -> 2
+        c < 0x10000 -> 3
+        else -> 4
+    }
+
+    /** UTF-16 units of the character that starts with [b]: two for a four-byte one, none inside a character. */
+    private fun unitsFrom(b: Byte): Int = when {
+        isContinuation(b) -> 0
+        b.toInt() and 0xF8 == 0xF0 -> 2
+        else -> 1
     }
 
     private fun notUtf8(partial: CharArray): Nothing {
