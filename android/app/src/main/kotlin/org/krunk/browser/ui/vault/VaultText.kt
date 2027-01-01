@@ -82,9 +82,9 @@ fun failureText(failure: Throwable): VaultText = when (failure) {
 }
 
 /** A new vault password and its repetition: the first thing wrong with them, or null. */
-fun newPasswordError(password: String, repeat: String, minLength: Int): VaultText? = when {
+fun newPasswordError(password: SecretField, repeat: SecretField, minLength: Int): VaultText? = when {
     password.length < minLength -> VaultText(R.string.vault_error_too_short, minLength)
-    password != repeat -> VaultText(R.string.vault_error_mismatch)
+    !password.contentEquals(repeat) -> VaultText(R.string.vault_error_mismatch)
     else -> null
 }
 

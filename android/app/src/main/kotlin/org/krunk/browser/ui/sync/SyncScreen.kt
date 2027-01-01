@@ -46,6 +46,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -61,13 +62,18 @@ import org.krunk.browser.sync.sentence
 import org.krunk.browser.ui.BrowserViewModel
 import org.krunk.browser.ui.Screen
 import org.krunk.browser.ui.vault.BiometricOfferDialog
+import org.krunk.browser.ui.vault.PasswordField
+import org.krunk.browser.ui.vault.SecretField
 import org.krunk.browser.ui.vault.SecureVaultSurface
 import org.krunk.browser.ui.vault.VaultClipboard
+import org.krunk.browser.ui.vault.VaultPort
 import org.krunk.browser.ui.vault.offersBiometric
+import org.krunk.browser.ui.vault.rememberSecretField
+import org.krunk.browser.ui.vault.takeUtf8
 import org.krunk.browser.ui.vault.vaultPort
+import org.krunk.browser.ui.vault.withUtf8
 import org.krunk.browser.vault.VaultFailure
 import org.krunk.browser.vault.VaultState
-import org.krunk.browser.vault.withSecret
 import org.krunk.ffi.DeviceTabs
 import org.krunk.ffi.LinkPoll
 import org.krunk.ffi.PasswordsAsk
@@ -168,10 +174,11 @@ fun SyncScreen(vm: BrowserViewModel) {
                     text = stringResource(R.string.sync_vault_setup_text),
                     button = stringResource(R.string.sync_turn_on),
                     busy = busy,
+                    port = vaultPort,
                     onCancel = { scope.launch { sync.cancel() } },
                 ) { pw ->
                     act {
-                        withSecret(pw) { secret ->
+                        pw.takeUtf8 { secret ->
                             openVaultWith(app, secret).fold(
                                 onSuccess = { made ->
                                     if (made && offersBiometric(vaultPort.biometric)) offerBio = true
@@ -188,12 +195,13 @@ fun SyncScreen(vm: BrowserViewModel) {
                     text = stringResource(R.string.sync_vault_join_text),
                     button = stringResource(R.string.sync_vault_continue),
                     busy = busy,
+                    port = vaultPort,
                     onCancel = { scope.launch { sync.cancel() } },
                 ) { pw ->
                     act {
                         // A phone vault with another password stays locked; sync still joins and
                         // the passwords come once the vault is opened with the PC's password.
-                        withSecret(pw) { secret ->
+                        pw.takeUtf8 { secret ->
                             val made = openVaultWith(app, secret).getOrDefault(false)
                             if (made && offersBiometric(vaultPort.biometric)) offerBio = true
                             sync.restoreVault(secret)
@@ -211,7 +219,7 @@ fun SyncScreen(vm: BrowserViewModel) {
                     scope.launch { sync.cancel() }
                 }
 
-                SyncStage.On -> On(st, sync, vm, busy, act = { act(it) })
+                SyncStage.On -> On(st, sync, vm, vaultPort, busy, act = { act(it) })
 
                 SyncStage.Alarm -> {
                     Text(stringResource(R.string.sync_alarm_title), style = MaterialTheme.typography.titleMedium)
@@ -436,6 +444,7 @@ private fun On(
     st: SyncStatus,
     sync: SyncController,
     vm: BrowserViewModel,
+    vaultPort: VaultPort,
     busy: Boolean,
     act: (suspend () -> Result<*>) -> Unit,
 ) {
@@ -460,7 +469,7 @@ private fun On(
         )
     }
     Button(enabled = !busy, onClick = { act { sync.syncNow() } }) { Text(stringResource(R.string.sync_now)) }
-    Passwords(st, sync, busy, onOpenVault = { vm.push(Screen.Vault) })
+    Passwords(st, sync, vaultPort, busy, onOpenVault = { vm.push(Screen.Vault) })
 
     Text(stringResource(R.string.sync_types_title), style = MaterialTheme.typography.titleMedium)
     for (c in st.collections) {
@@ -517,7 +526,13 @@ private fun typeLabel(name: String): Int = when (name) {
  * key. Its own errors show right under its buttons, not at the end of the screen.
  */
 @Composable
-private fun Passwords(st: SyncStatus, sync: SyncController, screenBusy: Boolean, onOpenVault: () -> Unit) {
+private fun Passwords(
+    st: SyncStatus,
+    sync: SyncController,
+    vaultPort: VaultPort,
+    screenBusy: Boolean,
+    onOpenVault: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -545,20 +560,18 @@ private fun Passwords(st: SyncStatus, sync: SyncController, screenBusy: Boolean,
 
         PasswordsSync.NOT_ON_THIS_DEVICE -> {
             SecureVaultSurface()
-            var secret by remember { mutableStateOf("") }
+            val secret = rememberSecretField(vaultPort, SecretField.SYNC_PASSWORD_MAX)
+            val typed by secret.state.collectAsState()
             Text(stringResource(R.string.sync_pw_not_here), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(
-                value = secret,
-                onValueChange = { secret = it.take(256) },
-                label = { Text(stringResource(R.string.sync_vault_field)) },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+            PasswordField(
+                secret,
+                stringResource(R.string.sync_vault_field),
+                imeAction = ImeAction.Done,
+                canShow = false,
             )
-            Button(enabled = !busy && !screenBusy && secret.isNotEmpty(), onClick = {
-                val pw = secret
-                run { withSecret(pw) { sync.addPasswordsVault(it) } }
+            Button(enabled = !busy && !screenBusy && !typed.isEmpty, onClick = {
+                // A wrong password stays in the field, as before.
+                run { secret.withUtf8 { sync.addPasswordsVault(it) }.onSuccess { secret.wipe() } }
             }) { Text(stringResource(R.string.sync_pw_add)) }
             if (busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -575,8 +588,8 @@ private fun Passwords(st: SyncStatus, sync: SyncController, screenBusy: Boolean,
 
 /**
  * One vault-password field (0.6.2): the first device turning sync on, or a phone joining. The
- * password is the phone's vault password too ([openVaultWith]). Still a String here and in
- * [Passwords]: next milestone (0.19.1), they get a field that can be wiped.
+ * password is the phone's vault password too ([openVaultWith]). [onGo] takes it out of the field,
+ * which is empty from then on.
  */
 @Composable
 private fun VaultPasswordStep(
@@ -584,29 +597,22 @@ private fun VaultPasswordStep(
     text: String,
     button: String,
     busy: Boolean,
+    port: VaultPort,
     onCancel: () -> Unit,
-    onGo: (String) -> Unit,
+    onGo: (SecretField) -> Unit,
 ) {
-    var pw by remember { mutableStateOf("") }
+    val pw = rememberSecretField(port, SecretField.SYNC_PASSWORD_MAX)
+    val typed by pw.state.collectAsState()
     SecureVaultSurface()
     Text(title, style = MaterialTheme.typography.titleMedium)
     Text(text, style = MaterialTheme.typography.bodySmall)
-    OutlinedTextField(
-        value = pw,
-        onValueChange = { pw = it.take(256) },
-        label = { Text(stringResource(R.string.sync_vault_field)) },
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Button(enabled = !busy && pw.isNotEmpty(), onClick = {
-        val typed = pw
-        pw = ""
-        onGo(typed)
-    }) { Text(button) }
+    PasswordField(pw, stringResource(R.string.sync_vault_field), imeAction = ImeAction.Done, canShow = false)
+    Button(enabled = !busy && !typed.isEmpty, onClick = { onGo(pw) }) { Text(button) }
     if (busy) Text(stringResource(R.string.sync_pw_checking), style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.sync_cancel)) }
+    OutlinedButton(onClick = {
+        pw.wipe()
+        onCancel()
+    }) { Text(stringResource(R.string.sync_cancel)) }
 }
 
 /**

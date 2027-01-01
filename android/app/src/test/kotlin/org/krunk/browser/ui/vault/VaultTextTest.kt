@@ -76,11 +76,21 @@ class VaultTextTest {
 
     @Test
     fun aNewPasswordIsCheckedForLengthFirstThenForTheRepetition() {
-        assertEquals(VaultText(R.string.vault_error_too_short, 8), newPasswordError("", "", 8))
-        assertEquals(VaultText(R.string.vault_error_too_short, 8), newPasswordError("1234567", "1234567", 8))
-        assertEquals(VaultText(R.string.vault_error_mismatch), newPasswordError("12345678", "1234567", 8))
-        assertEquals(VaultText(R.string.vault_error_mismatch), newPasswordError("12345678", "12345678 ", 8))
-        assertNull(newPasswordError("12345678", "12345678", 8))
+        assertEquals(VaultText(R.string.vault_error_too_short, 8), newPasswordError(typed(""), typed(""), 8))
+        assertEquals(
+            VaultText(R.string.vault_error_too_short, 8),
+            newPasswordError(typed("1234567"), typed("1234567"), 8),
+        )
+        assertEquals(VaultText(R.string.vault_error_mismatch), newPasswordError(typed("12345678"), typed("1234567"), 8))
+        assertEquals(
+            VaultText(R.string.vault_error_mismatch),
+            newPasswordError(typed("12345678"), typed("12345678 "), 8),
+        )
+        assertNull(newPasswordError(typed("12345678"), typed("12345678"), 8))
+        // Counted as before, in UTF-16 units; compared whole, whatever was deleted behind the end.
+        assertNull(newPasswordError(typed("pä🔑pä🔑"), typed("pä🔑pä🔑"), 8))
+        val corrected = typed("12345678x").apply { deleteBackward() }
+        assertNull(newPasswordError(typed("12345678"), corrected, 8))
     }
 
     @Test

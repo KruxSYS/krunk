@@ -8,24 +8,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -61,7 +54,7 @@ internal val SecureDialog = DialogProperties(securePolicy = SecureFlagPolicy.Sec
  * Asks for the vault password (or the fingerprint, when that is switched on) wherever the vault
  * is needed: the screen, a fill, a save. [reason] says what for ("To fill in your login for
  * example.com"); null for none. [onUnlocked] runs once the vault is open, also when it was open
- * already; the caller then takes the dialog away. The typed password lives in this dialog only.
+ * already; the caller then takes the dialog away. What was typed is wiped when the dialog goes.
  */
 @Composable
 fun UnlockVaultDialog(port: VaultPort, reason: String?, onUnlocked: () -> Unit, onDismiss: () -> Unit) {
@@ -73,7 +66,8 @@ fun UnlockVaultDialog(port: VaultPort, reason: String?, onUnlocked: () -> Unit, 
     val unlocked by rememberUpdatedState(onUnlocked)
     LaunchedEffect(vault) { if (vault == VaultState.UNLOCKED) unlocked() }
 
-    var password by remember { mutableStateOf("") }
+    DisposableEffect(unlock) { onDispose { unlock.password.wipe() } }
+    val typed by unlock.password.state.collectAsState()
     val activity = LocalActivity.current
     val canUnlock = vault == VaultState.LOCKED
     AlertDialog(
@@ -93,9 +87,8 @@ fun UnlockVaultDialog(port: VaultPort, reason: String?, onUnlocked: () -> Unit, 
 
                     VaultState.LOCKED, VaultState.UNLOCKED -> UnlockFields(
                         model = model,
-                        password = password,
-                        onPassword = { password = it },
-                        onSubmit = { unlock.submit(password) },
+                        password = unlock.password,
+                        onSubmit = unlock::submit,
                         onBiometric = { activity?.let { a -> unlock.biometric { port.biometric.unlock(a) } } },
                     )
                 }
@@ -103,7 +96,7 @@ fun UnlockVaultDialog(port: VaultPort, reason: String?, onUnlocked: () -> Unit, 
         },
         confirmButton = {
             if (canUnlock) {
-                TextButton(onClick = { unlock.submit(password) }, enabled = model.canSubmit && password.isNotEmpty()) {
+                TextButton(onClick = unlock::submit, enabled = model.canSubmit && !typed.isEmpty) {
                     Text(stringResource(R.string.vault_unlock))
                 }
             }
@@ -120,8 +113,7 @@ fun UnlockVaultDialog(port: VaultPort, reason: String?, onUnlocked: () -> Unit, 
 @Composable
 internal fun UnlockFields(
     model: UnlockUiModel,
-    password: String,
-    onPassword: (String) -> Unit,
+    password: SecretField,
     onSubmit: () -> Unit,
     onBiometric: () -> Unit,
     modifier: Modifier = Modifier,
@@ -145,8 +137,7 @@ internal fun UnlockFields(
             )
         }
         PasswordField(
-            value = password,
-            onChange = onPassword,
+            field = password,
             label = stringResource(R.string.vault_password),
             error = (model.waitText ?: model.error)?.text(),
             enabled = !model.busy,
@@ -174,49 +165,4 @@ internal fun BusyLine(text: String) {
         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 12.dp))
     }
-}
-
-/**
- * A password field: dots until the eye is tapped, a password keyboard, no autocorrect (so the
- * keyboard does not learn it). Whether it is shown is not kept across a recreation.
- */
-@Composable
-internal fun PasswordField(
-    value: String,
-    onChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    error: String? = null,
-    enabled: Boolean = true,
-    imeAction: ImeAction = ImeAction.Next,
-    onIme: (() -> Unit)? = null,
-) {
-    var visible by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        singleLine = true,
-        enabled = enabled,
-        label = { Text(label) },
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
-        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Password,
-            autoCorrectEnabled = false,
-            imeAction = imeAction,
-        ),
-        keyboardActions = KeyboardActions(onDone = onIme?.let { { it() } }),
-        trailingIcon = {
-            IconButton(onClick = { visible = !visible }) {
-                Icon(
-                    if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = stringResource(
-                        if (visible) R.string.vault_hide_password else R.string.vault_show_password,
-                    ),
-                )
-            }
-        },
-        modifier = modifier.fillMaxWidth(),
-    )
 }

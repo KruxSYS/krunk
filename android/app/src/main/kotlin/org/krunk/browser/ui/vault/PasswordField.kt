@@ -265,6 +265,15 @@ internal fun PasswordField(
     }
 }
 
+/** A [SecretField] for a form without a state holder: wiped when the form goes and at every lock of the vault. */
+@Composable
+internal fun rememberSecretField(port: VaultPort, maxLength: Int): SecretField {
+    val field = remember(maxLength) { SecretField(maxLength) }
+    DisposableEffect(field) { onDispose { field.wipe() } }
+    LaunchedEffect(port, field) { port.lockEvents.collect { field.wipe() } }
+    return field
+}
+
 @Composable
 private fun Eye(open: Boolean, onToggle: () -> Unit) {
     IconButton(onClick = onToggle) {

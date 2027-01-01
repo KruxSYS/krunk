@@ -192,6 +192,20 @@ class SecretFieldTest {
     }
 
     @Test
+    fun editsAreToldAtOnceAndOnlyEdits() {
+        var told = 0
+        val f = SecretField(8) { told++ }
+        f.insert("ab")
+        f.deleteBackward()
+        assertEquals(2, told)
+        f.deleteForward()
+        f.selectAll()
+        f.insert("too long for it")
+        f.wipe()
+        assertEquals(2, told)
+    }
+
+    @Test
     fun theCursorStopsAtTheEnds() {
         field.insert("ab")
         field.moveRight(extend = false)
@@ -342,7 +356,3 @@ class SecretFieldTest {
         }
     }
 }
-
-/** The field's own array, to look for what a wipe or an edit left in it. */
-internal fun SecretField.array(): CharArray =
-    SecretField::class.java.getDeclaredField("chars").apply { isAccessible = true }.get(this) as CharArray

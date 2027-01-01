@@ -45,6 +45,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -196,32 +197,21 @@ fun VaultScreen(vm: BrowserViewModel, port: VaultPort) {
 
 @Composable
 private fun CreatePane(holder: VaultUiState, model: VaultUiModel, minLength: Int, modifier: Modifier) {
-    // Plain remember on purpose: the vault password must not reach saved instance state.
-    var password by remember { mutableStateOf("") }
-    var repeat by remember { mutableStateOf("") }
     Pane(modifier) {
         Text(stringResource(R.string.vault_none_title), style = MaterialTheme.typography.headlineSmall)
         Text(stringResource(R.string.vault_none_text), style = MaterialTheme.typography.bodyMedium)
         PasswordField(
-            value = password,
-            onChange = {
-                password = it
-                holder.createEdited()
-            },
+            field = holder.newPassword,
             label = stringResource(R.string.vault_new_password),
             enabled = !model.busy,
         )
         PasswordField(
-            value = repeat,
-            onChange = {
-                repeat = it
-                holder.createEdited()
-            },
+            field = holder.repeatPassword,
             label = stringResource(R.string.vault_repeat_password),
             error = model.createError?.text(),
             enabled = !model.busy,
             imeAction = ImeAction.Done,
-            onIme = { holder.create(password, repeat) },
+            onIme = holder::create,
         )
         Text(
             stringResource(R.string.vault_min_length, minLength),
@@ -230,7 +220,7 @@ private fun CreatePane(holder: VaultUiState, model: VaultUiModel, minLength: Int
         )
         NoRecoveryNote()
         if (model.busy) BusyLine(stringResource(R.string.vault_creating))
-        Button(onClick = { holder.create(password, repeat) }, enabled = !model.busy) {
+        Button(onClick = holder::create, enabled = !model.busy) {
             Text(stringResource(R.string.vault_create))
         }
     }
@@ -259,8 +249,7 @@ private fun NoRecoveryNote() {
 private fun LockedPane(holder: VaultUiState, port: VaultPort, modifier: Modifier) {
     val unlock by holder.unlock.model.collectAsStateWithLifecycle()
     val activity = LocalActivity.current
-    // Plain remember on purpose; the pane leaves the composition when the vault opens.
-    var password by remember { mutableStateOf("") }
+    val typed by holder.unlock.password.state.collectAsState()
     Pane(modifier) {
         Icon(
             Icons.Outlined.Lock,
@@ -271,12 +260,11 @@ private fun LockedPane(holder: VaultUiState, port: VaultPort, modifier: Modifier
         Text(stringResource(R.string.vault_locked_title), style = MaterialTheme.typography.headlineSmall)
         UnlockFields(
             model = unlock,
-            password = password,
-            onPassword = { password = it },
-            onSubmit = { holder.unlock.submit(password) },
+            password = holder.unlock.password,
+            onSubmit = holder.unlock::submit,
             onBiometric = { activity?.let { a -> holder.unlock.biometric { port.biometric.unlock(a) } } },
         )
-        Button(onClick = { holder.unlock.submit(password) }, enabled = unlock.canSubmit && password.isNotEmpty()) {
+        Button(onClick = holder.unlock::submit, enabled = unlock.canSubmit && !typed.isEmpty) {
             Text(stringResource(R.string.vault_unlock))
         }
     }

@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -201,10 +202,9 @@ private fun Field(label: String, action: @Composable () -> Unit = {}, value: @Co
 
 @Composable
 private fun EditorDialog(holder: VaultUiState, editor: VaultDialog.Editor) {
-    // Plain remember on purpose: a typed password or note must not reach saved instance state.
+    // Plain remember on purpose: a typed note must not reach saved instance state.
     var site by remember(editor.id) { mutableStateOf(editor.origin) }
     var username by remember(editor.id) { mutableStateOf(editor.username) }
-    var password by remember(editor.id) { mutableStateOf("") }
     var note by remember(editor.id) { mutableStateOf(editor.note) }
     val error = editor.error?.text()
 
@@ -249,8 +249,7 @@ private fun EditorDialog(holder: VaultUiState, editor: VaultDialog.Editor) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 PasswordField(
-                    value = password,
-                    onChange = { password = it },
+                    field = holder.loginPassword,
                     label = stringResource(
                         if (editor.id == null) R.string.vault_field_password else R.string.vault_field_password_keep,
                     ),
@@ -273,7 +272,7 @@ private fun EditorDialog(holder: VaultUiState, editor: VaultDialog.Editor) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { holder.save(site, username, password, note) }, enabled = !editor.busy) {
+            TextButton(onClick = { holder.save(site, username, note) }, enabled = !editor.busy) {
                 Text(stringResource(R.string.action_save))
             }
         },
@@ -311,29 +310,31 @@ private fun ConfirmDeleteDialog(holder: VaultUiState, detail: VaultItemDetail) {
 
 @Composable
 private fun ChangePasswordDialog(holder: VaultUiState, dialog: VaultDialog.ChangePassword) {
-    var old by remember { mutableStateOf("") }
-    var new by remember { mutableStateOf("") }
-    var repeat by remember { mutableStateOf("") }
+    val old by holder.oldPassword.state.collectAsState()
+    val new by holder.newPassword.state.collectAsState()
     AlertDialog(
         onDismissRequest = { if (!dialog.busy) holder.dismissDialog() },
         properties = SecureDialog,
         title = { Text(stringResource(R.string.vault_change_password)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PasswordField(old, {
-                    old = it
-                }, stringResource(R.string.vault_current_password), enabled = !dialog.busy)
-                PasswordField(new, {
-                    new = it
-                }, stringResource(R.string.vault_new_vault_password), enabled = !dialog.busy)
                 PasswordField(
-                    value = repeat,
-                    onChange = { repeat = it },
+                    holder.oldPassword,
+                    stringResource(R.string.vault_current_password),
+                    enabled = !dialog.busy,
+                )
+                PasswordField(
+                    holder.newPassword,
+                    stringResource(R.string.vault_new_vault_password),
+                    enabled = !dialog.busy,
+                )
+                PasswordField(
+                    field = holder.repeatPassword,
                     label = stringResource(R.string.vault_repeat_password),
                     error = dialog.error?.text(),
                     enabled = !dialog.busy,
                     imeAction = ImeAction.Done,
-                    onIme = { holder.changePassword(old, new, repeat) },
+                    onIme = holder::changePassword,
                 )
                 if (dialog.busy) BusyLine(stringResource(R.string.vault_unlocking))
                 Text(
@@ -350,8 +351,8 @@ private fun ChangePasswordDialog(holder: VaultUiState, dialog: VaultDialog.Chang
         },
         confirmButton = {
             TextButton(
-                onClick = { holder.changePassword(old, new, repeat) },
-                enabled = !dialog.busy && old.isNotEmpty() && new.isNotEmpty(),
+                onClick = holder::changePassword,
+                enabled = !dialog.busy && !old.isEmpty && !new.isEmpty,
             ) { Text(stringResource(R.string.vault_change_password)) }
         },
         dismissButton = {

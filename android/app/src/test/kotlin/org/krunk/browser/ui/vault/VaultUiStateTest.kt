@@ -76,8 +76,13 @@ class VaultUiStateTest {
         assertEquals(VaultText(R.string.vault_error_mismatch), f.model.createError)
         assertEquals(VaultState.NONE, f.port.state.value)
         // Typing again takes the error away.
-        f.holder.createEdited()
+        f.holder.repeatPassword.deleteBackward()
         assertNull(f.model.createError)
+        // In the same moment as the button: the error is about what stands there now, and stays.
+        f.holder.repeatPassword.insert("y")
+        f.holder.create()
+        runCurrent()
+        assertEquals(VaultText(R.string.vault_error_mismatch), f.model.createError)
     }
 
     @Test
@@ -453,6 +458,178 @@ class VaultUiStateTest {
         screen.cancel()
     }
 
+    // ----- typed passwords -----
+
+    private fun SecretField.type(text: String) {
+        assertTrue("starts empty", isEmpty)
+        insert(text)
+    }
+
+    @Test
+    fun theFormThatMakesTheVaultIsWipedOnceItIsMadeAndNotBefore() = runTest {
+        val port = fixture().port
+        var refuse = true
+        val refusing = object : VaultPort by port {
+            override suspend fun create(password: ByteArray) {
+                if (refuse) throw VaultFailure.Io("test")
+                port.create(password)
+            }
+        }
+        val holder = VaultUiState(refusing, backgroundScope)
+        runCurrent()
+        holder.newPassword.type(PASSWORD)
+        holder.repeatPassword.type(PASSWORD)
+        holder.create()
+        runCurrent()
+        assertEquals(VaultText(R.string.vault_error_io), holder.model.value.createError)
+        assertEquals("a failure leaves what was typed", PASSWORD.length, holder.newPassword.length)
+        // The settings open over the form and close again: it is still there behind them.
+        holder.openSettings()
+        holder.dismissDialog()
+        assertEquals(PASSWORD.length, holder.repeatPassword.length)
+
+        refuse = false
+        holder.create()
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, holder.model.value.vault)
+        assertTrue(holder.newPassword.isWiped())
+        assertTrue(holder.repeatPassword.isWiped())
+    }
+
+    @Test
+    fun theUnlockFormKeepsAWrongPasswordAndIsWipedByTheRightOne() = runTest {
+        val f = opened()
+        f.holder.lockNow()
+        runCurrent()
+        val field = f.holder.unlock.password
+        field.type("not it")
+        f.holder.unlock.submit()
+        runCurrent()
+        assertEquals("as before: it can be corrected", "not it".length, field.length)
+        f.holder.unlock.submit(PASSWORD)
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, f.model.vault)
+        assertTrue(field.isWiped())
+
+        // Opened another way while something stood in the form, and locked with something in it.
+        f.port.biometric.enableNow()
+        f.holder.lockNow()
+        runCurrent()
+        field.type("half a passw")
+        f.holder.unlock.biometric { f.port.biometric.unlockNow() }
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, f.model.vault)
+        assertTrue(field.isWiped())
+        field.type("x")
+        f.port.lock(LockReason.TIMER)
+        runCurrent()
+        assertTrue(field.isWiped())
+
+        // Leaving the screen of a locked vault.
+        field.type("half a passw")
+        f.holder.clearSecrets()
+        assertTrue(field.isWiped())
+    }
+
+    @Test
+    fun aFormOfItsOwnWipesItsPasswordToo() = runTest {
+        val f = opened()
+        f.holder.lockNow()
+        runCurrent()
+        val dialog = UnlockUiState(f.port, backgroundScope)
+        dialog.submit(PASSWORD)
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, f.port.state.value)
+        assertTrue(dialog.password.isWiped())
+        dialog.password.type("x")
+        dialog.reset()
+        assertTrue(dialog.password.isWiped())
+    }
+
+    @Test
+    fun theEditorsPasswordIsWipedHoweverTheEditorCloses() = runTest {
+        val f = opened()
+        val field = f.holder.loginPassword
+        val id = f.model.items.first().id
+        fun openEditor() {
+            f.holder.open(id)
+            runCurrent()
+            f.holder.edit()
+            field.type("typed")
+        }
+        openEditor()
+        f.holder.save("not an address", "ada", "")
+        runCurrent()
+        assertEquals("a refused entry stays as typed", 5, field.length)
+        f.holder.save("https://example.com", "ada", "")
+        runCurrent()
+        assertNotNull(f.entry)
+        assertTrue("saved", field.isWiped())
+
+        openEditor()
+        f.holder.backToEntry()
+        runCurrent()
+        assertTrue("cancelled", field.isWiped())
+        openEditor()
+        f.holder.dismissDialog()
+        assertTrue("closed", field.isWiped())
+        openEditor()
+        f.holder.clearSecrets()
+        assertTrue("left", field.isWiped())
+        openEditor()
+        f.port.lock(LockReason.BACKGROUND)
+        runCurrent()
+        assertTrue("locked", field.isWiped())
+    }
+
+    @Test
+    fun changePasswordIsWipedHoweverItEnds() = runTest {
+        val f = opened()
+        val fields = listOf(f.holder.oldPassword, f.holder.newPassword, f.holder.repeatPassword)
+        fun open(old: String) {
+            f.holder.askChangePassword()
+            fields[0].type(old)
+            fields[1].type("long enough 1")
+            fields[2].type("long enough 1")
+        }
+        open("not the old one")
+        f.holder.changePassword()
+        runCurrent()
+        assertTrue("a refused change stays as typed", fields.none { it.isEmpty })
+        f.holder.dismissDialog()
+        assertTrue("cancelled", fields.all { it.isWiped() })
+        open(PASSWORD)
+        f.holder.clearSecrets()
+        assertTrue("left", fields.all { it.isWiped() })
+        open(PASSWORD)
+        f.port.lock(LockReason.TIMER)
+        runCurrent()
+        assertTrue("locked", fields.all { it.isWiped() })
+        f.holder.unlock.submit(PASSWORD)
+        runCurrent()
+        open(PASSWORD)
+        f.holder.changePassword()
+        runCurrent()
+        assertNull(f.model.dialog)
+        assertTrue("changed", fields.all { it.isWiped() })
+    }
+
+    /** A lock or a closed form right behind the button: the vault still gets what was typed, whole. */
+    @Test
+    fun whatTheButtonSentIsNotTouchedByAWipeBehindIt() = runTest {
+        val f = fixture()
+        f.holder.newPassword.type(PASSWORD)
+        f.holder.repeatPassword.type(PASSWORD)
+        f.holder.create()
+        f.holder.clearSecrets()
+        runCurrent()
+        f.holder.lockNow()
+        runCurrent()
+        f.holder.unlock.submit(PASSWORD)
+        runCurrent()
+        assertEquals(VaultState.UNLOCKED, f.model.vault)
+    }
+
     // ----- add, edit, delete -----
 
     @Test
@@ -494,6 +671,29 @@ class VaultUiStateTest {
         f.holder.reveal()
         runCurrent()
         assertEquals("s3cret-ada", f.entry?.revealed?.value)
+    }
+
+    /** Typed and emptied again is "nothing typed": the vault gets null, never an empty password. */
+    @Test
+    fun aPasswordTypedAndClearedAgainKeepsTheStoredOneToo() = runTest {
+        val f = opened()
+        f.holder.open(f.model.items.first().id)
+        runCurrent()
+        f.holder.edit()
+        assertTrue("the stored password is not fetched for editing", f.holder.loginPassword.isEmpty)
+        assertEquals(0, f.port.backend.reveals)
+        f.holder.loginPassword.type("new one")
+        f.holder.loginPassword.selectAll()
+        f.holder.loginPassword.deleteBackward()
+        f.port.backend.secrets.clear()
+        f.holder.save("https://example.com", "ada.l", "")
+        runCurrent()
+        assertEquals("ada.l", f.entry?.detail?.username)
+        assertTrue("no password went to the vault", f.port.backend.secrets.isEmpty())
+        var stored: String? = null
+        f.holder.withPassword { stored = it }
+        runCurrent()
+        assertEquals("s3cret-ada", stored)
     }
 
     @Test

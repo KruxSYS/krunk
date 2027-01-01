@@ -34,7 +34,11 @@ internal interface SecretCharacters {
  * Free of Compose and Android, so the rules run in JVM tests. Main thread only. It is never saved:
  * after a rotation or a new process the field is empty.
  */
-class SecretField(val maxLength: Int = VAULT_PASSWORD_MAX) : SecretCharacters {
+class SecretField(
+    val maxLength: Int = VAULT_PASSWORD_MAX,
+    /** Called when the content was edited (typed, pasted, deleted; not wiped), within that call. */
+    private val onEdit: () -> Unit = {},
+) : SecretCharacters {
     /** What may be known of the content. No character of it, so it may be printed and compared. */
     data class State(
         val length: Int = 0,
@@ -267,6 +271,7 @@ class SecretField(val maxLength: Int = VAULT_PASSWORD_MAX) : SecretCharacters {
         publish(
             then(s.copy(length = next, cursor = cursor, anchor = cursor, refused = false, edits = s.edits + changed)),
         )
+        if (changed > 0) onEdit()
         return true
     }
 

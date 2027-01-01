@@ -1,6 +1,7 @@
 package org.krunk.browser.ui.vault
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,9 +13,8 @@ import org.krunk.browser.R
 import org.krunk.browser.vault.BioAvailability
 import org.krunk.browser.vault.BioOffReason
 import org.krunk.browser.vault.VaultFailure
-import org.krunk.browser.vault.withSecret
 
-/** What the unlock form shows. The typed password is not in here: it stays in the form. */
+/** What the unlock form shows. The typed password is not in here: see [UnlockUiState.password]. */
 data class UnlockUiModel(
     /** An unlock is running (the password derivation takes about a second). */
     val busy: Boolean = false,
@@ -45,6 +45,12 @@ class UnlockUiState(private val port: VaultPort, private val scope: CoroutineSco
     private val _model = MutableStateFlow(UnlockUiModel(offReason = port.biometric.offReason.value))
     val model: StateFlow<UnlockUiModel> = _model.asStateFlow()
 
+    /**
+     * What is typed into the form. It stays after a wrong password, and is wiped once the vault is
+     * open and at a lock; whoever shows the form wipes it when the form goes.
+     */
+    val password = SecretField()
+
     private var countdown: Job? = null
 
     init {
@@ -58,12 +64,13 @@ class UnlockUiState(private val port: VaultPort, private val scope: CoroutineSco
         startCountdown()
     }
 
-    /** [password] is still a String: next milestone (0.19.1), the form gets a field it can wipe. */
-    fun submit(password: String) {
-        if (password.isEmpty() || !_model.value.canSubmit) return
+    /** Tries [password]. The bytes are taken in this call, so nothing typed later is mixed in. */
+    fun submit() {
+        if (password.isEmpty || !_model.value.canSubmit) return
         _model.update { it.copy(busy = true, error = null) }
-        scope.launch {
-            val failure = failureOf { withSecret(password) { port.unlock(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val failure = failureOf { password.withUtf8 { port.unlock(it) } }
+            if (failure == null) password.wipe()
             _model.update {
                 it.copy(
                     busy = false,
@@ -94,6 +101,7 @@ class UnlockUiState(private val port: VaultPort, private val scope: CoroutineSco
 
     /** A new lock: the last attempt's error is about a vault state that is gone. */
     fun reset() {
+        password.wipe()
         _model.update { it.copy(error = null) }
         startCountdown()
     }
