@@ -82,7 +82,7 @@ pub(super) struct SuggestHost {
     index: RefCell<Option<HintIndex>>,
     tags: RefCell<Option<Vec<String>>>,
     /// The password the open dropdown offers for a new-password field (0.6.0); sealed (0.39.0).
-    generated: RefCell<Option<SecretString>>,
+    pub(super) generated: RefCell<Option<SecretString>>,
 }
 
 impl Browser {

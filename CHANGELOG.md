@@ -15,8 +15,12 @@ What changed in each Krunk release, newest first. Krunk for Android has its own 
   and user names stay readable, since Krunk needs them to find the right login for a page.
 - **No key to your vault is left in memory.** The key derived from your master password is no
   longer kept while the vault is open, and nothing of it remains after locking (before, copies of
-  it could survive the lock). When you lock the vault, Krunk also switches to a new memory key,
-  so anything left behind in freed memory can no longer be decrypted.
+  it could survive the lock). When you lock the vault yourself, Krunk normally also switches
+  to a new memory key (not while the AI agent's panel still holds a password it generated), so
+  anything left behind in freed memory can no longer be decrypted. It does not switch
+  when the vault locks by itself (after inactivity, when Windows locks or goes to sleep): the
+  vault's encrypted passwords and keys are wiped from memory then too, but the memory key stays
+  until you lock the vault yourself or close Krunk.
 - **Logins and passwords cross between Krunk's processes encrypted.** What a page sends to Krunk
   (a login you sign in with, the master password you type on the passwords page) and what Krunk
   sends back to it (a fill, a password you reveal) is now encrypted end to end between the page's

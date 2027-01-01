@@ -126,16 +126,22 @@ pub fn install(guard: Box<dyn MemGuard>) -> bool {
     fresh && GUARD.set(guard).is_ok()
 }
 
-/// A new memory key, protected by the installed guard (or plain, with the reason).
-fn new_state() -> State {
+/// A new memory key.
+fn new_key() -> Zeroizing<[u8; KEY_LEN]> {
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
     if getrandom::fill(key.as_mut()).is_err() {
         // No randomness at all: nothing else in the vault works either. A key of zeros keeps
         // this total (sealing still fails later on its own nonce).
         key.zeroize();
     }
+    key
+}
+
+/// `key` protected by the installed guard (or plain, with the reason). A guard with one place for
+/// the key (Android's page) overwrites the previous key here.
+fn protect_key(key: &[u8; KEY_LEN]) -> State {
     if let Some(g) = GUARD.get() {
-        match g.protect(&key) {
+        match g.protect(key) {
             Ok(blob) => {
                 // A guard that can't give the key back is useless: check it once.
                 let mut back = Zeroizing::new([0u8; KEY_LEN]);
@@ -143,14 +149,18 @@ fn new_state() -> State {
                     Ok(()) if *back == *key => {
                         return State { guard: g.as_ref(), blob, fallback: None, pinned: Vec::new() }
                     }
-                    Ok(()) => return plain_state(&key, Some(format!("{} gave a different key back", g.name()))),
-                    Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
+                    Ok(()) => return plain_state(key, Some(format!("{} gave a different key back", g.name()))),
+                    Err(e) => return plain_state(key, Some(format!("{}: {e}", g.name()))),
                 }
             }
-            Err(e) => return plain_state(&key, Some(format!("{}: {e}", g.name()))),
+            Err(e) => return plain_state(key, Some(format!("{}: {e}", g.name()))),
         }
     }
-    plain_state(&key, None)
+    plain_state(key, None)
+}
+
+fn new_state() -> State {
+    protect_key(&new_key())
 }
 
 fn plain_state(key: &[u8; KEY_LEN], fallback: Option<String>) -> State {
@@ -186,30 +196,53 @@ pub fn guard_name() -> (&'static str, Option<String>) {
 
 /// Replaces the memory key with a fresh one when no sealed value is alive any more (the vault
 /// was locked and nothing else holds a secret), so anything sealed under the old key that is
-/// still lying in freed memory can't be opened. `true` if it rotated. Called at every lock.
+/// still lying in freed memory can't be opened. `true` if it rotated.
 pub fn rotate_if_idle() -> bool {
-    if LIVE.load(Ordering::SeqCst) != 0 || CURRENT.with(|c| c.borrow().is_some()) {
+    rotate_keeping(&mut [])
+}
+
+/// Like [`rotate_if_idle`] when some sealed values have to outlive the lock: `keep` names them
+/// all, and they are sealed again under the new key. Nothing changes (`false`) while any other
+/// sealed value is alive (a sync run finishing on its worker) or a batch runs.
+pub fn rotate_keeping(keep: &mut [&mut SecretBytes]) -> bool {
+    let kept = keep.iter().filter(|s| !s.is_empty()).count();
+    if LIVE.load(Ordering::SeqCst) != kept || CURRENT.with(|c| c.borrow().is_some()) {
         return false;
     }
     let mut g = STATE.write().unwrap_or_else(|e| e.into_inner());
-    if LIVE.load(Ordering::SeqCst) != 0 || ACTIVE.load(Ordering::SeqCst) != 0 {
+    if LIVE.load(Ordering::SeqCst) != kept || ACTIVE.load(Ordering::SeqCst) != 0 {
         return false;
     }
-    let mut next = new_state();
+    let key = new_key();
+    let mut pinned = Vec::new();
+    let mut resealed = Vec::with_capacity(keep.len());
     if let Some(old) = g.as_ref() {
-        // The pinned secrets move to the new key (opened only for that).
-        let (Ok(oc), Ok(nc)) = (old.cipher(), next.cipher()) else { return false };
+        // Everything is sealed under the new key before the guard gets it: a guard with one place
+        // for the key loses the old one then, and a failure up to there changes nothing.
+        let Ok(oc) = old.cipher() else { return false };
+        let nc = XChaCha20Poly1305::new((&*key).into());
+        let again = |nonce: &[u8; NONCE_LEN], ct: &[u8]| -> Option<([u8; NONCE_LEN], Vec<u8>)> {
+            let pt = oc.decrypt(&XNonce::from(*nonce), Payload { msg: ct, aad: AAD }).map(Zeroizing::new).ok()?;
+            seal_raw(&nc, &pt).ok()
+        };
         for (nonce, ct) in &old.pinned {
-            let Ok(pt) = oc.decrypt(&XNonce::from(*nonce), Payload { msg: ct, aad: AAD }).map(Zeroizing::new) else {
-                return false;
-            };
-            let Ok(sealed) = seal_raw(&nc, &pt) else { return false };
-            next.pinned.push(sealed);
+            let Some(s) = again(nonce, ct) else { return false };
+            pinned.push(s);
+        }
+        for s in keep.iter().filter(|s| !s.is_empty()) {
+            let Some(s) = again(&s.nonce, &s.ct) else { return false };
+            resealed.push(s);
         }
     }
-    // The old state is dropped here (its blob and pinned ciphertexts wiped; a page guard
-    // overwrites its page).
+    // The old state is dropped here (its blob and pinned ciphertexts wiped).
+    let mut next = protect_key(&key);
+    next.pinned = pinned;
     *g = Some(next);
+    for (s, (nonce, ct)) in keep.iter_mut().filter(|s| !s.is_empty()).zip(resealed) {
+        s.ct.zeroize();
+        s.nonce = nonce;
+        s.ct = ct.into_boxed_slice();
+    }
     true
 }
 
@@ -439,6 +472,11 @@ impl SecretString {
             return Ok(true);
         }
         with_key(|k| -> SealResult<bool> { Ok(ct_eq(k.open_str(self)?.as_bytes(), k.open_str(other)?.as_bytes())) })?
+    }
+
+    /// The sealed bytes, for [`rotate_keeping`].
+    pub fn sealed_mut(&mut self) -> &mut SecretBytes {
+        &mut self.0
     }
 
     /// Bytes that change whenever the sealed value is replaced (the ciphertext), for caches.

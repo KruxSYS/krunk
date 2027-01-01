@@ -494,8 +494,13 @@ VK  --XChaCha20-Poly1305--> manifest (ordered entry ids + generation)
   buffers sized so they never grow. On Windows the memory key itself is kept only as a
   `CryptProtectMemory(CRYPTPROTECTMEMORY_SAME_PROCESS)` blob: the key that protects it is in the
   kernel, so a dump of Krunk holds neither plaintext secrets nor a key that opens them. Sealed
-  values are wiped when they go, and at every lock the memory key is replaced once nothing sealed
-  is left. Messages between pages and the browser process are HPKE-sealed end to end
+  values are wiped when they go. **When the memory key is replaced:** in 0.39.0 only at a lock by
+  hand, and only if nothing else is sealed then (a password the AI agent generated, kept for its
+  card, holds the old key). An automatic lock (inactivity, Windows session lock, sleep) wipes the
+  vault's sealed values but keeps the memory key: the "already saved?" check (`login_memory`)
+  keeps its own sealed key through such a lock on purpose, and any saved login creates it. From
+  the next Windows version (`memseal::rotate_keeping`) every lock replaces the key and seals what
+  outlives the lock again; only a sync run still finishing on its worker can hold it back. Messages between pages and the browser process are HPKE-sealed end to end
   (`core::ipcseal`): renderers seal everything they send to the browser's key (passed on their
   command line) and name their own key; fills and reveals are sealed back to it, so the engine's
   IPC copies are ciphertext. Verified with canary dumps on Windows (0.39.0: no password, note or

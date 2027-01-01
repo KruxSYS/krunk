@@ -37,19 +37,19 @@ pub(super) struct Pending {
 
 /// The last answer: to tell a refused one (a new challenge right after it) and, for typed
 /// credentials, what to offer to save once the page loads.
-struct Answered {
+pub(super) struct Answered {
     tab: TabId,
     origin: String,
     realm: String,
     at: i64,
     /// Sealed (0.39.0) until the save offer uses it.
-    typed: Option<(String, lb_core::memseal::SecretString)>,
+    pub(super) typed: Option<(String, lb_core::memseal::SecretString)>,
 }
 
 #[derive(Default)]
 pub(super) struct HttpAuthHost {
     tabs: RefCell<AuthTabs<TabId, Pending>>,
-    answered: RefCell<Option<Answered>>,
+    pub(super) answered: RefCell<Option<Answered>>,
 }
 
 impl Browser {

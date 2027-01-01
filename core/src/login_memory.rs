@@ -105,6 +105,11 @@ impl Verifiers {
         self.key = None;
     }
 
+    /// Its sealed key, for a memory key renewed at an automatic lock (`memseal::rotate_keeping`).
+    pub fn sealed_mut(&mut self) -> impl Iterator<Item = &mut SecretBytes> {
+        self.key.iter_mut()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.tags.is_empty()
     }
@@ -180,6 +185,11 @@ impl PendingLogins {
         self.items.clear();
     }
 
+    /// The sealed passwords (see [`Verifiers::sealed_mut`]).
+    pub fn sealed_mut(&mut self) -> impl Iterator<Item = &mut SecretBytes> {
+        self.items.iter_mut().map(|p| p.password.sealed_mut())
+    }
+
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -221,6 +231,11 @@ impl Offers {
 
     pub fn clear(&mut self) {
         self.items.clear();
+    }
+
+    /// The sealed passwords (see [`Verifiers::sealed_mut`]).
+    pub fn sealed_mut(&mut self) -> impl Iterator<Item = &mut SecretBytes> {
+        self.items.iter_mut().map(|p| p.password.sealed_mut())
     }
 }
 

@@ -59,7 +59,7 @@ const CONTEXT_WAIT_MS: i64 = 3000;
 const MAX_PASSWORDS: usize = 32;
 
 /// One window's agent.
-struct AgentWin {
+pub(super) struct AgentWin {
     session: Session,
     /// The panel's key to its screenshots (random, 128 bits, hex).
     token: String,
@@ -78,7 +78,7 @@ struct AgentWin {
     stop_at: Option<Instant>,
     /// 0.16.0: the passwords Krunk generated for this conversation's `fill_password` calls, by
     /// the id of their card in the panel. Sealed in memory (0.39.0).
-    passwords: Vec<(u32, lb_core::memseal::SecretString)>,
+    pub(super) passwords: Vec<(u32, lb_core::memseal::SecretString)>,
     next_password: u32,
 }
 
@@ -104,7 +104,7 @@ impl AgentWin {
 /// Every window's agent.
 #[derive(Default)]
 pub(super) struct AgentHost {
-    wins: RefCell<HashMap<WindowId, AgentWin>>,
+    pub(super) wins: RefCell<HashMap<WindowId, AgentWin>>,
     /// Inputs waiting for the session (see the module comment) and whether they are being
     /// handled now.
     queue: RefCell<VecDeque<(WindowId, Input)>>,

@@ -302,11 +302,10 @@ impl Browser {
             self.vaults.auto_saved.borrow_mut().take();
             self.vaults.pending_card.borrow_mut().take();
         }
-        // 0.39.0: with nothing sealed left, a fresh memory key: what the vault left in freed
-        // memory can't be opened any more. (Secrets that outlive an automatic lock on purpose,
-        // or a conversation's generated passwords, keep the key until they go.)
+        // 0.39.0: a fresh memory key: what the vault left in freed memory can't be opened any
+        // more. Since 0.39.1 also at an automatic lock: what outlives it is sealed again.
         if had {
-            if memseal::rotate_if_idle() {
+            if self.renew_memory_key() {
                 info!("memory key renewed after the lock");
             } else {
                 info!("memory key kept after the lock ({} sealed values alive)", memseal::live_count());
@@ -325,6 +324,40 @@ impl Browser {
             }
             self.push_vault_state();
         }
+    }
+
+    /// A fresh memory key. Everything the browser keeps sealed beyond the vault (the login
+    /// verifiers' key, held and offered logins, a generated password, the Undo, a card seen at
+    /// checkout, a typed sign-in, the agent's generated passwords) moves to it. `false` while
+    /// something else is sealed (a sync run finishing on its worker): the old key stays.
+    fn renew_memory_key(&self) -> bool {
+        let v = &self.vaults;
+        let (Ok(mut verifiers), Ok(mut held), Ok(mut offers)) =
+            (v.verifiers.try_borrow_mut(), v.held.try_borrow_mut(), v.offers.try_borrow_mut())
+        else {
+            return false;
+        };
+        let (Ok(mut generated), Ok(mut undo), Ok(mut card)) =
+            (v.generated.try_borrow_mut(), v.auto_saved.try_borrow_mut(), v.pending_card.try_borrow_mut())
+        else {
+            return false;
+        };
+        let (Ok(mut offered), Ok(mut answered), Ok(mut wins)) = (
+            self.suggest.generated.try_borrow_mut(),
+            self.http_auth.answered.try_borrow_mut(),
+            self.agent.wins.try_borrow_mut(),
+        ) else {
+            return false;
+        };
+        let mut keep: Vec<&mut memseal::SecretBytes> =
+            verifiers.sealed_mut().chain(held.sealed_mut()).chain(offers.sealed_mut()).collect();
+        keep.extend(generated.as_mut().map(|g| g.2.sealed_mut()));
+        keep.extend(undo.as_mut().and_then(|(_, old)| old.as_mut()).map(SecretString::sealed_mut));
+        keep.extend(card.as_mut().map(|c| c.number.sealed_mut()));
+        keep.extend(offered.as_mut().map(SecretString::sealed_mut));
+        keep.extend(answered.as_mut().and_then(|a| a.typed.as_mut()).map(|(_, p)| p.sealed_mut()));
+        keep.extend(wins.values_mut().flat_map(|w| w.passwords.iter_mut().map(|(_, p)| p.sealed_mut())));
+        memseal::rotate_keeping(&mut keep)
     }
 
     /// Periodic auto-lock check (VAULT_TIMER).
