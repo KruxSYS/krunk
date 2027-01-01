@@ -192,12 +192,11 @@ fun SyncScreen(vm: BrowserViewModel) {
                     onCancel = { scope.launch { sync.cancel() } },
                 ) { pw ->
                     act {
-                        // A phone vault with another password stays locked; sync still joins and
-                        // the passwords come once the vault is opened with the PC's password.
                         pw.takeUtf8 { secret ->
-                            val made = openVaultWith(app, secret).getOrDefault(false)
-                            if (made && offersBiometric(vaultPort.biometric)) offerBio = true
-                            sync.restoreVault(secret)
+                            joinWith(secret, join = sync::restoreVault, openVault = { openVaultWith(app, it) })
+                                .onSuccess { made ->
+                                    if (made && offersBiometric(vaultPort.biometric)) offerBio = true
+                                }
                         }
                     }
                 }
@@ -529,6 +528,21 @@ private fun VaultPasswordStep(
         onCancel()
     }) { Text(stringResource(R.string.sync_cancel)) }
 }
+
+/**
+ * A phone joining with the vault password [pw]. The account says first whether it is the right one:
+ * a vault made before that would keep a typing mistake as its password. A phone vault with another
+ * password stays locked; sync still joins and the passwords come once it is opened with the
+ * account's password. True when the vault was made just now.
+ */
+internal suspend fun joinWith(
+    pw: ByteArray,
+    join: suspend (ByteArray) -> Result<*>,
+    openVault: suspend (ByteArray) -> Result<Boolean>,
+): Result<Boolean> = join(pw).fold(
+    onSuccess = { Result.success(openVault(pw).getOrDefault(false)) },
+    onFailure = { Result.failure(it) },
+)
 
 /**
  * Opens this phone's vault with [pw], making it first when there is none, so the vault password
