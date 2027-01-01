@@ -756,7 +756,11 @@ fn an_upgraded_phone_catches_up_on_addresses_it_skipped() {
     pak.book.addresses_primed = false;
     pak.book.items.retain(|k, _| !k.starts_with("addresses/"));
     let part = VaultSync::new(&pak.to_bytes(), vec![]).unwrap();
-    phone.vault.sync_change(|v, w| v.sync_apply(vec![], &[], vec![], &[id.clone()], part, w)).unwrap().unwrap();
+    phone
+        .vault
+        .sync_change(|v, w| v.sync_apply(vec![], &[], vec![], std::slice::from_ref(&id), part, w))
+        .unwrap()
+        .unwrap();
     assert_eq!(address(&phone.vault, &id), None);
     assert_eq!(format(&phone), 4, "0.18.0's file: logins and sync, no addresses");
 
