@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusEventModifierNode
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -147,6 +148,7 @@ internal fun PasswordField(
         },
     )
     val focus = remember { FocusRequester() }
+    val eye = remember { FocusRequester() }
     val control = remember { FieldControl() }
     val toolbar = LocalTextToolbar.current
     val haptics = LocalHapticFeedback.current
@@ -179,6 +181,8 @@ internal fun PasswordField(
             .defaultMinSize(OutlinedTextFieldDefaults.MinWidth, OutlinedTextFieldDefaults.MinHeight)
             .then(SecretInputElement(field, control, imeAction, onIme))
             .focusRequester(focus)
+            // The eye is inside the field: a remote's arrows do not look for it there by themselves.
+            .focusProperties { if (canShow) end = eye }
             .focusable(enabled, interactions)
             .then(
                 if (!enabled) {
@@ -257,7 +261,11 @@ internal fun PasswordField(
             isError = problem != null,
             label = { Text(label) },
             trailingIcon = if (canShow) {
-                { Eye(visible) { visible = !visible } }
+                {
+                    Eye(visible, Modifier.focusRequester(eye).focusProperties { start = focus }) {
+                        visible = !visible
+                    }
+                }
             } else {
                 null
             },
@@ -277,8 +285,8 @@ internal fun rememberSecretField(port: VaultPort, maxLength: Int): SecretField {
 }
 
 @Composable
-private fun Eye(open: Boolean, onToggle: () -> Unit) {
-    IconButton(onClick = onToggle) {
+private fun Eye(open: Boolean, modifier: Modifier, onToggle: () -> Unit) {
+    IconButton(onClick = onToggle, modifier = modifier) {
         Icon(
             if (open) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
             contentDescription = stringResource(
